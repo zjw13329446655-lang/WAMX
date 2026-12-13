@@ -7,6 +7,8 @@
       2) 无更新（manifest 与当前版本相同）→ 不出现 probe 行；
       3) 断网（manifest 地址不可达）→ 不出现 probe 行，壳仍正常退出；
       4) 坏签名（签名被篡改）→ 不出现 probe 行（签名不过一律不提示）。
+      v0.9.5 平台适配（2026-12-14）：6) 双平台 manifest → Mac 壳的下载 URL 是 .dmg；
+      7) 旧 manifest（无 platform，只有 .exe）→ Mac 壳不提示（不会去打开 Windows 安装器）。
 
 用法：.venv/bin/python work/audit/verify_update_shell.py
 前置：`cd desktop/tauri/src-tauri && cargo build --release`（改了壳必须重编）。
@@ -26,7 +28,8 @@ sys.path.insert(0, str(AUDIT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from qcmix import minisign  # noqa: E402
-from verify_update_core import (manifest_for, serve, write_signed_manifest)  # noqa: E402
+from verify_update_core import (PLATFORM_WIN, manifest_for, manifest_multi, serve,
+                                write_signed_manifest)  # noqa: E402
 from qcmix.version import __version__ as CODE_VERSION  # noqa: E402
 
 # 永远大于当前版本的测试版本
@@ -82,12 +85,14 @@ def main() -> int:
     root = tmp / "cos"
     root.mkdir()
 
+    # 1–5 用「旧 manifest（无 platform）」走 Windows 兼容口径；6/7 测 Mac 真实平台（不设 override）
     base_env = {
         "WAMX_UPDATE_PROBE": "1",
         "WAMX_UPDATE_PUBKEY": key["pub_text"],
         "WAMX_UPDATE_TIMEOUT": "2",
         "WAMX_UPDATE_CACHE_FILE": str(cache_file),
         "WAMX_UPDATE_TTL": "3600",
+        "WAMX_UPDATE_PLATFORM": PLATFORM_WIN,
     }
 
     # 1) 有新版
@@ -159,6 +164,40 @@ def main() -> int:
     check("强制更新：壳收到 update-probe 且 mandatory=true",
           f"update-probe: show_update_dialog version={LATEST}" in text and "mandatory=true" in _first(text, "update-probe"),
           _first(text, "update-probe"))
+    srv.shutdown(); srv.server_close()
+
+    # 6) 平台适配（2026-12-14）：双平台 manifest → Mac 壳的下载 URL 必须是 .dmg
+    print("[6] 平台适配：双平台 manifest → Mac 壳收到 .dmg 下载 URL")
+    cache_file.unlink(missing_ok=True)
+    srv, port = serve(root)
+    base = f"http://127.0.0.1:{port}"
+    write_signed_manifest(root, key["path"], manifest_multi(LATEST),
+                          f"WAMX update manifest v{LATEST} (stable)")
+    env = dict(base_env, WAMX_UPDATE_BASE_URL=base,
+               WAMX_UPDATE_URL=base + "/releases/stable/manifest.json",
+               WAMX_UPDATE_SIG_URL=base + "/releases/stable/manifest.json.minisig")
+    env.pop("WAMX_UPDATE_PLATFORM", None)  # 用壳所在真实平台（macOS arm64）
+    text = run_case("平台适配", key, env)
+    probe = _first(text, "update-probe")
+    check("平台适配：Mac 壳收到 update-probe", f"update-probe: show_update_dialog version={LATEST}" in text, probe)
+    check("平台适配：下载 URL 指向 Mac dmg（不是 Windows exe）",
+          f"WAMX-{LATEST}-arm64.dmg" in probe and ".exe" not in probe, probe)
+    srv.shutdown(); srv.server_close()
+
+    # 7) 旧 manifest（无 platform）在 Mac 上不能提示（P0-1 修复点）
+    print("[7] 旧 manifest（只有 Windows 安装器）：Mac 壳不提示、不打开 .exe")
+    cache_file.unlink(missing_ok=True)
+    srv, port = serve(root)
+    base = f"http://127.0.0.1:{port}"
+    write_signed_manifest(root, key["path"], manifest_for(LATEST),
+                          f"WAMX update manifest v{LATEST} (stable)")
+    env = dict(base_env, WAMX_UPDATE_BASE_URL=base,
+               WAMX_UPDATE_URL=base + "/releases/stable/manifest.json",
+               WAMX_UPDATE_SIG_URL=base + "/releases/stable/manifest.json.minisig")
+    env.pop("WAMX_UPDATE_PLATFORM", None)
+    text = run_case("旧 manifest", key, env)
+    check("旧 manifest：Mac 壳不出现 update-probe（不会打开 Windows exe）",
+          "update-probe" not in text, _first(text, "update-probe"))
     srv.shutdown(); srv.server_close()
 
     total = len(RESULTS); passed = sum(1 for ok, *_ in RESULTS if ok)

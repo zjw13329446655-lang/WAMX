@@ -5,7 +5,8 @@ A) Ed25519 移植版（RFC 8032 向量 + minisign 往返/篡改/key id）
 B) 发布工具（tools/wamx_update_release.py：产物 → manifest + 签名 → 自校验；sha256/结构）
 C) 后端检查（backend/qcmix/update.py，本地 HTTP 服务模拟对象存储）：
    update_available / up_to_date / offline / 坏签名 / 通道不匹配 / 版本号非法 / 缺 installer /
-   trusted comment 不符 / 缓存命中与 force 绕过 / 环境变量关闭
+   trusted comment 不符 / 缓存命中与 force 绕过 / 环境变量关闭 /
+   **平台适配**（2026-12-14：manifest files[].platform 单 manifest 多平台、按平台挑 installer、旧 manifest Mac 不拿 .exe）
 D) API 层（FastAPI TestClient：/api/version、/api/update/check）
 E) 版本口径（backend/qcmix/version.py ↔ tauri.conf.json ↔ pyproject.toml 一致）
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import http.server
+import re
 import json
 import os
 import socket
@@ -119,11 +121,13 @@ def _tamper_b64(line: str) -> str:
 
 # ── B. 发布工具 ──────────────────────────────────────────────────────────
 def test_release_tool(tmp: Path) -> dict:
-    print("[B] 发布工具：产物 → manifest + 签名")
+    print("[B] 发布工具：产物 → manifest + 签名（含双平台）")
     work = tmp / "tool"
     art = work / "artifacts"
     art.mkdir(parents=True)
     (art / "WAMX_0.9.1_x64-setup.exe").write_bytes(b"installer-bytes" * 100)
+    (art / "WAMX-0.9.1-arm64.dmg").write_bytes(b"dmg-bytes" * 80)
+    (art / "WAMX-0.9.1-arm64.zip").write_bytes(b"mac-zip-bytes" * 40)
     (art / "wamx-program-0.9.1.zip").write_bytes(b"program-bytes" * 50)
 
     key = work / "k.json"
@@ -140,7 +144,7 @@ def test_release_tool(tmp: Path) -> dict:
                         "--notes", "首个公测版：玻璃强度 + 更新检查",
                         "--key", str(key), "--out", str(out),
                         "--allow-version-mismatch"], capture_output=True, text=True)
-    check("release build 退出码 0", r.returncode == 0, (r.stderr or r.stdout)[-300:])
+    check("release build 退出码 0（双平台）", r.returncode == 0, (r.stderr or r.stdout)[-300:])
     mpath = out / "releases" / "stable" / "manifest.json"
     spath = out / "releases" / "stable" / "manifest.json.minisig"
     check("生成 manifest.json + .minisig", mpath.is_file() and spath.is_file())
@@ -151,27 +155,64 @@ def test_release_tool(tmp: Path) -> dict:
           json.dumps({k: manifest[k] for k in ("schema", "channel", "version")}, ensure_ascii=False))
     check("manifest 默认带 mandatory=true（2026-12-13 产品拍板强制更新）",
           manifest.get("mandatory") is True, str(manifest.get("mandatory")))
-    files = {f["kind"]: f for f in manifest["files"]}
-    check("files 含 installer + program", set(files) == {"installer", "program"}, str(list(files)))
-    check("installer sha256 正确",
-          files["installer"]["sha256"] == hashlib.sha256((art / "WAMX_0.9.1_x64-setup.exe").read_bytes()).hexdigest())
+    entries = {(f["kind"], f.get("platform", "")): f for f in manifest["files"]}
+    check("files 识别 4 类产物（installer×2 平台 + program + package）",
+          set(entries) == {("installer", "windows-x86_64"), ("installer", "macos-aarch64"),
+                           ("program", "windows-x86_64"), ("package", "macos-aarch64")},
+          str(sorted(entries)))
+    check("每条 files 都带 platform（单 manifest 多平台）",
+          all(f.get("platform") for f in manifest["files"]),
+          json.dumps([(f["kind"], f.get("platform")) for f in manifest["files"]], ensure_ascii=False))
+    win = entries[("installer", "windows-x86_64")]
+    mac = entries[("installer", "macos-aarch64")]
+    check("Windows installer sha256 正确",
+          win["sha256"] == hashlib.sha256((art / "WAMX_0.9.1_x64-setup.exe").read_bytes()).hexdigest())
+    check("macOS dmg sha256 正确",
+          mac["sha256"] == hashlib.sha256((art / "WAMX-0.9.1-arm64.dmg").read_bytes()).hexdigest())
     check("path 指向 releases/{channel}/{version}/",
-          files["installer"]["path"] == "releases/stable/0.9.1/WAMX_0.9.1_x64-setup.exe",
-          files["installer"]["path"])
+          win["path"] == "releases/stable/0.9.1/WAMX_0.9.1_x64-setup.exe"
+          and mac["path"] == "releases/stable/0.9.1/WAMX-0.9.1-arm64.dmg",
+          f'{win["path"]} / {mac["path"]}')
     v = minisign.verify_payload(body, spath.read_text(), pub_text)
     check("签名可被校验（用发布密钥）", v["ok"], v["reason"])
     check("trusted comment = WAMX update manifest v0.9.1 (stable)",
           v.get("trusted_comment") == "WAMX update manifest v0.9.1 (stable)", v.get("trusted_comment", ""))
-    check("产物按 COS 结构落盘", (out / "releases" / "stable" / "0.9.1" /
-                                  "WAMX_0.9.1_x64-setup.exe").is_file())
+    check("产物按 COS 结构落盘（Windows + Mac）",
+          (out / "releases" / "stable" / "0.9.1" / "WAMX_0.9.1_x64-setup.exe").is_file()
+          and (out / "releases" / "stable" / "0.9.1" / "WAMX-0.9.1-arm64.dmg").is_file())
     check("生成 UPLOAD.md + public-key.txt",
           (out / "UPLOAD.md").is_file() and (out / "public-key.txt").is_file())
+    check("UPLOAD.md 标注覆盖平台",
+          "windows-x86_64" in (out / "UPLOAD.md").read_text(encoding="utf-8")
+          and "macos-aarch64" in (out / "UPLOAD.md").read_text(encoding="utf-8"))
 
     # 版本不一致时拒绝（不加 --allow-version-mismatch）
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "wamx_update_release.py"), "build",
                         "--artifacts", str(art), "--version", "0.9.9", "--key", str(key),
                         "--out", str(work / "out2")], capture_output=True, text=True)
     check("版本与 version.py 不一致时拒绝发布", r.returncode != 0 and "版本不一致" in r.stdout, r.stdout[-120:])
+
+    # 双平台发布是默认口径：只给 Windows 包应被拒（防止再发出「Mac 拿到 exe」的 manifest）
+    win_only = work / "win-only"
+    win_only.mkdir()
+    (win_only / "WAMX_0.9.1_x64-setup.exe").write_bytes(b"installer-bytes" * 100)
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "wamx_update_release.py"), "build",
+                        "--artifacts", str(win_only), "--version", "0.9.1", "--key", str(key),
+                        "--out", str(work / "out-winonly"), "--allow-version-mismatch"],
+                       capture_output=True, text=True)
+    check("只给 Windows 包：默认拒绝（要求双平台）",
+          r.returncode != 0 and "缺少平台安装包" in r.stdout and "macos-aarch64" in r.stdout,
+          (r.stdout or r.stderr)[-160:])
+    # 显式放宽才允许单平台发布（历史 Windows-only 版本可复现）
+    out_w = work / "out-winonly-ok"
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "wamx_update_release.py"), "build",
+                        "--artifacts", str(win_only), "--version", "0.9.1", "--key", str(key),
+                        "--out", str(out_w), "--allow-version-mismatch", "--allow-missing-platform"],
+                       capture_output=True, text=True)
+    mw = json.loads((out_w / "releases" / "stable" / "manifest.json").read_text())
+    check("--allow-missing-platform 放行单平台发布",
+          r.returncode == 0 and [f.get("platform") for f in mw["files"]] == ["windows-x86_64"],
+          (r.stderr or r.stdout)[-160:])
 
     # --no-mandatory：单个版本可放宽为「可选更新」
     out3 = work / "out3"
@@ -230,6 +271,24 @@ def manifest_for(version: str, channel: str = "stable", **over) -> dict:
     return m
 
 
+PLATFORM_WIN = "windows-x86_64"
+PLATFORM_MAC = "macos-aarch64"
+
+
+def manifest_multi(version: str, channel: str = "stable", **over) -> dict:
+    """平台适配（2026-12-14）：双平台 installer 的 manifest。"""
+    m = manifest_for(version, channel, **over)
+    m["files"] = [
+        {"kind": "installer", "platform": PLATFORM_WIN, "name": f"WAMX_{version}_x64-setup.exe",
+         "size": 1234, "sha256": "a" * 64,
+         "path": f"releases/{channel}/{version}/WAMX_{version}_x64-setup.exe"},
+        {"kind": "installer", "platform": PLATFORM_MAC, "name": f"WAMX-{version}-arm64.dmg",
+         "size": 5678, "sha256": "c" * 64,
+         "path": f"releases/{channel}/{version}/WAMX-{version}-arm64.dmg"},
+    ]
+    return m
+
+
 def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
     print("[C] 后端检查（本地 HTTP 模拟对象存储）")
     root = tmp / "cos"
@@ -241,6 +300,8 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         os.environ["WAMX_UPDATE_CACHE_FILE"] = str(cache_file)
         os.environ["WAMX_UPDATE_TTL"] = "3600"
         os.environ["WAMX_UPDATE_TIMEOUT"] = "2"
+        # 老用例（C1–C13）都基于「旧 manifest 无 platform」的 Windows 口径；平台用例在 C14 单独切
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
         os.environ.pop("WAMX_UPDATE_DISABLE", None)
         os.environ.pop("WAMX_UPDATE_URL", None)
 
@@ -388,6 +449,64 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         check("file:// manifest：latest 正确", r["latest"] == vf, str(r.get("latest")))
         check("file:// manifest：签名仍校验（trusted comment 不符会被拒）",
               r["status"] != "error" and not r["reason"], r.get("reason", ""))
+
+        # C14 平台适配（2026-12-14 产品拍板：单 manifest 多平台，按平台挑 installer）
+        plat_root = tmp / "platform-mirror"
+        plat_root.mkdir()
+        vp = bumped(9)
+        write_signed_manifest(plat_root, key, manifest_multi(vp), f"WAMX update manifest v{vp} (stable)")
+        pm = (plat_root / "releases" / "stable" / "manifest.json").resolve()
+        os.environ["WAMX_UPDATE_URL"] = pm.as_uri()
+        os.environ["WAMX_UPDATE_SIG_URL"] = pm.as_uri() + ".minisig"
+
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("双平台 manifest：Windows 客户端挑 .exe",
+              r["status"] == "update_available" and r["download_url"].endswith("WAMX_%s_x64-setup.exe" % vp)
+              and r.get("file_platform") == PLATFORM_WIN,
+              f'{r["status"]} {r.get("file_name")}')
+        check("双平台 manifest：Windows 下载项 size/sha256 取对应条目",
+              r["size"] == 1234 and r["sha256"] == "a" * 64, f'{r["size"]} {r["sha256"][:8]}')
+
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_MAC
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("双平台 manifest：macOS 客户端挑 .dmg",
+              r["status"] == "update_available" and r["download_url"].endswith("WAMX-%s-arm64.dmg" % vp)
+              and r.get("file_platform") == PLATFORM_MAC,
+              f'{r["status"]} {r.get("file_name")}')
+        check("双平台 manifest：macOS 下载项 size/sha256 取对应条目",
+              r["size"] == 5678 and r["sha256"] == "c" * 64, f'{r["size"]} {r["sha256"][:8]}')
+        check("结果里带 platform（当前客户端平台）", r["platform"] == PLATFORM_MAC, str(r.get("platform")))
+
+        os.environ["WAMX_UPDATE_PLATFORM"] = "macos-x86_64"
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("Intel Mac（无对应包）：error 且不暴露下载链接",
+              r["status"] == "error" and "没有适用于" in r["reason"] and not r["download_url"],
+              f'{r["status"]} {r["reason"]}')
+
+        # C15 旧 manifest（无 platform）：Windows 兼容，Mac 不能去开 .exe（P0-1 修复点）
+        legacy_root = tmp / "legacy-mirror"
+        legacy_root.mkdir()
+        vl = bumped(10)
+        write_signed_manifest(legacy_root, key, manifest_for(vl), f"WAMX update manifest v{vl} (stable)")
+        lm = (legacy_root / "releases" / "stable" / "manifest.json").resolve()
+        os.environ["WAMX_UPDATE_URL"] = lm.as_uri()
+        os.environ["WAMX_UPDATE_SIG_URL"] = lm.as_uri() + ".minisig"
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("旧 manifest（无 platform）：Windows 仍可更新（向后兼容）",
+              r["status"] == "update_available" and r["download_url"].endswith(".exe"),
+              f'{r["status"]} {r.get("file_name")}')
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_MAC
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("旧 manifest（无 platform）：Mac 拒绝、不打开 .exe（P0-1 修复）",
+              r["status"] == "error" and not r["download_url"] and "没有适用于" in r["reason"],
+              f'{r["status"]} {r["reason"]}')
     finally:
         os.environ.clear(); os.environ.update(env_backup)
         update.reset_cache()
@@ -406,6 +525,8 @@ def test_api(tmp: Path, pub_text: str, key: Path) -> None:
         os.environ["WAMX_UPDATE_PUBKEY"] = pub_text
         os.environ["WAMX_UPDATE_CACHE_FILE"] = str(tmp / "api-cache.json")
         os.environ["WAMX_UPDATE_TIMEOUT"] = "2"
+        # 旧 manifest（无 platform）按 Windows 口径；平台分支已在 C14/C15 覆盖
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
         os.environ["WAMX_UPDATE_URL"] = f"http://127.0.0.1:{port}/releases/stable/manifest.json"
         os.environ["WAMX_UPDATE_SIG_URL"] = f"http://127.0.0.1:{port}/releases/stable/manifest.json.minisig"
         write_signed_manifest(root, key, manifest_for(bumped(7)),
@@ -432,12 +553,19 @@ def test_api(tmp: Path, pub_text: str, key: Path) -> None:
 
 # ── E. 版本口径 ──────────────────────────────────────────────────────────
 def test_versions() -> None:
-    print("[E] 版本口径一致性")
+    print("[E] 版本口径一致性（四处 + Cargo.lock）")
     conf = json.loads((ROOT / "desktop" / "tauri" / "src-tauri" / "tauri.conf.json").read_text())
     py = (ROOT / "pyproject.toml").read_text()
+    cargo = (ROOT / "desktop" / "tauri" / "src-tauri" / "Cargo.toml").read_text()
+    lock = (ROOT / "desktop" / "tauri" / "src-tauri" / "Cargo.lock").read_text()
     check("version.py == tauri.conf.json", update.__version__ == conf["version"],
           f'{update.__version__} / {conf["version"]}')
     check("version.py == pyproject", f'version = "{update.__version__}"' in py, update.__version__)
+    check("version.py == Cargo.toml",
+          re.search(r'^version = "([^"]+)"', cargo, re.M).group(1) == update.__version__,
+          update.__version__)
+    check("Cargo.lock 里 wamx-shell 版本一致",
+          f'name = "wamx-shell"\nversion = "{update.__version__}"' in lock, update.__version__)
     check("版本号是合法 semver", update.parse_version(update.__version__) is not None, update.__version__)
 
 

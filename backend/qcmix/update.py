@@ -10,6 +10,8 @@
 - 启动后页面请求 `/api/update/check`，超时 **8s**；结果缓存 6h（写 `library/.update-check.json`）；
 - 断网/超时/服务器异常 → 返回 `offline` / `error`，**不弹窗、不报错**，只写日志；
 - 非强制版本：用户「稍后」后页面侧记 localStorage，不再提示该版本。
+- **平台适配（2026-12-14）**：manifest `files[].platform` 区分 Windows 安装器与 macOS dmg，
+  客户端按自身平台挑包；旧 manifest 没有 platform 时只在 Windows 上兼容（Mac 不会去打开 .exe）。
 - **强制更新（2026-12-13 产品拍板）**：manifest 带 `"mandatory": true` 时页面不再提供「稍后」、每次启动都会再提示；
   一期只做「检查 + 原生提示 + 打开下载页」，没有自动替换，所以**无法真正阻止继续使用**（二期自动替换后再做硬性阻塞）。
 """
@@ -18,6 +20,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
+import sys
 import threading
 import time
 import urllib.error
@@ -43,6 +47,14 @@ MANIFEST_SCHEMA = 1
 CACHE_FILE = "library/.update-check.json"
 DEFAULT_TIMEOUT = 8.0
 DEFAULT_TTL = 6 * 3600
+
+#: 平台标识（manifest `files[].platform`，2026-12-14 产品拍板「单 manifest 多平台」）
+#: - Windows 安装器：`WAMX_<ver>_x64-setup.exe`
+#: - macOS 安装器：`WAMX-<ver>-arm64.dmg`（仅 Apple Silicon）
+#: 旧版 manifest 没有 platform 字段：一律按 Windows 安装器兼容处理（Mac 客户端不会去开 .exe）。
+PLATFORM_WINDOWS = "windows-x86_64"
+PLATFORM_MACOS = "macos-aarch64"
+PLATFORM_MACOS_INTEL = "macos-x86_64"
 
 _lock = threading.Lock()
 
@@ -77,6 +89,22 @@ def signature_url() -> str:
 
 def public_key() -> str:
     return _env("WAMX_UPDATE_PUBKEY") or UPDATE_PUBLIC_KEY
+
+
+def client_platform() -> str:
+    """当前客户端平台标识（用于在 manifest 里挑对应平台的安装包）。
+
+    `WAMX_UPDATE_PLATFORM` 可覆盖（自测/页面验收模拟另一平台）。
+    """
+    override = _env("WAMX_UPDATE_PLATFORM")
+    if override:
+        return override
+    if sys.platform.startswith("win"):
+        return PLATFORM_WINDOWS
+    if sys.platform == "darwin":
+        machine = (platform.machine() or "").lower()
+        return PLATFORM_MACOS_INTEL if machine in ("x86_64", "i386") else PLATFORM_MACOS
+    return f"{sys.platform}-{(platform.machine() or '').lower()}"
 
 
 def _timeout() -> float:
@@ -179,6 +207,7 @@ def _empty(status: str, reason: str = "", **extra) -> dict:
     out = {
         "status": status, "reason": reason,
         "current": __version__, "channel": channel(),
+        "platform": client_platform(),
         "latest": None, "notes": "", "published_at": "",
         "download_url": "", "sha256": "", "size": 0,
         "mandatory": False,
@@ -204,10 +233,31 @@ def _validate_manifest(data: dict) -> tuple[dict | None, str]:
     return data, ""
 
 
-def _pick_installer(files: list) -> dict | None:
+def _pick_installer(files: list, plat: str | None = None) -> dict | None:
+    """按平台挑安装包（2026-12-14 产品拍板：单 manifest 多平台）。
+
+    - 有 `platform` 的条目只在平台相同时匹配；
+    - 旧 manifest 没有 `platform`：仅 Windows 兼容（历史发布只有 .exe），
+      Mac 客户端宁可「没有可用安装包」也不去打开 Windows 安装器（P0-1 修复点）。
+    """
+    plat = plat or client_platform()
+    legacy = None
     for item in files:
-        if isinstance(item, dict) and str(item.get("kind", "")) == "installer":
-            return item
+        if not isinstance(item, dict) or str(item.get("kind", "")) != "installer":
+            continue
+        item_platform = str(item.get("platform") or "").strip()
+        if item_platform:
+            if item_platform == plat:
+                return item
+            continue
+        if legacy is None:
+            legacy = item
+    # 无 platform 的旧条目视作 Windows 安装器（历史 manifest 里只有 Windows 包）；
+    # 再用扩展名兜一层：Mac 客户端绝不会拿到 .dmg 以外的包，Windows 只认 .exe。
+    if legacy is not None and plat == PLATFORM_WINDOWS:
+        low = str(legacy.get("name") or legacy.get("path") or "").lower()
+        if low.endswith(".exe"):
+            return legacy
     return None
 
 
@@ -234,9 +284,11 @@ def _build_result(manifest: dict) -> dict:
     if latest <= cur:
         return base
 
-    installer = _pick_installer(manifest.get("files") or [])
+    plat = client_platform()
+    installer = _pick_installer(manifest.get("files") or [], plat)
     if not installer:
-        return _empty("error", "manifest 没有 installer 文件")
+        # Mac/其他平台拿到只有 Windows 包的 manifest 时静默报错（不暴露下载链接、不打开 .exe）
+        return _empty("error", f"manifest 没有适用于 {plat} 的 installer 安装包")
     url = _abs_url(installer)
     if not url:
         return _empty("error", "installer 缺少下载地址")
@@ -247,6 +299,8 @@ def _build_result(manifest: dict) -> dict:
         "size": int(installer.get("size") or 0),
         # 强制更新（2026-12-13 产品拍板）：发布侧默认写 true；页面据此去掉「稍后」并每次启动都提示
         "mandatory": bool(manifest.get("mandatory", False)),
+        "file_name": str(installer.get("name", "")),
+        "file_platform": str(installer.get("platform") or ""),
     })
     return base
 
@@ -312,6 +366,7 @@ def version_info() -> dict:
     return {
         "version": __version__,
         "channel": channel(),
+        "platform": client_platform(),
         "manifest_url": manifest_url(),
         "update_disabled": _env_on("WAMX_UPDATE_DISABLE") or _env_on("WAMX_DISABLE_UPDATE"),
         "ttl": _ttl(),

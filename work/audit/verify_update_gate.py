@@ -109,6 +109,10 @@ def data(**over) -> dict:
 MANDATORY = data(status="update_available", latest="0.9.99", notes="强制更新测试：此版本必须更新",
                  download_url="https://example.com/WAMX_0.9.99_x64-setup.exe",
                  sha256="a" * 64, size=1, mandatory=True)
+# v0.9.5 平台适配（2026-12-14）：Mac 客户端拿到的下载地址是 .dmg，阻塞层必须原样透传给壳
+MANDATORY_MAC = data(status="update_available", latest="0.9.99", notes="Mac 强制更新测试",
+                     download_url="https://example.com/WAMX-0.9.99-arm64.dmg",
+                     sha256="b" * 64, size=2, mandatory=True)
 OPTIONAL = data(status="update_available", latest="0.9.99", notes="可选更新",
                 download_url="https://example.com/WAMX_0.9.99_x64-setup.exe", mandatory=False)
 OFFLINE = data(status="offline", reason="网络不可用：测试", latest=None, download_url="")
@@ -174,6 +178,24 @@ def main() -> None:
             page.wait_for_selector(".update-gate", timeout=8000)
             page.wait_for_timeout(300)
             page.screenshot(path=str(SHOTS / "update-gate-dark.png"))
+            page.close()
+
+            # ── A2 平台适配：Mac dmg 下载地址原样透传（不被改写成 .exe） ──
+            print("[A2] Mac 平台：阻塞层「去下载」透传 .dmg 地址")
+            page = open_page(ctx, MANDATORY_MAC)
+            page.wait_for_selector(".update-gate", timeout=8000)
+            page.wait_for_timeout(300)
+            page.get_by_role("button", name="去下载").click()
+            page.wait_for_timeout(300)
+            calls = page.evaluate("() => window.__WAMX_TAURI_CALLS__ || []")
+            hits = [c for c in calls if c.get("cmd") == "show_update_dialog"]
+            args = hits[0].get("args") if hits else {}
+            check("Mac 平台：下载 URL 是 .dmg 且未被改写",
+                  isinstance(args, dict)
+                  and args.get("url") == "https://example.com/WAMX-0.9.99-arm64.dmg",
+                  str(args)[:160])
+            check("Mac 平台：强制更新阻塞层仍在", page.locator(".update-gate").is_visible())
+            check("A2 场景无 console 错误", not page._wamx_errors, str(page._wamx_errors)[:160])
             page.close()
 
             # ── B 可选更新：不阻塞 ──

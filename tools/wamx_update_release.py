@@ -6,23 +6,31 @@
     {base}/releases/{channel}/manifest.json.minisig
     {base}/releases/{channel}/{version}/{安装包或程序包}
 
-manifest 结构（schema=1）：
+manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 多平台）：
 
     {
       "schema": 1,
       "channel": "stable",
-      "version": "0.9.0",
-      "published_at": "2026-12-13T10:00:00+08:00",
+      "version": "0.9.5",
+      "published_at": "2026-12-14T10:00:00+08:00",
       "notes": "修复…",
       "min_supported": "0.1.0",
       "mandatory": true,
       "files": [
-        {"kind": "installer", "name": "WAMX_0.9.0_x64-setup.exe", "size": 123,
-         "sha256": "…", "path": "releases/stable/0.9.0/WAMX_0.9.0_x64-setup.exe"},
-        {"kind": "program", "name": "wamx-program-0.9.0.zip", "size": 456, "sha256": "…",
-         "path": "releases/stable/0.9.0/wamx-program-0.9.0.zip"}
+        {"kind": "installer", "platform": "windows-x86_64",
+         "name": "WAMX_0.9.5_x64-setup.exe", "size": 123, "sha256": "…",
+         "path": "releases/stable/0.9.5/WAMX_0.9.5_x64-setup.exe"},
+        {"kind": "installer", "platform": "macos-aarch64",
+         "name": "WAMX-0.9.5-arm64.dmg", "size": 456, "sha256": "…",
+         "path": "releases/stable/0.9.5/WAMX-0.9.5-arm64.dmg"}
       ]
     }
+
+    客户端（backend/qcmix/update.py）按自身平台挑 installer；旧 manifest 没有 platform 时
+    只兼容 Windows（Mac 客户端不会去打开 .exe）。产物识别规则：
+      *setup*.exe → installer / windows-x86_64 ｜ *.dmg → installer / macos-aarch64
+      wamx-program-<ver>.zip → program / windows-x86_64（二期自动替换用）
+      WAMX-<ver>-arm64.zip → package / macos-aarch64（dmg 之外的备用分发）
 
 签名用 minisign（Ed25519，「Ed」）：
     manifest.json.minisig = 74 字节包（"Ed"+keyid+64B 签名）+ trusted comment + 全局签名；
@@ -62,31 +70,55 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+PLATFORM_WINDOWS = "windows-x86_64"
+PLATFORM_MACOS = "macos-aarch64"
+#: 默认双平台（2026-12-14 产品拍板：0.9.5 起 Windows + Mac 同版发布）；
+#: 单平台发布加 --allow-missing-platform 显式放宽。
+DEFAULT_PLATFORMS = f"{PLATFORM_WINDOWS},{PLATFORM_MACOS}"
+
+
+def classify_artifact(name: str) -> tuple[str, str] | None:
+    """按文件名识别 (kind, platform)；识别不了返回 None（忽略）。"""
+    low = name.lower()
+    if low.endswith(".exe") and "setup" in low:
+        return "installer", PLATFORM_WINDOWS
+    if low.endswith(".zip") and "program" in low:
+        return "program", PLATFORM_WINDOWS
+    if low.endswith(".dmg"):
+        return "installer", PLATFORM_MACOS
+    if low.endswith(".zip") and ("arm64" in low or "aarch64" in low) and low.startswith("wamx"):
+        return "package", PLATFORM_MACOS
+    if low.endswith(".zip") and "portable" in low:
+        return "package", PLATFORM_WINDOWS
+    return None
+
+
 def collect_files(artifacts: Path) -> list[dict]:
-    """按文件名识别产物：`*setup*.exe` = 安装器，`*program*.zip` = 程序包（二期自动替换用）。"""
+    """按文件名识别产物（见 classify_artifact）。"""
     out: list[dict] = []
     for p in sorted(artifacts.rglob("*")):
         if not p.is_file():
             continue
-        name = p.name
-        low = name.lower()
-        if low.endswith(".exe") and "setup" in low:
-            kind = "installer"
-        elif low.endswith(".zip") and "program" in low:
-            kind = "program"
-        else:
+        hit = classify_artifact(p.name)
+        if not hit:
             continue
-        out.append({"kind": kind, "name": name, "size": p.stat().st_size,
-                    "sha256": sha256_file(p), "_src": p})
+        kind, plat = hit
+        out.append({"kind": kind, "platform": plat, "name": p.name,
+                    "size": p.stat().st_size, "sha256": sha256_file(p), "_src": p})
     return out
 
 
 def build_manifest(version: str, channel: str, notes: str, min_supported: str,
                    files: list[dict], mandatory: bool = True) -> dict:
     def pub(item: dict) -> dict:
-        return {"kind": item["kind"], "name": item["name"], "size": item["size"],
-                "sha256": item["sha256"],
-                "path": f"releases/{channel}/{version}/{item['name']}"}
+        entry = {"kind": item["kind"]}
+        plat = str(item.get("platform") or "").strip()
+        if plat:
+            entry["platform"] = plat
+        entry.update({"name": item["name"], "size": item["size"],
+                      "sha256": item["sha256"],
+                      "path": f"releases/{channel}/{version}/{item['name']}"})
+        return entry
 
     return {
         "schema": SCHEMA,
@@ -114,11 +146,20 @@ def cmd_build(args) -> int:
 
     files = collect_files(artifacts)
     if not files:
-        print(f"没找到可发布产物（*setup*.exe / *program*.zip）：{artifacts}")
+        print(f"没找到可发布产物（*setup*.exe / *.dmg / *program*.zip / *arm64.zip）：{artifacts}")
         return 2
     if not any(f["kind"] == "installer" for f in files):
-        print("缺少 installer（*setup*.exe）—— 一期客户端用它做下载链接")
+        print("缺少 installer（Windows *setup*.exe 或 Mac *.dmg）—— 客户端用它做下载链接")
         return 2
+    want = [p.strip() for p in (args.platforms or "").split(",") if p.strip()]
+    have = {f["platform"] for f in files if f["kind"] == "installer"}
+    missing = [p for p in want if p not in have]
+    if missing and not args.allow_missing_platform:
+        print(f"缺少平台安装包：{', '.join(missing)}（已提供：{', '.join(sorted(have))}）")
+        print("双端发布是默认口径；只发单平台请显式加 --allow-missing-platform。")
+        return 2
+    if missing:
+        print(f"⚠️ 单平台发布：缺少 {', '.join(missing)} 的安装包（--allow-missing-platform 已放行）")
 
     notes = args.notes
     if args.notes_file:
@@ -159,6 +200,8 @@ def cmd_build(args) -> int:
         "\n".join([
             f"# 上传到 COS（{args.channel} / v{args.version}）",
             "",
+            "> 本 manifest 覆盖平台：" + ", ".join(sorted({f["platform"] for f in files})) + "（客户端按自身平台挑 installer）。",
+            "",
             "> 推荐用仓库自带上传器（读环境变量里的 COS 密钥，manifest 签名自检不过会拒绝上传）：",
             "",
             "```powershell",
@@ -195,7 +238,8 @@ def cmd_build(args) -> int:
     print("manifest：", out / "manifest.json")
     print("签名：", out / "manifest.json.minisig")
     for f in files:
-        print(f"  {f['kind']:9s} {f['name']}  {f['size']/1024/1024:.1f} MB  sha256={f['sha256'][:16]}…")
+        plat = f.get("platform") or "-"
+        print(f"  {f['kind']:9s} {plat:16s} {f['name']}  {f['size']/1024/1024:.1f} MB  sha256={f['sha256'][:16]}…")
     print("下一步：按", upload_md, "上传到 COS。")
     if not notes.strip():
         print("⚠️ notes 为空：客户端更新弹窗里不会显示更新说明。")
@@ -214,6 +258,10 @@ def main() -> int:
     b.add_argument("--min-supported", default="0.1.0")
     b.add_argument("--mandatory", action=argparse.BooleanOptionalAction, default=True,
                    help="强制更新（默认 true，2026-12-13 产品拍板；--no-mandatory 可单个版本放宽）")
+    b.add_argument("--platforms", default=DEFAULT_PLATFORMS,
+                   help=f"要求必须有 installer 的平台（逗号分隔，默认 {DEFAULT_PLATFORMS}）")
+    b.add_argument("--allow-missing-platform", action="store_true",
+                   help="只发单平台时显式放宽（默认要求双端）")
     b.add_argument("--key", default=str(DEFAULT_KEY))
     b.add_argument("--out", default=str(ROOT / "releases"))
     b.add_argument("--base-url",
