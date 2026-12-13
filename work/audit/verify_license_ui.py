@@ -123,9 +123,11 @@ def open_page(browser, fake: dict | None = None, width: int = 1366, height: int 
     return ctx, page
 
 
-def fake_script(status=None, meta=None, activate=None) -> str:
-    """构造注入脚本；activate 可以是 JS 表达式（支持函数/延时 Promise）。"""
-    st = json.dumps(status if status is not None else {"status": "unlicensed", "reason": "no_code"}, ensure_ascii=False)
+def fake_script(status=None, meta=None, activate=None, status_raw: str | None = None) -> str:
+    """构造注入脚本；activate/status_raw 是 JS 表达式（支持函数/延时 Promise/动态 now）。"""
+    st = status_raw if status_raw is not None else json.dumps(
+        status if status is not None else {"status": "unlicensed", "reason": "no_code"},
+        ensure_ascii=False)
     mt = json.dumps(meta if meta is not None else {"device_name": "测试电脑", "trial_days": 1,
                                                   "last_code": None, "checks_online": False}, ensure_ascii=False)
     act = activate if activate is not None else "{ ok: true, seats: 3, failure: null, manage_url: null }"
@@ -427,6 +429,140 @@ def test_gate(browser) -> None:
     ctx.close()
 
 
+# ── [D] 试用提示 / 浮层 / 运行中到期 ──────────────────────────────────────
+def now_js(offset: int) -> str:
+    """JS 表达式：当前时间 + offset 秒（用于 trial ends_at）。"""
+    return "Math.floor(Date.now() / 1000) + %d" % offset
+
+
+def trial_status(offset: int) -> str:
+    return "{ status: 'trial', ends_at: " + now_js(offset) + ", reason: null, detail: null }"
+
+
+def test_trial(browser) -> None:
+    print("[D] 试用提示 / 浮层 / 运行中到期（fake bridge）")
+    META = {"device_name": "测试电脑", "trial_days": 1,
+            "last_code": None, "checks_online": True}
+
+    # 10) 试用启动：直接进主界面，提示带剩余时间
+    ctx, page = open_page(browser, init_script=fake_script(status_raw=trial_status(23 * 3600), meta=META))
+    wait_app(page)
+    check("试用启动：直接进主界面", page.locator(".app-shell").count() == 1)
+    check("试用启动：不显示门禁", page.locator(".license-gate").count() == 0)
+    pill = page.locator(".trial-pill")
+    check("试用提示：常驻胶囊", pill.is_visible())
+    check("试用提示：剩 23 小时", "剩 23 小时" in pill.inner_text(), pill.inner_text())
+    check("试用提示：最后 24 小时用警示态", "warn" in (pill.get_attribute("class") or ""),
+          pill.get_attribute("class") or "")
+    check("试用提示：可读 aria/标题", "点击输入激活码" in (pill.get_attribute("aria-label") or ""),
+          pill.get_attribute("aria-label") or "")
+    check("试用提示：窄于 24 小时不占整行", page.evaluate(
+        "() => { const p = document.querySelector('.trial-pill');"
+        " const head = document.querySelector('.side-head');"
+        " return p && head && p.getBoundingClientRect().height <= 32; }"))
+
+    # 12) 浮层：打开显示试用状态与到期时间；Esc / 关闭按钮 / 点外都能关；键盘不漏到主界面
+    pill.click()
+    page.wait_for_selector(".license-modal .license-card", state="visible", timeout=3000)
+    end_text = page.evaluate("() => window.WAMX_License.formatEndTime(Math.floor(Date.now()/1000) + 23*3600)")
+    check("浮层：打开", page.locator(".license-modal").count() == 1)
+    check("浮层：显示试用状态", "试用中" in page.locator(".license-sub").first.inner_text(),
+          page.locator(".license-sub").first.inner_text())
+    check("浮层：显示到期时间", end_text and end_text in page.locator(".license-sub").first.inner_text(),
+          f"{end_text} / {page.locator('.license-sub').first.inner_text()}")
+    check("浮层：自动聚焦输入框", page.evaluate(
+        "() => document.activeElement && document.activeElement.classList.contains('license-code')"))
+    check("浮层：主界面 inert（不接收输入）", page.evaluate(
+        "() => document.querySelector('.app-shell').inert === true"))
+    page.keyboard.press("/")
+    page.keyboard.press("?")
+    page.wait_for_timeout(120)
+    check("浮层：业务快捷键不漏到主界面", page.evaluate(
+        "() => document.activeElement && document.activeElement.classList.contains('license-code')"))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    check("浮层：Esc 关闭", page.locator(".license-modal").count() == 0)
+    pill.click()
+    page.wait_for_selector(".license-modal", state="visible", timeout=3000)
+    page.mouse.click(8, 8)  # 点浮层外
+    page.wait_for_timeout(150)
+    check("浮层：点浮层外关闭", page.locator(".license-modal").count() == 0)
+    pill.click()
+    page.wait_for_selector(".license-modal", state="visible", timeout=3000)
+    page.locator(".license-close").click()
+    page.wait_for_timeout(150)
+    check("浮层：关闭按钮关闭", page.locator(".license-modal").count() == 0)
+    ctx.close()
+
+    # 11) 剩余时间换算（UI 胶囊）：天 / 小时 / 不到 1 小时 / 已结束
+    cases = [
+        (2 * 86400, "剩 2 天", False),
+        (5 * 3600, "剩 5 小时", True),
+        (1800, "剩不到 1 小时", True),
+        (-60, "试用已结束", True),
+    ]
+    for offset, want, warn in cases:
+        ctx, page = open_page(browser, init_script=fake_script(status_raw=trial_status(offset), meta=META))
+        wait_app(page)
+        text = page.locator(".trial-pill").inner_text()
+        check(f"试用剩余时间 {want}", want in text, text)
+        cls = page.locator(".trial-pill").get_attribute("class") or ""
+        check(f"试用剩余时间 {want}：警示态={warn}", ("warn" in cls) == warn, cls)
+        ctx.close()
+
+    # 14) 运行中到期：只把提示变「试用已结束」，不弹出关不掉的激活页
+    ctx, page = open_page(browser, init_script=fake_script(status_raw=trial_status(-60), meta=META))
+    wait_app(page)
+    check("运行中到期：不弹门禁", page.locator(".license-gate").count() == 0)
+    check("运行中到期：主界面仍可用", page.locator(".app-shell").count() == 1)
+    pill = page.locator(".trial-pill")
+    check("运行中到期：提示变「试用已结束」", "试用已结束" in pill.inner_text(), pill.inner_text())
+    check("运行中到期：实心警示态", "ended" in (pill.get_attribute("class") or ""), pill.get_attribute("class") or "")
+    pill.click()
+    page.wait_for_selector(".license-modal", state="visible", timeout=3000)
+    check("运行中到期：点提示打开激活浮层", "试用已结束" in page.locator(".license-sub").first.inner_text())
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    check("运行中到期：浮层可关", page.locator(".license-modal").count() == 0)
+    ctx.close()
+
+    # 13) 浮层里激活成功：浮层收起、试用提示消失、主界面不受影响
+    ctx, page = open_page(browser, init_script=fake_script(status_raw=trial_status(23 * 3600), meta=META,
+                                                           activate="{ ok: true, seats: 2, failure: null, manage_url: null }"))
+    wait_app(page)
+    page.locator(".trial-pill").click()
+    page.wait_for_selector(".license-modal", state="visible", timeout=3000)
+    page.locator(".license-code").fill("abcde-fghjk-mnpqr-stvwx")
+    page.locator(".license-submit").click()
+    page.wait_for_selector(".license-done", timeout=3000)
+    check("浮层激活成功：显示席位数", "2 个席位" in page.locator(".license-done").inner_text(),
+          page.locator(".license-done").inner_text())
+    page.wait_for_timeout(1300)
+    check("浮层激活成功：浮层收起", page.locator(".license-modal").count() == 0)
+    check("浮层激活成功：试用提示消失", page.locator(".trial-pill").count() == 0)
+    check("浮层激活成功：主界面仍在", page.locator(".app-shell").count() == 1)
+    ctx.close()
+
+    # 浮层激活进行中不能关（Esc/点外）
+    slow = ("new Promise(function (resolve) { setTimeout(function () {"
+            " resolve({ ok: true, seats: 2, failure: null, manage_url: null }); }, 600); })")
+    ctx, page = open_page(browser, init_script=fake_script(status_raw=trial_status(23 * 3600), meta=META,
+                                                           activate=slow))
+    wait_app(page)
+    page.locator(".trial-pill").click()
+    page.wait_for_selector(".license-modal", state="visible", timeout=3000)
+    page.locator(".license-code").fill("abcde-fghjk-mnpqr-stvwx")
+    page.locator(".license-submit").click()
+    page.wait_for_timeout(120)
+    page.keyboard.press("Escape")
+    page.mouse.click(8, 8)
+    page.wait_for_timeout(150)
+    check("浮层激活中：Esc/点外都不能关", page.locator(".license-modal").count() == 1)
+    page.wait_for_timeout(1400)
+    check("浮层激活中：完成后自动收起", page.locator(".license-modal").count() == 0)
+    ctx.close()
+
+
 def main() -> int:
     global CACHE
     shutil.rmtree(CACHE, ignore_errors=True)
@@ -441,6 +577,7 @@ def main() -> int:
             ctx.close()
             test_bridge(browser)
             test_gate(browser)
+            test_trial(browser)
             browser.close()
     finally:
         server.terminate()

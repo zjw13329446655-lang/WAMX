@@ -38,7 +38,7 @@ const app = createApp({
       /* v0.9.2 Margin 授权：启动门禁 / 试用提示 / 激活浮层（数据在 initLicense 里填） */
       license: {
         ready: false, status: "", endsAt: 0, reason: "", detail: "", meta: null,
-        gate: false, overlay: false, trial: null, activatedSeats: 0,
+        gate: false, overlay: false, trial: null, activatedSeats: 0, activating: false,
       },
       detail: null,
       scanDlg: false, scanDir: "", scanKind: "video", scanRoots: [], scanErr: "", shortcutsDlg: false,
@@ -127,6 +127,17 @@ const app = createApp({
     };
   },
   computed: {
+    /* v0.9.2 Margin 授权：试用到期时间（本地时区）与胶囊可读文案 */
+    licenseEndText() {
+      return this.license.endsAt && window.WAMX_License
+        ? window.WAMX_License.formatEndTime(this.license.endsAt) : "";
+    },
+    trialPillLabel() {
+      const t = this.license.trial;
+      if (!t) return "试用版；点击输入激活码";
+      if (t.kind === "ended") return "试用已结束；点击输入激活码";
+      return "试用版，" + t.text + "；点击输入激活码";
+    },
     fwSlot() {
       if (!this.fwDetail) return null;
       return this.fwDetail.slots.find(s => s.id === this.fwSlotId) || null;
@@ -749,6 +760,7 @@ const app = createApp({
       if (status && status.status === "trial") {
         this.license.status = "trial";
         this.license.endsAt = Number(status.ends_at) || 0;
+        this.startTrialTimer();
         this.beginApp();
       } else if (status && status.status === "licensed") {
         this.license.status = "licensed";
@@ -775,14 +787,52 @@ const app = createApp({
     onLicenseActivated(payload) {
       const seats = payload && typeof payload.seats === "number" ? payload.seats : 0;
       this.license.activatedSeats = seats;
-      /* 激活成功页展示约 1 秒后进主界面 / 收起试用浮层 */
+      this.stopTrialTimer();
+      /* 激活成功页展示约 1 秒后进主界面 / 收起试用浮层（正在编辑的内容不受影响） */
       setTimeout(() => {
         this.license.status = "licensed";
         this.license.gate = false;
         this.license.overlay = false;
         this.license.trial = null;
+        this.license.reason = "";
+        this.license.detail = "";
         if (!this._booted) this.beginApp();
       }, 1000);
+    },
+    /* ── v0.9.2 Margin 授权：试用提示（每 30 秒刷新；运行中到期只改提示，不打断）── */
+    startTrialTimer() {
+      this.updateTrialLeft();
+      this.stopTrialTimer();
+      this._trialTimer = setInterval(() => this.updateTrialLeft(), 30000);
+    },
+    stopTrialTimer() {
+      if (this._trialTimer) { clearInterval(this._trialTimer); this._trialTimer = null; }
+    },
+    updateTrialLeft() {
+      if (this.license.status !== "trial" || !this.license.endsAt) return;
+      const L = window.WAMX_License;
+      if (!L) return;
+      const days = Number((this.license.meta && this.license.meta.trial_days) || 1);
+      this.license.trial = L.trialLeft(Math.floor(Date.now() / 1000), this.license.endsAt, days);
+    },
+    openLicenseOverlay() {
+      if (this.license.status !== "trial") return;
+      /* 打开浮层：收起其它浮层，把试用状态带进同一张激活页（不另画一套） */
+      this.moreOpen = false;
+      this.closeRowMenu(false);
+      this.closeMusicRowMenu(false);
+      this.musicTagMenuOpen = false;
+      this.musicSortMenuOpen = false;
+      if (this.settingsOpen) this.closeSettings();
+      this.license.overlay = true;
+      this.license.activating = false;
+    },
+    closeLicenseOverlay() {
+      if (this.license.activating) return;   /* 激活进行中不能关 */
+      this.license.overlay = false;
+    },
+    onLicenseBusy(busy) {
+      this.license.activating = !!busy;
     },
     toggleSide() {
       this.sideOpen = !this.sideOpen;
@@ -4295,13 +4345,17 @@ app.component("license-panel", {
     meta: { type: Object, default: null },
     trialText: { type: String, default: "" },
     trialEndText: { type: String, default: "" },
+    trialEnded: { type: Boolean, default: false },
   },
-  emits: ["activated", "close"],
+  emits: ["activated", "close", "busy"],
   data() {
     return {
       code: "", busy: false, error: "", errorWarn: false, manageUrl: "",
       success: false, seats: 0, deviceName: "", unavailable: false,
     };
+  },
+  watch: {
+    busy(v) { this.$emit("busy", !!v); },
   },
   computed: {
     canSubmit() {

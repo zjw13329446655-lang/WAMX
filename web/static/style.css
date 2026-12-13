@@ -2106,3 +2106,28 @@ html[data-frame="frameless"] .license-gate { top: var(--titlebar-h); }
 @media (prefers-reduced-motion: reduce) {
   .license-card { animation: none; }
 }
+
+/* v0.9.2 Margin 授权：试用提示胶囊（筛选栏头部，常驻不碍事；宽不够时文字截断） */
+.trial-pill {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  margin-top: var(--s-2); max-width: 100%; height: var(--s-6);
+  padding: 0 var(--s-2) 0 var(--s-3);
+  background: var(--bg-1); color: var(--text-1);
+  border: 1px solid var(--line-2); border-radius: var(--r-pill);
+  font-size: var(--fs-12); font-weight: 500; line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.trial-pill:hover { background: var(--bg-3); border-color: var(--line-3); }
+.trial-pill-dot { width: var(--s-1); height: var(--s-1); border-radius: 50%; background: var(--accent); flex: none; }
+.trial-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trial-pill-act { flex: none; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+/* 最后 24 小时：警示态（单色设计：加重 + 反白圆点，不用第二色相） */
+.trial-pill.warn { border-color: var(--line-3); font-weight: 600; }
+.trial-pill.warn .trial-pill-dot { background: var(--text-1); }
+/* 运行中到期：实心墨底，文字本身也已变「试用已结束」 */
+.trial-pill.ended { background: var(--btn-black); color: var(--on-black); border-color: var(--btn-black); }
+.trial-pill.ended .trial-pill-dot { background: var(--on-black); }
+
+/* 试用浮层：同一张激活页，压在主界面上（遮罩沿用 .modal，卡片复用 .license-card） */
+.license-modal .license-card { width: min(var(--modal-w-sm), 94vw); }
