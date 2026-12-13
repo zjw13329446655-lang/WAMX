@@ -35,3 +35,8 @@ vendor/margin-license/sdk/license/target/
 # 系统
 .DS_Store
 *.log
+
+# macOS / PyInstaller 构建中间产物
+build/
+dist/
+dist-mac-build/
