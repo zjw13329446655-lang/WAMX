@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
+// v0.9.2 Margin 激活码 / 试用期授权接入层（SDK 在 vendor/margin-license/sdk/license，不改其源码）
+mod licensing;
+
 const DEFAULT_PORT: u16 = 8765;
 // v4.82 满窗形态：窗口 = 卡片，尺寸直接等于内容尺寸（不再为留缝放大）。
 // 圆角（30）、卡片描边、标题带与窗口按钮全部由页面绘制，窗口四角透桌面。
@@ -285,7 +288,7 @@ async fn show_update_dialog(
 }
 
 /// 壳日志（W1 日志桥接的第一步）：窗口模式没有控制台，写 logs/desktop-shell.log。
-fn log_shell(data_root: &Path, message: &str) {
+pub(crate) fn log_shell(data_root: &Path, message: &str) {
     eprintln!("[shell] {message}");
     let dir = data_root.join("logs");
     let _ = fs::create_dir_all(&dir);
@@ -384,6 +387,8 @@ struct ShellState {
     /// v4.81：本窗口实际施加的材质（mica/acrylic/blur；None=品牌浅底）。
     /// 页面传主题上来时只对 mica 重设明暗，避免把 acrylic/blur 覆盖成 mica。
     material: Mutex<Option<&'static str>>,
+    /// v0.9.2：Margin 授权实现（setup 里初始化；页面通过 Tauri 命令访问）。
+    licensing: Mutex<Option<std::sync::Arc<dyn licensing::Licensing>>>,
 }
 
 struct Launch {
@@ -395,9 +400,139 @@ struct Launch {
     frameless: bool,
 }
 
+// ── v0.9.2：Margin 激活码 / 试用期命令（页面通过 Tauri IPC 调用）────────────────
+//
+// 授权逻辑全在 licensing.rs（Margin 官方 SDK）；这里只做「把阻塞调用丢到后台线程 + 转成 JSON」。
+// 启动门禁由页面负责（license_status 决定进主界面还是停在激活页），壳不拦截窗口。
+
+#[derive(serde::Serialize)]
+struct LicenseStatusDto {
+    /// licensed / trial / unlicensed
+    status: &'static str,
+    /// trial 时的到期时间（Unix 秒）
+    ends_at: Option<u64>,
+    /// unlicensed 时的原因代码（no_code / invalid_code / revoked / removed / needs_online / trial_ended / unavailable）
+    reason: Option<&'static str>,
+    detail: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct LicenseMetaDto {
+    device_name: String,
+    trial_days: u32,
+    /// 上次输过的码（预填输入框用）
+    last_code: Option<String>,
+    /// 启动校验会不会联网（false 时页面立刻显示激活页）
+    checks_online: bool,
+}
+
+#[derive(serde::Serialize)]
+struct LicenseActivateDto {
+    ok: bool,
+    seats: Option<u32>,
+    /// 失败代码：invalid_code / revoked / seats_full / rate_limited / unreachable
+    failure: Option<&'static str>,
+    /// seats_full 时服务端给的设备管理页
+    manage_url: Option<String>,
+}
+
+fn licensing_impl(app: &tauri::AppHandle) -> Result<std::sync::Arc<dyn licensing::Licensing>, String> {
+    let state = app
+        .try_state::<ShellState>()
+        .ok_or_else(|| "授权模块不可用".to_string())?;
+    let guard = state
+        .licensing
+        .lock()
+        .map_err(|_| "授权模块不可用".to_string())?;
+    guard
+        .clone()
+        .ok_or_else(|| "授权模块尚未初始化".to_string())
+}
+
+fn status_dto(check: licensing::Check) -> LicenseStatusDto {
+    match check {
+        licensing::Check::Licensed => LicenseStatusDto {
+            status: "licensed",
+            ends_at: None,
+            reason: None,
+            detail: None,
+        },
+        licensing::Check::Trial { ends_at } => LicenseStatusDto {
+            status: "trial",
+            ends_at: Some(ends_at),
+            reason: None,
+            detail: None,
+        },
+        licensing::Check::Unlicensed(reason) => LicenseStatusDto {
+            status: "unlicensed",
+            ends_at: None,
+            reason: Some(reason.code()),
+            detail: reason.detail(),
+        },
+    }
+}
+
+#[tauri::command]
+async fn license_status(app: tauri::AppHandle) -> Result<LicenseStatusDto, String> {
+    let licensing = licensing_impl(&app)?;
+    let check = tauri::async_runtime::spawn_blocking(move || licensing.status())
+        .await
+        .map_err(|e| format!("授权校验失败：{e}"))?;
+    Ok(status_dto(check))
+}
+
+#[tauri::command]
+async fn license_activate(
+    app: tauri::AppHandle,
+    code: String,
+) -> Result<LicenseActivateDto, String> {
+    let licensing = licensing_impl(&app)?;
+    let masked = licensing::mask_code(&code);
+    let result = tauri::async_runtime::spawn_blocking(move || licensing.activate(&code))
+        .await
+        .map_err(|e| format!("激活失败：{e}"))?;
+    match result {
+        Ok(seats) => {
+            licensing::log(&format!("激活成功（{seats} 席，码 {masked}）"));
+            Ok(LicenseActivateDto {
+                ok: true,
+                seats: Some(seats),
+                failure: None,
+                manage_url: None,
+            })
+        }
+        Err(failure) => {
+            licensing::log(&format!("激活失败（{}，码 {masked}）", failure.code()));
+            Ok(LicenseActivateDto {
+                ok: false,
+                seats: None,
+                failure: Some(failure.code()),
+                manage_url: failure.manage_url(),
+            })
+        }
+    }
+}
+
+#[tauri::command]
+fn license_meta(app: tauri::AppHandle) -> Result<LicenseMetaDto, String> {
+    let licensing = licensing_impl(&app)?;
+    Ok(LicenseMetaDto {
+        device_name: licensing.device_name(),
+        trial_days: licensing.trial_days(),
+        last_code: licensing.last_code(),
+        checks_online: licensing.checks_online(),
+    })
+}
+
 fn main() {
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![set_material_theme, show_update_dialog])
+        .invoke_handler(tauri::generate_handler![
+            set_material_theme,
+            show_update_dialog,
+            license_status,
+            license_activate,
+            license_meta
+        ])
         // v0.9.0 热更新一期：原生提示框 + 打开下载页
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -455,6 +590,14 @@ fn main() {
             .build()?;
 
             let data_root = resolve_data_root();
+            // v0.9.2：初始化 Margin 授权（读/建系统数据目录下的 license.json、读机器 ID）。
+            licensing::set_data_root(data_root.clone());
+            let licensing_impl = licensing::backend();
+            if let Some(state) = app.try_state::<ShellState>() {
+                if let Ok(mut slot) = state.licensing.lock() {
+                    *slot = Some(licensing_impl);
+                }
+            }
             let (glass, material) = setup_glass(&window);
             if let Some(state) = app.try_state::<ShellState>() {
                 if let Ok(mut slot) = state.material.lock() {

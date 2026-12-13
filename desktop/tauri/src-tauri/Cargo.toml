@@ -11,6 +11,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# v0.9.2 Margin 激活码 / 试用期（官方 Rust SDK，路径依赖；SDK 源码不改，不改发布包的其他配置）
+license = { path = "../../../vendor/margin-license/sdk/license" }
 tauri-plugin-single-instance = "2"
 # v0.9.0 热更新一期：原生「有新版本」弹窗 + 用系统浏览器打开下载页
 tauri-plugin-dialog = "2"
