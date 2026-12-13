@@ -344,10 +344,10 @@ def run_shell_plain(extra_env: dict | None = None) -> tuple[subprocess.Popen, Pa
 
 
 def test_sidecar_crash_recovery() -> None:
-    if skip_if_external_running():
-        return
     """v0.9.5 W1：本地服务（sidecar）意外退出 → 壳保持运行并显示错误页（重启按钮）。"""
     print("[G] sidecar 意外退出 → 错误页 + 重启按钮（W1）")
+    if skip_if_external_running():
+        return
     if not find_tauri_bin():
         print("  SKIP 未找到 Tauri 壳二进制")
         return
@@ -363,13 +363,19 @@ def test_sidecar_crash_recovery() -> None:
         check(ready, "壳启动后本地服务就绪（/api/health 200）", str(port))
         if not ready:
             return
+        # 只取 LISTEN 的进程（普通 lsof -ti 会把客户端连接也算进来，会杀错进程）
         pid = None
-        try:
-            out = subprocess.check_output(["lsof", "-ti", f":{port}"], text=True).strip()
-            pid = int(out.splitlines()[0]) if out else None
-        except Exception:
-            pass
-        check(pid is not None, "找到 sidecar 进程", str(pid))
+        for _ in range(20):
+            try:
+                out = subprocess.check_output(
+                    ["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"], text=True).strip()
+                if out:
+                    pid = int(out.splitlines()[0])
+                    break
+            except Exception:
+                pass
+            time.sleep(0.2)
+        check(pid is not None, "找到 sidecar 监听进程", str(pid))
         if pid is None:
             return
         os.kill(pid, signal.SIGKILL)  # 模拟崩溃
@@ -378,16 +384,94 @@ def test_sidecar_crash_recovery() -> None:
         text = shell_log.read_text(errors="replace") if shell_log.is_file() else ""
         check("本地服务意外退出" in text, "壳日志记录「本地服务意外退出」",
               text.strip().splitlines()[-1][:120] if text.strip() else "no log")
-        check("（显示错误页）" in text, "壳已切到错误页（注入重启按钮）",
+        check("（显示错误页）" in text, "壳切到错误页（注入重启按钮）",
               text.strip().splitlines()[-1][:120] if text.strip() else "no log")
         check(proc.poll() is None, "壳保持运行（不自动退出，用户可点重启）")
+        check(not port_open(port), "sidecar 被杀后端口释放")
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        time.sleep(0.5)
-        shutil.rmtree(Path(str(data)).parent, ignore_errors=True)
-    check(not port_open(port), "杀壳后端口释放")
+        # 清理可能残留的 sidecar
+        try:
+            out = subprocess.check_output(["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"],
+                                          text=True).strip()
+            for line in out.splitlines():
+                os.kill(int(line), signal.SIGKILL)
+        except Exception:
+            pass
+        shutil.rmtree(data.parent, ignore_errors=True)
+
+
+def test_window_state_memory() -> None:
+    """v0.9.5 W1：窗口位置/尺寸记忆（启动恢复 + 退出保存）。"""
+    print("[H] 窗口位置/尺寸记忆（W1）")
+    if skip_if_external_running():
+        return
+    bin_path = find_tauri_bin()
+    if not bin_path:
+        print("  SKIP 未找到 Tauri 壳二进制")
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="wamx-shell-winstate-", dir=str(CACHE)))
+    data = tmp / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    seeded = {"x": 120, "y": 140, "w": 1200.0, "h": 760.0, "maximized": False}
+    (data / "window-state.json").write_text(json.dumps(seeded), encoding="utf-8")
+    port = free_port()
+    log = tmp / "shell.log"
+    env = dict(os.environ, WAMX_DATA_ROOT=str(data), WAMX_PORT=str(port),
+               WAMX_DEV_PYTHON=PY, WAMX_DEV_ROOT=str(ROOT), WAMX_SHELL_SMOKE="1")
+    handle = open(log, "w", encoding="utf-8")
+    proc = subprocess.Popen([str(bin_path)], cwd=str(ROOT), env=env,
+                            stdout=handle, stderr=subprocess.STDOUT)
+    code = wait_exit(proc, 90)
+    handle.close()
+    try:
+        check(code == 0, "壳正常退出（smoke）", f"exit={code}")
+        shell_log = data / "logs" / "desktop-shell.log"
+        text = shell_log.read_text(errors="replace") if shell_log.is_file() else ""
+        check("窗口状态恢复" in text and "x=120" in text and "y=140" in text,
+              "启动时恢复上次窗口位置/尺寸",
+              " ".join([ln for ln in text.splitlines() if "窗口状态恢复" in ln])[:120])
+        saved = data / "window-state.json"
+        detail = ""
+        ok = False
+        if saved.is_file():
+            try:
+                st = json.loads(saved.read_text(encoding="utf-8"))
+                ok = all(k in st for k in ("x", "y", "w", "h", "maximized"))
+                detail = json.dumps(st, ensure_ascii=False)[:120]
+            except Exception as exc:
+                detail = str(exc)
+        check(ok, "退出时保存窗口状态（window-state.json 字段齐全）", detail)
+        check("窗口状态已保存" in text, "壳日志记录「窗口状态已保存」")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_app_menu() -> None:
+    """v0.9.5 W1：macOS 应用菜单安装（WAMX / 编辑 / 窗口）。"""
+    print("[I] macOS 应用菜单（W1）")
+    if sys.platform != "darwin":
+        print("  SKIP 非 macOS")
+        return
+    if skip_if_external_running():
+        return
+    if not find_tauri_bin():
+        print("  SKIP 未找到 Tauri 壳二进制")
+        return
+    proc, log_path, marker = run_shell_smoke()
+    log = Path(log_path)
+    try:
+        code = wait_exit(proc, 90)
+        text = log.read_text(errors="replace") if log.is_file() else ""
+        check(code == 0, "壳正常退出（smoke）", f"exit={code}")
+        check("应用菜单已安装" in text, "启动时安装 macOS 应用菜单（WAMX/编辑/窗口）",
+              " ".join([ln for ln in text.splitlines() if "应用菜单" in ln])[:100])
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        shutil.rmtree(log.parent, ignore_errors=True)
 
 
 def main() -> int:
@@ -400,6 +484,8 @@ def main() -> int:
     test_tauri_glass_brand_override()
     test_tauri_decorated_fallback()
     test_sidecar_crash_recovery()
+    test_window_state_memory()
+    test_app_menu()
     passed = sum(1 for ok, *_ in RESULTS if ok)
     failed = [label for ok, label, _ in RESULTS if not ok]
     print(f"\n结果：{passed}/{len(RESULTS)} 通过")

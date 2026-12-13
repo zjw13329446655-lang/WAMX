@@ -337,6 +337,56 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Sidecar {
     child: Child,
+    /// v0.9.5 W1：Windows Job Object 句柄（KILL_ON_JOB_CLOSE；壳崩溃时连带结束 sidecar 进程树）。
+    #[cfg(windows)]
+    job: Option<usize>,
+}
+
+impl Drop for Sidecar {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        close_job(self.job.take());
+    }
+}
+
+/// v0.9.5 W1（Windows）：创建 Job Object 并把 sidecar 加入；失败返回 None（不影响启动）。
+#[cfg(windows)]
+fn attach_job_object(child: &Child) -> Option<usize> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set_ok = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::addr_of!(info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if set_ok == 0 || AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        Some(job as usize)
+    }
+}
+
+#[cfg(windows)]
+fn close_job(job: Option<usize>) {
+    if let Some(handle) = job {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(handle as _);
+        }
+    }
 }
 
 impl Sidecar {
@@ -386,6 +436,8 @@ struct ShellState {
     sidecar: Mutex<Option<Sidecar>>,
     /// v0.9.5 W1：应用正在退出（正常关窗/重启）——sidecar 监控线程据此不误报「意外退出」。
     shutting_down: std::sync::atomic::AtomicBool,
+    /// v0.9.5 W1：数据根（窗口状态保存用）。
+    data_root: Mutex<Option<PathBuf>>,
     /// v4.81：本窗口实际施加的材质（mica/acrylic/blur；None=品牌浅底）。
     /// 页面传主题上来时只对 mica 重设明暗，避免把 acrylic/blur 覆盖成 mica。
     material: Mutex<Option<&'static str>>,
@@ -577,19 +629,48 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
 
+            // v0.9.5 W1：macOS 应用菜单（编辑菜单让 Cmd+C/V/A 等系统快捷键可用）
+            #[cfg(target_os = "macos")]
+            if let Err(err) = setup_app_menu(app.handle()) {
+                eprintln!("[shell] 应用菜单安装失败：{err}");
+            }
+
+            let data_root = resolve_data_root();
+            let resource_root = resolve_resource_root();
+            if let Some(state) = app.try_state::<ShellState>() {
+                if let Ok(mut slot) = state.data_root.lock() {
+                    *slot = Some(data_root.clone());
+                }
+            }
+
             let frameless = frameless_enabled();
             // v4.82：满窗形态——frameless 时窗口尺寸 = 内容尺寸（1366×800 / 最小 1024×700），
             // 不再为留缝放大；页面把 #app 铺满窗口并保留 30 圆角（四角透桌面），标题带在卡片内部。
             let (win_w, win_h) = (1366.0, 800.0);
             let (min_w, min_h) = (1024.0, 700.0);
-            let window = WebviewWindowBuilder::new(
+            // v0.9.5 W1：恢复上次窗口位置/尺寸（数据根 window-state.json；文件损坏则用默认值）
+            let saved_window = load_window_state(&data_root);
+            let mut builder = WebviewWindowBuilder::new(
                 &handle,
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
             .title(WINDOW_TITLE)
             .inner_size(win_w, win_h)
-            .min_inner_size(min_w, min_h)
+            .min_inner_size(min_w, min_h);
+            if let Some(state) = saved_window {
+                builder = builder
+                    .position(state.x as f64, state.y as f64)
+                    .inner_size(state.w.max(min_w), state.h.max(min_h));
+                log_shell(
+                    &data_root,
+                    &format!(
+                        "窗口状态恢复 x={} y={} {:.0}×{:.0} maximized={}",
+                        state.x, state.y, state.w, state.h, state.maximized
+                    ),
+                );
+            }
+            let window = builder
             // v4.80：去系统标题栏，圆角 / 投影 / 留缝 / 窗口按钮都由页面画（见 web/static/style.css v4.80 段）。
             // 透明窗口 + 页面留缝 → 窗口四角与边缘透出桌面，形成「悬浮圆角卡片」；系统投影关闭（否则
             // 阴影会画在整块透明窗口矩形外缘，和可见卡片对不上），投影由 CSS 画在留缝里。
@@ -613,9 +694,12 @@ fn main() {
                 }
             })
             .build()?;
+            if let Some(state) = saved_window {
+                if state.maximized {
+                    let _ = window.maximize();
+                }
+            }
 
-            let data_root = resolve_data_root();
-            let resource_root = resolve_resource_root();
             // v0.9.2：初始化 Margin 授权（读/建系统数据目录下的 license.json、读机器 ID）。
             licensing::set_data_root(data_root.clone());
             let licensing_impl = licensing::backend();
@@ -680,6 +764,14 @@ fn main() {
 
     app.run(|app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            // v0.9.5 W1：退出前保存窗口位置/尺寸（关窗、菜单退出、smoke 自动退出都会走到这里）
+            if let Some(state) = app_handle.try_state::<ShellState>() {
+                if let Ok(guard) = state.data_root.lock() {
+                    if let Some(root) = guard.as_ref() {
+                        save_window_state_from_app(app_handle, root);
+                    }
+                }
+            }
             shutdown(app_handle);
         }
     });
@@ -707,9 +799,17 @@ fn launch(ctx: Launch) {
         }
     };
     eprintln!("[shell] sidecar 已启动 pid={}", child.id());
+    // v0.9.5 W1（Windows）：把 sidecar 放进 Job Object，壳崩溃时系统连带清理进程树
+    #[cfg(windows)]
+    let sidecar = Sidecar {
+        job: attach_job_object(&child),
+        child,
+    };
+    #[cfg(not(windows))]
+    let sidecar = Sidecar { child };
     if let Some(state) = app.try_state::<ShellState>() {
         if let Ok(mut slot) = state.sidecar.lock() {
-            *slot = Some(Sidecar { child });
+            *slot = Some(sidecar);
         }
     }
 
@@ -1018,6 +1118,93 @@ fn resolve_resource_root() -> PathBuf {
     exe.parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// v0.9.5 W1：窗口位置/尺寸记忆（数据根 window-state.json）。
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
+struct WindowState {
+    x: i32,
+    y: i32,
+    w: f64,
+    h: f64,
+    maximized: bool,
+}
+
+fn window_state_path(data_root: &Path) -> PathBuf {
+    data_root.join("window-state.json")
+}
+
+fn load_window_state(data_root: &Path) -> Option<WindowState> {
+    let text = std::fs::read_to_string(window_state_path(data_root)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn save_window_state_from_app(app: &tauri::AppHandle, data_root: &Path) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    // 注意：outer_position/inner_size 是**物理像素**，而恢复时 position/inner_size 用**逻辑坐标**，
+    // 必须除以 scale_factor（Retina 2x 时否则窗口会被放大一倍）。
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let state = WindowState {
+        x: (pos.x as f64 / scale).round() as i32,
+        y: (pos.y as f64 / scale).round() as i32,
+        w: (size.width as f64 / scale).round(),
+        h: (size.height as f64 / scale).round(),
+        maximized,
+    };
+    if let Ok(text) = serde_json::to_string_pretty(&state) {
+        let _ = std::fs::create_dir_all(data_root);
+        if std::fs::write(window_state_path(data_root), text).is_ok() {
+            log_shell(
+                data_root,
+                &format!(
+                    "窗口状态已保存 x={} y={} {:.0}×{:.0} maximized={}",
+                    state.x, state.y, state.w, state.h, state.maximized
+                ),
+            );
+        }
+    }
+}
+
+/// v0.9.5 W1：macOS 应用菜单（WAMX / 编辑 / 窗口）。
+/// Windows 不加菜单栏：frameless 满窗卡片会多出一行系统菜单，破坏布局（快捷键由 WebView/页面处理）。
+#[cfg(target_os = "macos")]
+fn setup_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+    let app_menu = SubmenuBuilder::new(app, "WAMX")
+        .item(&PredefinedMenuItem::about(app, Some("关于 WAMX"), None)?)
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, None)?)
+        .item(&PredefinedMenuItem::hide_others(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, None)?)
+        .build()?;
+    let edit_menu = SubmenuBuilder::new(app, "编辑")
+        .item(&PredefinedMenuItem::undo(app, None)?)
+        .item(&PredefinedMenuItem::redo(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::cut(app, None)?)
+        .item(&PredefinedMenuItem::copy(app, None)?)
+        .item(&PredefinedMenuItem::paste(app, None)?)
+        .item(&PredefinedMenuItem::select_all(app, None)?)
+        .build()?;
+    let window_menu = SubmenuBuilder::new(app, "窗口")
+        .item(&PredefinedMenuItem::minimize(app, None)?)
+        .item(&PredefinedMenuItem::fullscreen(app, None)?)
+        .build()?;
+    let menu = MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&edit_menu)
+        .item(&window_menu)
+        .build()?;
+    app.set_menu(menu)?;
+    log_shell(&resolve_data_root(), "应用菜单已安装（WAMX/编辑/窗口）");
+    Ok(())
 }
 
 fn resolve_port() -> u16 {

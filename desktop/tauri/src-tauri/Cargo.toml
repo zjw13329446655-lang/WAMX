@@ -27,6 +27,9 @@ libc = "0.2"
 # 必须与 tauri 2.13 依赖的 window-vibrancy 同版本（0.8.1），否则会编两份。
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.8.1"
+# v0.9.5 W1：Windows 上把 sidecar 加入 Job Object（KILL_ON_JOB_CLOSE）——
+# 壳异常退出/崩溃时，Windows 会连带结束 sidecar 及其子进程（ffmpeg），避免孤儿进程占端口。
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_Security"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8.1"

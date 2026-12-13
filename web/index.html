@@ -136,6 +136,23 @@
     </section>
   </div>
 
+  <!-- v0.9.5 W1：首次启动引导（仅桌面客户端首次显示；localStorage 记忆） -->
+  <div class="modal onboard-modal" v-if="onboard.open && license.ready && license.status !== 'unlicensed'"
+       role="dialog" aria-modal="true" aria-label="欢迎使用 WAMX">
+    <section class="license-card onboard-card">
+      <img class="onboard-logo" src="/static/logo/wamx-mark-sq-64.png" alt="WAMX">
+      <h2 class="onboard-title">欢迎使用 WAMX</h2>
+      <p class="onboard-sub">本地素材混剪，三步出片</p>
+      <ol class="onboard-steps">
+        <li><b>素材库</b>：扫描或导入素材，自动拆条、打标签。</li>
+        <li><b>框架库</b>：创建框架，把候选片段填进槽位（可裁剪）。</li>
+        <li><b>任务后台</b>：选框架和成片尺寸，一键出片。</li>
+      </ol>
+      <button type="button" class="btn btn-primary onboard-start" @click="closeOnboarding">开始使用</button>
+      <p class="onboard-hint">左侧轨「更多」里可以随时查看快捷键和帮助。</p>
+    </section>
+  </div>
+
   <!-- v0.9.2 Margin 授权：试用浮层（同一张激活页；Esc/点浮层外关闭，激活进行中不可关） -->
   <div class="modal license-modal" v-if="license.overlay" role="dialog" aria-modal="true" aria-label="激活 WAMX"
        @click.self="closeLicenseOverlay">
@@ -145,7 +162,7 @@
                    @activated="onLicenseActivated" @close="closeLicenseOverlay" @busy="onLicenseBusy"></license-panel>
   </div>
 
-  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || !!updateGate" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
+  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || !!updateGate || onboard.open" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
 
     <!-- ==================== 图标轨（主导航） ==================== -->
     <nav class="rail" ref="railEl" aria-label="主导航">

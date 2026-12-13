@@ -42,6 +42,8 @@ const app = createApp({
       },
       /* v0.9.4 强制更新：检测到 mandatory 更新时锁屏（{version,current,notes,url}；null=不锁） */
       updateGate: null,
+      /* v0.9.5 W1：首次启动引导（仅桌面客户端首次显示，localStorage 记忆） */
+      onboard: { open: false },
       detail: null,
       scanDlg: false, scanDir: "", scanKind: "video", scanRoots: [], scanErr: "", shortcutsDlg: false,
       importKind: "video",
@@ -713,6 +715,8 @@ const app = createApp({
     document.addEventListener("keydown", this.onDocKeydown);
     /* v0.9.2 Margin 授权：先过门禁（已授权 / 试用才加载主界面数据；未授权停在激活页） */
     this.initLicense();
+    /* v0.9.5 W1：首次启动引导（只在桌面壳首次显示） */
+    this.initOnboarding();
     /* v0.9.4 强制更新：update.js 检测到 mandatory 更新时调用，锁住主界面（只能去下载） */
     window.WAMX_ShowUpdateGate = (payload) => {
       const p = payload || {};
@@ -746,6 +750,21 @@ const app = createApp({
         throw new Error(msg);
       }
       return (await resp.json()).data;
+    },
+    /* ── v0.9.5 W1：首次启动引导 ── */
+    isDesktopShell() {
+      try { return document.documentElement.getAttribute("data-shell") === "tauri"; } catch (e) { return false; }
+    },
+    initOnboarding() {
+      /* 只在桌面客户端首次启动显示；浏览器/开发态不弹（避免干扰开发与 UI 验收） */
+      if (!this.isDesktopShell()) return;
+      let seen = "";
+      try { seen = localStorage.getItem("wamx-onboarded-v1") || ""; } catch (e) {}
+      if (!seen) this.onboard.open = true;
+    },
+    closeOnboarding() {
+      this.onboard.open = false;
+      try { localStorage.setItem("wamx-onboarded-v1", "1"); } catch (e) {}
     },
     /* ── v0.9.4 强制更新：阻塞层「去下载」 ── */
     /* 壳内：调已有命令弹原生提示（其「去下载」走 opener 打开下载页）；浏览器预览退回 window.open。 */
