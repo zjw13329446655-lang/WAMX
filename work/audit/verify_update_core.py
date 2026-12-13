@@ -359,6 +359,21 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         check("semver 比较", update.parse_version("1.2.3") > update.parse_version("1.2.2")
               and update.parse_version("0.9.10") > update.parse_version("0.9.9")
               and update.parse_version("1.0") is None)
+
+        # C13 file:// manifest（真机三态自测：本地文件即可，不必起 http 服务）
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        file_root = tmp / "file-mirror"
+        file_root.mkdir()
+        vf = bumped(8)
+        write_signed_manifest(file_root, key, manifest_for(vf), f"WAMX update manifest v{vf} (stable)")
+        fm = file_root / "releases" / "stable" / "manifest.json"
+        os.environ["WAMX_UPDATE_URL"] = fm.as_uri()
+        os.environ["WAMX_UPDATE_SIG_URL"] = fm.as_uri() + ".minisig"
+        r = update.check_for_update(force=True)
+        check("file:// manifest：status=update_available", r["status"] == "update_available", r["status"])
+        check("file:// manifest：latest 正确", r["latest"] == vf, str(r.get("latest")))
+        check("file:// manifest：签名仍校验（trusted comment 不符会被拒）",
+              r["status"] != "error" and not r["reason"], r.get("reason", ""))
     finally:
         os.environ.clear(); os.environ.update(env_backup)
         update.reset_cache()

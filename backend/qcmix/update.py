@@ -160,8 +160,11 @@ def _http_get(url: str) -> bytes:
     })
     try:
         with urllib.request.urlopen(req, timeout=_timeout()) as resp:
-            if resp.status != 200:
-                raise UpdateHttpError(f"HTTP {resp.status}")
+            # file:// 响应没有 status（Python 3.11 下为 None），本地自测允许；
+            # http(s) 仍要求 200。
+            status = getattr(resp, "status", None)
+            if status is not None and status != 200:
+                raise UpdateHttpError(f"HTTP {status}")
             return resp.read(2 * 1024 * 1024)
     except UpdateHttpError:
         raise
