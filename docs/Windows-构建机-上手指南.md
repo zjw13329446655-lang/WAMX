@@ -90,6 +90,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 
 | 现象 | 处理 |
 |---|---|
+| `check-env.ps1` 报「意外的标记」/中文乱码 | 旧包的 `check-env.ps1` 没有 UTF-8 BOM，Windows PowerShell 5.1 会把中文按 ANSI 解析而报错。用最新 kit（已修）或**直接跳过自检跑 `build.ps1`**（build.ps1 本身带 BOM，`[0/9]` 前置检查覆盖管理员/磁盘/网络/离线依赖） |
 | `[0/9]` 提示请用管理员 PowerShell | 开始菜单右键 →「终端(管理员)」重开 |
 | `[1/9]` Python 安装失败 | 手动装 [Python 3.11 x64](https://www.python.org/downloads/)（勾 Add python.exe to PATH）后重跑 |
 | `[2/9]` Rust 安装失败 | 多为网络；换网络/热点后重跑（不带 `-SkipPrereq`，会重试镜像与官网） |

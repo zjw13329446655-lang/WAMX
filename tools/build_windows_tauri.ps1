@@ -1,4 +1,4 @@
-# WAMX · Tauri 壳 Windows 构建（W2 预置脚本，2026-12-11）
+﻿# WAMX · Tauri 壳 Windows 构建（W2 预置脚本，2026-12-11）
 #
 # 前置：Windows 10/11 x64、Python 3.11 x64、Rust（rustup）、Node 18+（仅用于 npx tauri CLI）
 #       tools\ffmpeg\win-amd64\ffmpeg.exe + ffprobe.exe（静态版，含 libass）
