@@ -1,3 +1,4 @@
+> ⚠️ **已停用（历史文档）**：macOS 客户端自 v0.9.5 起改用 Tauri 壳（见 `docs/打包-macOS-Tauri.md`），本文件的 pywebview 方案不再维护。
 # macOS 测试版客户端构建（2026-12-10 · v4.68）
 
 > 用途：**内部测试用** Mac 客户端（Apple Silicon / arm64），双击运行、浏览器交互，行为与 Windows 便携版一致。
