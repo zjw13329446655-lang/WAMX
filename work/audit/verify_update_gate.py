@@ -48,6 +48,8 @@ window.__WAMX_LICENSE_FAKE__ = {
   activate: () => ({ok: true, seats: 1, failure: null, manage_url: null}),
   meta: () => ({device_name: '测试机', trial_days: 1, last_code: null, checks_online: false}),
 };
+// v0.9.5 W1：先标记「引导已看过」，否则首次启动引导浮层会遮挡要点的按钮
+try { localStorage.setItem('wamx-onboarded-v1', '1'); } catch (e) {}
 window.__WAMX_TAURI_CALLS__ = [];
 window.__TAURI__ = { core: { invoke: function (cmd, args) {
   window.__WAMX_TAURI_CALLS__.push({cmd: cmd, args: args || null});

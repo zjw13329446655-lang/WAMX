@@ -756,8 +756,10 @@ const app = createApp({
       try { return document.documentElement.getAttribute("data-shell") === "tauri"; } catch (e) { return false; }
     },
     initOnboarding() {
-      /* 只在桌面客户端首次启动显示；浏览器/开发态不弹（避免干扰开发与 UI 验收） */
+      /* 只在真桌面客户端首次启动显示（data-shell=tauri 且 Tauri IPC 存在）；
+         浏览器/开发态、以及 ?shell=tauri 的页面验收模拟都不弹（避免干扰开发与 UI 验收）。 */
       if (!this.isDesktopShell()) return;
+      if (!window.__TAURI__ || !window.__TAURI__.core) return;
       let seen = "";
       try { seen = localStorage.getItem("wamx-onboarded-v1") || ""; } catch (e) {}
       if (!seen) this.onboard.open = true;

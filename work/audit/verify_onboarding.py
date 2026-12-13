@@ -42,6 +42,8 @@ uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level
 """
 
 INIT = r"""
+// v0.9.5 W1：引导只在真 Tauri 壳显示（data-shell=tauri + __TAURI__ IPC），测试里补一个 fake
+window.__TAURI__ = { core: { invoke: () => Promise.resolve(null) } };
 window.__WAMX_LICENSE_FAKE__ = {
   status: () => ({status: 'licensed', ends_at: null, reason: null, detail: null}),
   activate: () => ({ok: true, seats: 1, failure: null, manage_url: null}),
