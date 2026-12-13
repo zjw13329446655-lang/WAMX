@@ -1,0 +1,269 @@
+"""v0.9.2 · Margin 激活码 / 试用期 · UI 与纯函数验收（fake bridge，不联网）。
+
+覆盖 vendor/margin-license/references/testing.md 第 1 节：
+  [A] 纯函数：激活码格式化/光标、剩余时间换算、文案映射
+  [B] 壳桥：浏览器开发版 dev 直通、__WAMX_LICENSE_FAKE__ 假实现注入
+  [C] 启动门禁 / 激活页（后续步骤补齐）
+  [D] 试用提示 / 浮层 / 运行中到期（后续步骤补齐）
+
+用法：.venv/bin/python work/audit/verify_license_ui.py
+测试库建在 work/.cache/license-ui/，临时端口 + 临时库，不碰真实 library / 8765。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+CACHE = ROOT / "work" / ".cache" / "license-ui"
+BACKEND = ROOT / "backend"
+PY = sys.executable
+RESULTS: list[tuple[bool, str, str]] = []
+ERRORS: list[str] = []
+BASE = ""
+
+SERVER_BOOT = r"""
+import os, sys, uvicorn
+sys.path.insert(0, os.environ["QCMIX_BACKEND"])
+from qcmix import db, library
+db.init_db(); library.migrate(); db.set_schema_version()
+from qcmix.api import app
+uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning")
+"""
+
+
+def check(label: str, ok, detail: str = "") -> None:
+    RESULTS.append((bool(ok), label, str(detail)))
+    print(("  PASS " if ok else "  FAIL ") + label + (f"  [{detail}]" if detail else ""))
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def start_server() -> subprocess.Popen:
+    lib = CACHE / "library"
+    out = CACHE / "output"
+    lib.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    port = free_port()
+    global BASE
+    BASE = f"http://127.0.0.1:{port}"
+    env = dict(os.environ, QCMIX_LIBRARY_DIR=str(lib), QCMIX_OUTPUT_DIR=str(out),
+               QCMIX_BACKEND=str(BACKEND), QCMIX_PORT=str(port))
+    proc = subprocess.Popen([PY, "-c", SERVER_BOOT], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env=env)
+    for _ in range(100):
+        try:
+            with urllib.request.urlopen(f"{BASE}/api/health", timeout=1) as r:
+                if r.status == 200:
+                    return proc
+        except Exception:
+            pass
+        time.sleep(0.1)
+    proc.kill()
+    raise SystemExit("测试服务启动失败")
+
+
+def watch(page, tag: str) -> None:
+    page.on("pageerror", lambda e: ERRORS.append(f"[{tag}] pageerror: {e}"))
+    page.on("console", lambda m: ERRORS.append(f"[{tag}] console.{m.type}: {m.text}")
+            if m.type == "error" and "Failed to load resource" not in m.text else None)
+
+
+def wait_splash(page) -> None:
+    for _ in range(60):
+        if page.evaluate("() => { const s = document.querySelector('#splash');"
+                         " return !s || getComputedStyle(s).display === 'none'"
+                         " || getComputedStyle(s).opacity === '0'; }"):
+            return
+        time.sleep(0.1)
+
+
+def open_page(browser, fake: dict | None = None, width: int = 1366, height: int = 800):
+    ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+    if fake is not None:
+        ctx.add_init_script("window.__WAMX_LICENSE_FAKE__ = " + json.dumps(fake, ensure_ascii=False) + ";")
+    page = ctx.new_page()
+    watch(page, "license")
+    page.goto(BASE + "/", wait_until="domcontentloaded")
+    page.wait_for_function("() => !!window.WAMX_License", timeout=10000)
+    return ctx, page
+
+
+def js(page, expr):
+    return page.evaluate(expr)
+
+
+# ── [A] 纯函数 ────────────────────────────────────────────────────────────
+def test_pure(page) -> None:
+    print("[A] 纯函数：激活码 / 剩余时间 / 文案")
+    cases = [
+        ("abcde fghjk-mnpqr stvwx", "ABCDEFGHJKMNPQRSTVWX"),
+        ("abcd efgh jkmn pqrs tvwx", "ABCDEFGHJKMNPQRSTVWX"),
+        ("iIlLoO1234", "1111001234"),
+        ("  abcd  ", "ABCD"),
+        ("ABCDE-FGHJK-MNPQR-STVWX-XXXXX", "ABCDEFGHJKMNPQRSTVWX"),  # 超过 20 位截断
+        ("", ""),
+    ]
+    for raw, want in cases:
+        got = js(page, f"() => window.WAMX_License.normalizeCode({json.dumps(raw)})")
+        check(f"normalizeCode({raw!r})", got == want, f"{got!r}")
+
+    check("formatCode 分组", js(page, "() => window.WAMX_License.formatCode('abcdefghjkmnpqrstvwx')") ==
+          "ABCDE-FGHJK-MNPQR-STVWX")
+    check("formatCode 不满 20 位", js(page, "() => window.WAMX_License.formatCode('abc')") == "ABC")
+    check("codeComplete true", js(page, "() => window.WAMX_License.codeComplete('abcde-fghjk-mnpqr-stvwx')") is True)
+    check("codeComplete false", js(page, "() => window.WAMX_License.codeComplete('abcde')") is False)
+
+    caret_cases = [
+        ("abcde", 5, "ABCDE", 5),
+        ("abcde f", 7, "ABCDE-F", 7),
+        ("abcde-", 6, "ABCDE", 5),
+        ("i1o", 3, "110", 3),
+        ("abcd efgh jkmn pqrs tvw", 23, "ABCDE-FGHJK-MNPQR-STVW", 22),
+    ]
+    for raw, caret, want_value, want_caret in caret_cases:
+        got = js(page, f"() => window.WAMX_License.formatCodeWithCaret({json.dumps(raw)}, {caret})")
+        check(f"formatCodeWithCaret({raw!r}, {caret})",
+              got == {"value": want_value, "caret": want_caret}, json.dumps(got, ensure_ascii=False))
+
+    trial_cases = [
+        (0, 0, 1, "ended", "试用已结束", True),
+        (100, 100, 1, "ended", "试用已结束", True),
+        (100, 100 + 3599, 1, "under-hour", "剩不到 1 小时", True),
+        (0, 3600, 1, "hours", "剩 1 小时", True),
+        (0, 3601, 1, "hours", "剩 2 小时", True),
+        (0, 86400, 1, "hours", "剩 24 小时", True),
+        (0, 86401, 2, "days", "剩 2 天", False),
+        (0, 2 * 86400, 2, "days", "剩 2 天", False),
+    ]
+    for now, ends, days, kind, text, warn in trial_cases:
+        got = js(page, f"() => window.WAMX_License.trialLeft({now}, {ends}, {days})")
+        ok = got and got.get("kind") == kind and got.get("text") == text and got.get("warn") == warn
+        check(f"trialLeft({now}, {ends}, {days}) = {text}", ok, json.dumps(got, ensure_ascii=False))
+
+    ratio = js(page, "() => window.WAMX_License.trialLeft(0, 43200, 1).ratio")
+    check("trialLeft 比例 = 0.5", abs(ratio - 0.5) < 0.001, str(ratio))
+    check("trialLeft 比例夹到 1", js(page, "() => window.WAMX_License.trialLeft(0, 999999999, 1).ratio") == 1.0)
+    check("trialLeft trial_days=0 按 1 天", abs(js(page, "() => window.WAMX_License.trialLeft(0, 43200, 0).ratio") - 0.5) < 0.001)
+
+    ts = 1795858535
+    want_time = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    got_time = js(page, f"() => window.WAMX_License.formatEndTime({ts})")
+    check("formatEndTime 本地时间", got_time == want_time, f"{got_time} vs {want_time}")
+
+    reasons = {
+        "no_code": "",
+        "invalid_code": "激活码无效，请检查后重新输入。",
+        "revoked": "这个激活码已失效。",
+        "removed": "这台电脑已被移出设备列表，请重新激活。",
+        "needs_online": "已超过一年没有联网校验，请联网后重试。",
+        "trial_ended": "试用期已结束，请输入激活码。",
+        "unavailable": "无法校验授权，请联系软件开发方。",
+    }
+    for reason, want in reasons.items():
+        got = js(page, f"() => window.WAMX_License.reasonText({json.dumps(reason)})")
+        check(f"reasonText({reason})", got == want, got)
+    check("reasonText 未知原因 = 空", js(page, "() => window.WAMX_License.reasonText('???')") == "")
+    check("trial_ended 用警示色", js(page, "() => window.WAMX_License.reasonWarn('trial_ended')") is True)
+    check("no_code 不用警示色", js(page, "() => window.WAMX_License.reasonWarn('no_code')") is False)
+
+    fails = {
+        "invalid_code": "激活码无效，请检查后重新输入。",
+        "revoked": "这个激活码已失效。",
+        "seats_full": "这个激活码的席位已用完。",
+        "rate_limited": "尝试太频繁，请稍后再试。",
+        "unreachable": "连不上授权服务，请检查网络后重试。",
+    }
+    for failure, want in fails.items():
+        got = js(page, f"() => window.WAMX_License.activateFailureText({json.dumps(failure)})")
+        check(f"activateFailureText({failure})", got == want, got)
+    check("activateFailureText 未知 = 连不上", js(page, "() => window.WAMX_License.activateFailureText('x')")
+          == fails["unreachable"])
+    check("SHOP_URL 指向 wamx 购买页",
+          js(page, "() => window.WAMX_License.SHOP_URL") ==
+          "https://margin.rightkey.studio/shop/wamx")
+
+
+# ── [B] 壳桥 ──────────────────────────────────────────────────────────────
+def test_bridge(browser) -> None:
+    print("[B] 壳桥：浏览器 dev 直通 / fake 注入")
+    ctx, page = open_page(browser)
+    check("浏览器开发版 mode=dev（不门禁）", js(page, "() => window.WAMX_License.bridge().mode") == "dev")
+    st = js(page, "() => window.WAMX_License.bridge().status()")
+    check("dev 直通：status=licensed", st and st.get("status") == "licensed", json.dumps(st, ensure_ascii=False))
+    meta = js(page, "() => window.WAMX_License.bridge().meta()")
+    check("dev meta：trial_days=1", meta and meta.get("trial_days") == 1 and meta.get("checks_online") is False,
+          json.dumps(meta, ensure_ascii=False))
+    ctx.close()
+
+    fake = {
+        "status": {"status": "unlicensed", "reason": "invalid_code", "ends_at": None, "detail": None},
+        "meta": {"device_name": "假设备", "trial_days": 1, "last_code": "ABCDE-FGHJK-MNPQR-STVWX",
+                 "checks_online": True},
+        "activate": {"ok": True, "seats": 3, "failure": None, "manage_url": None},
+    }
+    ctx, page = open_page(browser, fake=fake)
+    check("fake 注入 mode=fake", js(page, "() => window.WAMX_License.bridge().mode") == "fake")
+    st = js(page, "() => window.WAMX_License.bridge().status()")
+    check("fake status 生效", st and st.get("reason") == "invalid_code", json.dumps(st, ensure_ascii=False))
+    meta = js(page, "() => window.WAMX_License.bridge().meta()")
+    check("fake meta 生效", meta and meta.get("device_name") == "假设备" and meta.get("last_code"),
+          json.dumps(meta, ensure_ascii=False))
+    act = js(page, "() => window.WAMX_License.bridge().activate('abcde-fghjk-mnpqr-stvwx')")
+    check("fake activate 生效", act and act.get("ok") is True and act.get("seats") == 3,
+          json.dumps(act, ensure_ascii=False))
+    ctx.close()
+
+
+def main() -> int:
+    global CACHE
+    shutil.rmtree(CACHE, ignore_errors=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    server = start_server()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            ctx, page = open_page(browser)
+            wait_splash(page)
+            test_pure(page)
+            ctx.close()
+            test_bridge(browser)
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except Exception:
+            server.kill()
+
+    total = len(RESULTS)
+    passed = sum(1 for ok, *_ in RESULTS if ok)
+    print(f"\n==== {passed}/{total} PASS ====")
+    for ok, label, detail in RESULTS:
+        if not ok:
+            print("FAIL:", label, detail)
+    if ERRORS:
+        print("console/pageerror：")
+        for e in ERRORS:
+            print(" ", e)
+    sys.exit(0 if passed == total and not ERRORS else 1)
+
+
+if __name__ == "__main__":
+    main()
