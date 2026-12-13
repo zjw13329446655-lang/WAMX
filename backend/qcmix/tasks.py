@@ -27,7 +27,7 @@ from pathlib import Path
 
 from . import asr, db, naming, utils
 
-OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.PROJECT_ROOT / "output")))
+OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.DATA_ROOT / "output")))
 SETTING_OUTPUT_ROOT = "output_root"
 
 

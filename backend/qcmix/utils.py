@@ -31,6 +31,11 @@ if getattr(sys, "frozen", False):
 else:
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
+# 数据根（v0.9.5）：library/ output/ logs/ 等**可写数据**所在处。
+# 默认 = 资源根（Windows / 开发态行为不变）；macOS .app 里资源只读，
+# 壳会传 QCMIX_DATA_ROOT=~/Library/Application Support/WAMX。
+DATA_ROOT = Path(os.environ.get("QCMIX_DATA_ROOT") or PROJECT_ROOT).resolve()
+
 
 def platform_tag() -> str:
     """当前平台的工具目录名：darwin-arm64 / win-amd64 / win-arm64 / linux-x86_64。

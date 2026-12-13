@@ -16,7 +16,7 @@ import uvicorn
 
 from . import db, library, tasks
 from .api import app
-from .utils import PROJECT_ROOT
+from .utils import DATA_ROOT
 
 LOG_KEEP_DAYS = 7
 
@@ -68,7 +68,7 @@ def _setup_file_log() -> str:
     失败（目录不可写等）不能影响启动，所以整体 try 住。
     """
     try:
-        log_dir = PROJECT_ROOT / "logs"
+        log_dir = DATA_ROOT / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         cutoff = time.time() - LOG_KEEP_DAYS * 86400
         for old in log_dir.glob("wamx-*.log"):

@@ -18,7 +18,7 @@ from . import assets as assets_mod
 from . import music as music_mod
 from . import update as update_mod
 from . import db, library, naming, results_ops
-from .utils import PROJECT_ROOT
+from .utils import DATA_ROOT, PROJECT_ROOT
 
 WEB_DIR = PROJECT_ROOT / "web"
 app = FastAPI(title="qcmix 素材库", docs_url=None, redoc_url=None)
@@ -80,7 +80,7 @@ def library_info():
         "root": str(db.LIBRARY_ROOT),
         "db": str(db.DB_PATH),
         "backups": str(db.BACKUP_DIR),
-        "logs": str(PROJECT_ROOT / "logs"),
+        "logs": str(DATA_ROOT / "logs"),
     })
 
 

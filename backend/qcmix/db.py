@@ -9,9 +9,9 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .utils import PROJECT_ROOT
+from .utils import DATA_ROOT
 
-LIBRARY_ROOT = Path(os.environ.get("QCMIX_LIBRARY_DIR", str(PROJECT_ROOT / "library")))
+LIBRARY_ROOT = Path(os.environ.get("QCMIX_LIBRARY_DIR", str(DATA_ROOT / "library")))
 DB_PATH = LIBRARY_ROOT / "library.db"
 THUMB_DIR = LIBRARY_ROOT / ".thumbs"
 CLIP_DIR = LIBRARY_ROOT / ".segments"   # 方案B：拆条片段放隐藏系统目录

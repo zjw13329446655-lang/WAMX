@@ -394,6 +394,8 @@ struct ShellState {
 struct Launch {
     window: WebviewWindow,
     data_root: PathBuf,
+    /// 资源根（web/tools/models；macOS .app 里是 Contents/Resources，只读）
+    resource_root: PathBuf,
     port: u16,
     glass: GlassMode,
     material: Option<&'static str>,
@@ -603,6 +605,7 @@ fn main() {
             .build()?;
 
             let data_root = resolve_data_root();
+            let resource_root = resolve_resource_root();
             // v0.9.2：初始化 Margin 授权（读/建系统数据目录下的 license.json、读机器 ID）。
             licensing::set_data_root(data_root.clone());
             let licensing_impl = licensing::backend();
@@ -635,9 +638,19 @@ fn main() {
                 ),
             );
 
+            log_shell(
+                &data_root,
+                &format!(
+                    "数据根 {}；资源根 {}",
+                    data_root.display(),
+                    resource_root.display()
+                ),
+            );
+
             let ctx = Launch {
                 window,
                 data_root,
+                resource_root,
                 port: resolve_port(),
                 glass,
                 material,
@@ -665,7 +678,7 @@ fn main() {
 fn launch(ctx: Launch) {
     let app = ctx.window.app_handle().clone();
 
-    let mut cmd = match build_sidecar_command(&ctx.data_root, ctx.port) {
+    let mut cmd = match build_sidecar_command(&ctx.resource_root, &ctx.data_root, ctx.port) {
         Ok(cmd) => cmd,
         Err(err) => {
             eprintln!("[shell] {err}");
@@ -791,7 +804,7 @@ fn shutdown(app: &tauri::AppHandle) {
 
 // ---------------- sidecar 定位与启动 ----------------
 
-fn build_sidecar_command(data_root: &Path, port: u16) -> Result<Command, String> {
+fn build_sidecar_command(resource_root: &Path, data_root: &Path, port: u16) -> Result<Command, String> {
     let mut cmd = if let Ok(raw) = std::env::var("WAMX_SIDECAR_BIN") {
         let path = PathBuf::from(raw);
         if path.is_file() {
@@ -802,7 +815,7 @@ fn build_sidecar_command(data_root: &Path, port: u16) -> Result<Command, String>
                 path.display()
             ));
         }
-    } else if let Some(exe) = sidecar_exe(data_root) {
+    } else if let Some(exe) = sidecar_exe(resource_root) {
         eprintln!("[shell] 使用 sidecar：{}", exe.display());
         Command::new(exe)
     } else if let Some((python, root)) = dev_python() {
@@ -823,7 +836,8 @@ fn build_sidecar_command(data_root: &Path, port: u16) -> Result<Command, String>
 
     cmd.env("WAMX_SIDECAR", "1")
         .env("QCMIX_PORT", port.to_string())
-        .env("QCMIX_PROJECT_ROOT", data_root)
+        .env("QCMIX_PROJECT_ROOT", resource_root)
+        .env("QCMIX_DATA_ROOT", data_root)
         .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null());
 
@@ -860,13 +874,13 @@ fn build_sidecar_command(data_root: &Path, port: u16) -> Result<Command, String>
     Ok(cmd)
 }
 
-fn sidecar_exe(data_root: &Path) -> Option<PathBuf> {
+fn sidecar_exe(resource_root: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "wamx-server.exe"
     } else {
         "wamx-server"
     };
-    for base in [data_root.join("server"), data_root.join("bin")] {
+    for base in [resource_root.join("server"), resource_root.join("bin")] {
         let candidate = base.join(name);
         if candidate.is_file() {
             return Some(candidate);
@@ -915,10 +929,39 @@ fn repo_root() -> Option<PathBuf> {
     None
 }
 
-/// 数据根：web/tools/models/library/output/logs 所在目录（环境变量 > 开发仓库根 > exe 同级）。
+/// macOS .app 结构检测：exe 在 <...>/WAMX.app/Contents/MacOS/ 时返回 Contents 目录。
+#[cfg(target_os = "macos")]
+fn app_contents_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if dir.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = dir.parent()?;
+    if contents.file_name()? != "Contents" {
+        return None;
+    }
+    Some(contents.to_path_buf())
+}
+
+/// 数据根（v0.9.5）：library/output/logs 等**可写数据**所在目录。
+/// 环境变量 > macOS .app（用户资源库）> 开发仓库根 > exe 同级（Windows 打包态）。
 fn resolve_data_root() -> PathBuf {
     if let Ok(raw) = std::env::var("WAMX_DATA_ROOT") {
         return PathBuf::from(raw);
+    }
+    // .app 判定必须优先于 repo_root()：dist 目录可能就在仓库里，
+    // 否则会误把仓库根当数据根（真机装到别处才暴露）。
+    #[cfg(target_os = "macos")]
+    {
+        if app_contents_dir().is_some() {
+            if let Some(home) = std::env::var_os("HOME") {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("WAMX");
+            }
+        }
     }
     if let Some(root) = repo_root() {
         return root;
@@ -927,28 +970,36 @@ fn resolve_data_root() -> PathBuf {
         Ok(p) => p,
         Err(_) => return PathBuf::from("."),
     };
-    let dir = exe
-        .parent()
+    exe.parent()
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
-    // macOS .app：<x>/WAMX.app/Contents/MacOS/WAMX → 数据放在 <x>（与现有 PyInstaller 客户端一致，
-    // 不写进 .app 包，避免破坏签名/公证）
+/// 资源根（v0.9.5）：web/tools/models 所在目录（只读）。
+/// 环境变量 > macOS .app（Contents/Resources）> 开发仓库根 > exe 同级。
+fn resolve_resource_root() -> PathBuf {
+    if let Ok(raw) = std::env::var("WAMX_RESOURCE_ROOT") {
+        return PathBuf::from(raw);
+    }
     #[cfg(target_os = "macos")]
     {
-        let is_contents = dir
-            .parent()
-            .and_then(|p| p.file_name())
-            .map(|n| n == "Contents")
-            .unwrap_or(false);
-        if dir.file_name().map(|n| n == "MacOS").unwrap_or(false) && is_contents {
-            if let Some(parent) = dir.ancestors().nth(3) {
-                return parent.to_path_buf();
+        if let Some(contents) = app_contents_dir() {
+            let res = contents.join("Resources");
+            if res.is_dir() {
+                return res;
             }
         }
     }
-
-    dir
+    if let Some(root) = repo_root() {
+        return root;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return PathBuf::from("."),
+    };
+    exe.parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn resolve_port() -> u16 {

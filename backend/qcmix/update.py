@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import minisign
-from .utils import PROJECT_ROOT
+from .utils import DATA_ROOT
 from .version import CHANNEL_DEFAULT, __version__
 
 log = logging.getLogger("qcmix.update")
@@ -112,7 +112,7 @@ def _cache_path() -> Path:
     override = _env("WAMX_UPDATE_CACHE_FILE")
     if override:
         return Path(override)
-    return PROJECT_ROOT / CACHE_FILE
+    return DATA_ROOT / CACHE_FILE
 
 
 def _read_cache() -> dict | None:
