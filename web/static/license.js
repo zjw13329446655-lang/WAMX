@@ -195,6 +195,16 @@
     return cachedBridge;
   }
 
+  /* 打开外链：壳里走 open_license_url（只放行 Margin 域名），浏览器里 window.open。 */
+  function openExternal(url) {
+    var target = String(url || "");
+    if (!/^https:\/\/margin\.rightkey\.studio\//.test(target)) return Promise.resolve();
+    var invoke = tauriInvoke();
+    if (invoke) return invoke("open_license_url", { url: target });
+    try { window.open(target, "_blank", "noopener"); } catch (e) { }
+    return Promise.resolve();
+  }
+
   window.WAMX_License = {
     version: "0.9.2",
     APP_CODE: APP_CODE,
@@ -209,5 +219,6 @@
     reasonWarn: reasonWarn,
     activateFailureText: activateFailureText,
     bridge: bridge,
+    openExternal: openExternal,
   };
 })();

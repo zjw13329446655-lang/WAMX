@@ -24,6 +24,7 @@
     "allow-show-update-dialog",
     "allow-license-status",
     "allow-license-activate",
-    "allow-license-meta"
+    "allow-license-meta",
+    "allow-open-license-url"
   ]
 }

@@ -94,15 +94,55 @@ def wait_splash(page) -> None:
         time.sleep(0.1)
 
 
-def open_page(browser, fake: dict | None = None, width: int = 1366, height: int = 800):
+GATE_OBSERVER = r"""
+window.__licenseGateSeen = false;
+document.addEventListener("DOMContentLoaded", function () {
+  try {
+    new MutationObserver(function () {
+      if (document.querySelector(".license-gate")) window.__licenseGateSeen = true;
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+});
+window.__openedUrls = [];
+window.open = function (u) { window.__openedUrls.push(String(u)); return null; };
+"""
+
+
+def open_page(browser, fake: dict | None = None, width: int = 1366, height: int = 800,
+              init_script: str | None = None):
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
-    if fake is not None:
+    ctx.add_init_script(GATE_OBSERVER)
+    if init_script is not None:
+        ctx.add_init_script(init_script)
+    elif fake is not None:
         ctx.add_init_script("window.__WAMX_LICENSE_FAKE__ = " + json.dumps(fake, ensure_ascii=False) + ";")
     page = ctx.new_page()
     watch(page, "license")
     page.goto(BASE + "/", wait_until="domcontentloaded")
     page.wait_for_function("() => !!window.WAMX_License", timeout=10000)
     return ctx, page
+
+
+def fake_script(status=None, meta=None, activate=None) -> str:
+    """构造注入脚本；activate 可以是 JS 表达式（支持函数/延时 Promise）。"""
+    st = json.dumps(status if status is not None else {"status": "unlicensed", "reason": "no_code"}, ensure_ascii=False)
+    mt = json.dumps(meta if meta is not None else {"device_name": "测试电脑", "trial_days": 1,
+                                                  "last_code": None, "checks_online": False}, ensure_ascii=False)
+    act = activate if activate is not None else "{ ok: true, seats: 3, failure: null, manage_url: null }"
+    return ("window.__licenseActivateCalls = 0;"
+            "window.__WAMX_LICENSE_FAKE__ = {"
+            f" status: {st}, meta: {mt},"
+            f" activate: function (code) {{ window.__licenseActivateCalls++; window.__lastActivateCode = String(code);"
+            f" return Promise.resolve({act}); }}"
+            "};")
+
+
+def wait_gate(page, timeout: int = 5000) -> None:
+    page.wait_for_selector(".license-gate .license-card", state="visible", timeout=timeout)
+
+
+def wait_app(page, timeout: int = 8000) -> None:
+    page.wait_for_selector(".app-shell", state="visible", timeout=timeout)
 
 
 def js(page, expr):
@@ -231,6 +271,162 @@ def test_bridge(browser) -> None:
     ctx.close()
 
 
+# ── [C] 启动门禁 / 激活页（fake bridge，不联网）────────────────────────────
+def test_gate(browser) -> None:
+    print("[C] 启动门禁 / 激活页（fake bridge）")
+    GOOD_META = {"device_name": "测试电脑", "trial_days": 1,
+                 "last_code": "ABCDE-FGHJK-MNPQR-STVWX", "checks_online": True}
+
+    # 1) 已授权启动：直接进主界面，激活页一帧都不出现
+    ctx, page = open_page(browser, init_script=fake_script(status={"status": "licensed"}))
+    wait_app(page)
+    check("已授权：直接进主界面", page.locator(".app-shell").count() == 1)
+    check("已授权：激活页一帧都没出现", page.evaluate("() => window.__licenseGateSeen") is False)
+    ctx.close()
+
+    # 2) 没码、读不到机器 ID：立刻显示激活页
+    ctx, page = open_page(browser, init_script=fake_script(
+        status={"status": "unlicensed", "reason": "no_code"},
+        meta={"device_name": "测试电脑", "trial_days": 1, "last_code": None, "checks_online": False}))
+    t0 = time.time()
+    wait_gate(page)
+    cost = time.time() - t0
+    check("没码：立刻显示激活页（<1.5s）", cost < 1.5, f"{cost:.2f}s")
+    check("没码：不显示错误文案", page.locator(".license-err").inner_text().strip() == "")
+    check("激活页：产品名", "WAMX 需要激活" in page.locator(".license-title").inner_text())
+    check("激活页：简介", "本地千川素材自动混剪" in page.locator(".license-sub").inner_text())
+    check("激活页：购买入口", "前往 Margin 购买" in page.locator(".license-foot").inner_text())
+    check("激活页：本机名", "测试电脑" in page.locator(".license-device").inner_text())
+    check("门禁时主界面不渲染", page.locator(".app-shell").count() == 0)
+    ctx.close()
+
+    # 3) 输入框格式化 + 按钮可用性
+    ctx, page = open_page(browser, init_script=fake_script())
+    wait_gate(page)
+    inp = page.locator(".license-code")
+    btn = page.locator(".license-submit")
+    inp.fill("abcde")
+    check("输入 5 位自动大写", inp.input_value() == "ABCDE", inp.input_value())
+    check("不足 20 位按钮不可点", btn.is_disabled())
+    inp.fill("abcde fghjk-mnpqr stvwx")
+    check("粘贴小写+空格也能识别", inp.input_value() == "ABCDE-FGHJK-MNPQR-STVWX", inp.input_value())
+    check("满 20 位按钮可点", not btn.is_disabled())
+    inp.fill("iIlLoO2345")
+    check("I/L→1、O→0", inp.input_value() == "11110-02345", inp.input_value())
+    ctx.close()
+
+    # 4) 激活成功：显示席位数 → 约 1 秒后进主界面
+    ctx, page = open_page(browser, init_script=fake_script(activate="{ ok: true, seats: 5, failure: null, manage_url: null }"))
+    wait_gate(page)
+    page.locator(".license-code").fill("abcde-fghjk-mnpqr-stvwx")
+    page.locator(".license-submit").click()
+    page.wait_for_selector(".license-done", timeout=3000)
+    done_text = page.locator(".license-done").inner_text()
+    check("激活成功：显示已激活", "已激活" in done_text, done_text)
+    check("激活成功：显示席位数", "5 个席位" in done_text, done_text)
+    wait_app(page)
+    check("激活成功：约 1 秒后进主界面", page.locator(".app-shell").count() == 1)
+    check("激活成功：激活页消失", page.locator(".license-gate").count() == 0)
+    ctx.close()
+
+    # 5) 每种启动原因：文案 + 预填上次的码
+    reasons = {
+        "invalid_code": "激活码无效",
+        "revoked": "这个激活码已失效",
+        "removed": "这台电脑已被移出设备列表",
+        "needs_online": "已超过一年没有联网校验",
+        "trial_ended": "试用期已结束",
+        "unavailable": "无法校验授权",
+    }
+    for reason, text in reasons.items():
+        ctx, page = open_page(browser, init_script=fake_script(
+            status={"status": "unlicensed", "reason": reason, "detail": "配置错误示例"},
+            meta=GOOD_META))
+        wait_gate(page)
+        err = page.locator(".license-err").inner_text().strip()
+        check(f"原因 {reason}：显示对应文案", text in err, err)
+        check(f"原因 {reason}：预填上次的码",
+              page.locator(".license-code").input_value() == "ABCDE-FGHJK-MNPQR-STVWX",
+              page.locator(".license-code").input_value())
+        if reason == "trial_ended":
+            check("原因 trial_ended：警示态", "warn" in (page.locator(".license-err").get_attribute("class") or ""),
+                  page.locator(".license-err").get_attribute("class") or "")
+        ctx.close()
+
+    # 6) 配置损坏（Unavailable）：不能提交激活
+    ctx, page = open_page(browser, init_script=fake_script(
+        status={"status": "unlicensed", "reason": "unavailable", "detail": "公钥无效"},
+        meta=GOOD_META))
+    wait_gate(page)
+    check("unavailable：输入框禁用", page.locator(".license-code").is_disabled())
+    check("unavailable：激活按钮禁用", page.locator(".license-submit").is_disabled())
+    ctx.close()
+
+    # 7) 激活失败的各种提示
+    fails = [
+        ("invalid_code", "激活码无效", None),
+        ("rate_limited", "尝试太频繁", None),
+        ("unreachable", "连不上授权服务", None),
+        ("seats_full", "席位已用完", "https://margin.rightkey.studio/manage/abc"),
+    ]
+    for failure, text, manage in fails:
+        act = "{ ok: false, seats: null, failure: %s, manage_url: %s }" % (
+            json.dumps(failure), json.dumps(manage) if manage else "null")
+        ctx, page = open_page(browser, init_script=fake_script(activate=act))
+        wait_gate(page)
+        page.locator(".license-code").fill("abcde-fghjk-mnpqr-stvwx")
+        page.locator(".license-submit").click()
+        page.wait_for_function("() => document.querySelector('.license-err').innerText.trim().length > 0", timeout=3000)
+        err = page.locator(".license-err").inner_text().strip()
+        check(f"激活失败 {failure}：文案", text in err, err)
+        if manage:
+            check("席位已满：带「管理设备」入口", "管理设备" in err, err)
+            page.locator(".license-err .link-btn").click()
+            opened = page.evaluate("() => window.__openedUrls")
+            check("管理设备：打开服务端给的 manage_url", manage in opened, json.dumps(opened, ensure_ascii=False))
+        ctx.close()
+
+    # 8) 激活进行中不能重复提交
+    slow_activate = ("new Promise(function (resolve) { setTimeout(function () {"
+                     " resolve({ ok: true, seats: 2, failure: null, manage_url: null }); }, 500); })")
+    ctx, page = open_page(browser, init_script=fake_script(activate=slow_activate))
+    wait_gate(page)
+    page.locator(".license-code").fill("abcde-fghjk-mnpqr-stvwx")
+    page.locator(".license-submit").click()
+    page.wait_for_timeout(120)
+    check("激活中：按钮禁用", page.locator(".license-submit").is_disabled())
+    check("激活中：显示进行中文案", "正在激活" in page.locator(".license-submit").inner_text())
+    page.locator(".license-submit").click(force=True)
+    page.wait_for_timeout(700)
+    check("激活中：重复点击只调用一次", page.evaluate("() => window.__licenseActivateCalls") == 1,
+          page.evaluate("() => window.__licenseActivateCalls"))
+    ctx.close()
+
+    # 9) 1024 窄窗：不横向滚动、文字不截断
+    ctx, page = open_page(browser, width=1024, height=700, init_script=fake_script(
+        status={"status": "unlicensed", "reason": "trial_ended"}, meta=GOOD_META))
+    wait_gate(page)
+    check("1024：无横向滚动", page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"))
+    check("1024：说明文字不截断", page.evaluate(
+        "() => Array.from(document.querySelectorAll('.license-notes li,.license-sub,.license-foot')).every("
+        "el => el.scrollWidth <= el.clientWidth + 1)"))
+    ctx.close()
+
+    # 10) 门禁拦截业务快捷键、Esc 不关闭
+    ctx, page = open_page(browser, init_script=fake_script(
+        status={"status": "unlicensed", "reason": "no_code"},
+        meta={"device_name": "测试电脑", "trial_days": 1, "last_code": None, "checks_online": False}))
+    wait_gate(page)
+    page.keyboard.press("Escape")
+    page.keyboard.press("/")
+    page.keyboard.press("?")
+    page.wait_for_timeout(200)
+    check("门禁：Esc 不关闭激活页", page.locator(".license-gate").count() == 1)
+    check("门禁：业务快捷键不生效（无主界面）", page.locator(".app-shell").count() == 0)
+    check("门禁：焦点在激活码输入框", page.evaluate("() => document.activeElement && document.activeElement.classList.contains('license-code')"))
+    ctx.close()
+
+
 def main() -> int:
     global CACHE
     shutil.rmtree(CACHE, ignore_errors=True)
@@ -244,6 +440,7 @@ def main() -> int:
             test_pure(page)
             ctx.close()
             test_bridge(browser)
+            test_gate(browser)
             browser.close()
     finally:
         server.terminate()

@@ -114,7 +114,13 @@
       </button>
     </div>
   </div>
-  <div class="app-shell" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
+  <!-- v0.9.2 Margin 授权：启动门禁。未授权 / 试用到期时整屏停在激活页，主界面不渲染、不接收输入。 -->
+  <div class="license-gate" v-if="license.gate" role="main" aria-label="WAMX 激活">
+    <license-panel mode="gate" :reason="license.reason" :detail="license.detail" :meta="license.meta"
+                   @activated="onLicenseActivated"></license-panel>
+  </div>
+
+  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
 
     <!-- ==================== 图标轨（主导航） ==================== -->
     <nav class="rail" ref="railEl" aria-label="主导航">
@@ -2547,6 +2553,59 @@
     <span class="txt">{{bcReceipt.text}}</span>
   </div>
 </div>
+
+<!-- v0.9.2 Margin 授权：激活页模板（启动门禁与试用浮层共用同一张激活页；组件逻辑在 app.js） -->
+<template id="license-panel-tpl">
+  <section class="license-card" :class="['mode-' + mode, { 'is-done': success }]">
+    <button v-if="mode === 'overlay'" type="button" class="btn btn-icon license-close" :disabled="busy"
+            aria-label="关闭" title="关闭" @click="close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+
+    <div class="license-done" v-if="success" role="status" aria-live="polite">
+      <span class="license-done-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+      </span>
+      <b>已激活</b>
+      <p v-if="seats > 0">这个激活码共 {{ seats }} 个席位，正在打开 WAMX…</p>
+      <p v-else>正在打开 WAMX…</p>
+    </div>
+
+    <template v-else>
+      <header class="license-head">
+        <img class="license-lockup" src="/static/logo/wamx-lockup.png" alt="WAMX"/>
+        <div class="license-head-text">
+          <h2 class="license-title">{{ mode === 'overlay' ? '激活 WAMX' : 'WAMX 需要激活' }}</h2>
+          <p class="license-sub" v-if="mode === 'overlay' && trialText">试用中，{{ trialText }}（{{ trialEndText }} 到期）</p>
+          <p class="license-sub" v-else-if="mode === 'overlay'">到期后需要输入激活码才能继续使用。</p>
+          <p class="license-sub" v-else>本地千川素材自动混剪</p>
+        </div>
+      </header>
+
+      <label class="license-field">
+        <span class="license-label">激活码</span>
+        <input ref="codeInput" class="input license-code" :class="{ err: !!error }" :value="code"
+               :disabled="busy || unavailable" :aria-invalid="error ? 'true' : 'false'"
+               placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters"
+               spellcheck="false" maxlength="24" @input="onCodeInput" @keyup.enter="submit"/>
+      </label>
+      <p class="license-err" :class="{ warn: errorWarn }" role="alert" aria-live="polite"><template v-if="error">{{ error }}</template><a v-if="manageUrl" href="#" class="link-btn" @click.prevent="openManage">管理设备 ↗</a></p>
+      <button type="button" class="btn btn-primary license-submit" :class="{ 'is-busy': busy }"
+              :disabled="!canSubmit" @click="submit">
+        <span v-if="busy" class="spinner" aria-hidden="true"></span>
+        {{ busy ? '正在激活…' : '激活' }}
+      </button>
+      <ul class="license-notes">
+        <li>一个激活码可以在多台电脑上用（按席位数）。</li>
+        <li>激活后断网也能用一年，之后需要联网校验一次。</li>
+      </ul>
+      <footer class="license-foot">
+        <span class="license-device" :title="deviceName">本机：{{ deviceName || '…' }}</span>
+        <a href="#" class="link-btn" @click.prevent="openShop">没有激活码？前往 Margin 购买 ↗</a>
+      </footer>
+    </template>
+  </section>
+</template>
 
 <script src="/static/vendor/vue.global.prod.js"></script>
 <!-- v0.9.2 Margin 激活码 / 试用期：壳桥 + 纯函数（须在 app.js 之前） -->

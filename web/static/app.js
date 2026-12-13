@@ -35,6 +35,11 @@ const app = createApp({
       enterIds: [], enterDelays: {}, enterTimer: null,
       settingsOpen: false, themeMode: "system",
       reduceTransparency: false, reduceMotion: false,
+      /* v0.9.2 Margin 授权：启动门禁 / 试用提示 / 激活浮层（数据在 initLicense 里填） */
+      license: {
+        ready: false, status: "", endsAt: 0, reason: "", detail: "", meta: null,
+        gate: false, overlay: false, trial: null, activatedSeats: 0,
+      },
       detail: null,
       scanDlg: false, scanDir: "", scanKind: "video", scanRoots: [], scanErr: "", shortcutsDlg: false,
       importKind: "video",
@@ -691,14 +696,10 @@ const app = createApp({
     this._bcLastNav = this.nav;
     this._bcSkipAnimUntil = Date.now() + 1500;
     this.initSegs();
-    this.api("/api/scan/status").then(st => {
-      if (st && st.running) { this.scanJob = Object.assign({}, this.scanJob, st); this.startScanPoll(); }
-    }).catch(() => {});
     document.addEventListener("click", this.onDocClick);
-    /* 首屏数据就位 → 通知启动动画可以退场（splash.js 还要等最短展示 + /api/health） */
-    Promise.allSettled([this.loadStats(), this.loadFolders(), this.loadTags(), this.loadMusicTags(), this.loadMedia(), this.loadOutputSettings(), this.loadAssets()])
-      .finally(() => this.$nextTick(() => { if (window.WAMX_Splash) window.WAMX_Splash.appReady(); this.updateSideInd(true); this.observeNewCards(); this.updateTabInd(true); setTimeout(() => this.updateTabInd(true), 60); }));
     document.addEventListener("keydown", this.onDocKeydown);
+    /* v0.9.2 Margin 授权：先过门禁（已授权 / 试用才加载主界面数据；未授权停在激活页） */
+    this.initLicense();
     /* v4.34：滚动 / 缩放时行菜单不能悬空 */
     const closeFloating = () => {
       this.closeRowMenu(false);
@@ -722,6 +723,66 @@ const app = createApp({
         throw new Error(msg);
       }
       return (await resp.json()).data;
+    },
+    /* ── v0.9.2 Margin 授权：启动门禁 / 激活 ── */
+    async initLicense() {
+      const L = window.WAMX_License;
+      if (!L) { this.license.ready = true; this.beginApp(); return; }
+      const bridge = L.bridge();
+      let meta = null;
+      try { meta = await bridge.meta(); } catch (e) {}
+      this.license.meta = meta || { device_name: "", trial_days: 1, last_code: null, checks_online: false };
+      let status = null;
+      /* 超过 0.4 秒还没结果 → 开屏文案改成「正在校验授权…」（壳侧单次联网最多 10 秒超时） */
+      const slow = setTimeout(() => {
+        const el = document.querySelector(".splash-status");
+        if (el) el.textContent = "正在校验授权…";
+      }, 400);
+      try {
+        status = await bridge.status();
+      } catch (e) {
+        status = { status: "unlicensed", reason: "unavailable", detail: String(e || "授权校验失败") };
+      } finally {
+        clearTimeout(slow);
+      }
+      this.license.ready = true;
+      if (status && status.status === "trial") {
+        this.license.status = "trial";
+        this.license.endsAt = Number(status.ends_at) || 0;
+        this.beginApp();
+      } else if (status && status.status === "licensed") {
+        this.license.status = "licensed";
+        this.beginApp();
+      } else {
+        this.license.status = "unlicensed";
+        this.license.reason = (status && status.reason) || "unavailable";
+        this.license.detail = (status && status.detail) || "";
+        this.license.gate = true;
+        /* 门禁已出，让开屏退场（主界面不加载） */
+        if (window.WAMX_Splash) window.WAMX_Splash.appReady();
+      }
+    },
+    beginApp() {
+      if (this._booted) return;
+      this._booted = true;
+      this.api("/api/scan/status").then(st => {
+        if (st && st.running) { this.scanJob = Object.assign({}, this.scanJob, st); this.startScanPoll(); }
+      }).catch(() => {});
+      /* 首屏数据就位 → 通知启动动画可以退场（splash.js 还要等最短展示 + /api/health） */
+      Promise.allSettled([this.loadStats(), this.loadFolders(), this.loadTags(), this.loadMusicTags(), this.loadMedia(), this.loadOutputSettings(), this.loadAssets()])
+        .finally(() => this.$nextTick(() => { if (window.WAMX_Splash) window.WAMX_Splash.appReady(); this.updateSideInd(true); this.observeNewCards(); this.updateTabInd(true); setTimeout(() => this.updateTabInd(true), 60); }));
+    },
+    onLicenseActivated(payload) {
+      const seats = payload && typeof payload.seats === "number" ? payload.seats : 0;
+      this.license.activatedSeats = seats;
+      /* 激活成功页展示约 1 秒后进主界面 / 收起试用浮层 */
+      setTimeout(() => {
+        this.license.status = "licensed";
+        this.license.gate = false;
+        this.license.overlay = false;
+        this.license.trial = null;
+        if (!this._booted) this.beginApp();
+      }, 1000);
     },
     toggleSide() {
       this.sideOpen = !this.sideOpen;
@@ -1990,6 +2051,7 @@ const app = createApp({
     },
     onDocKeydown(e) {
       if (e.isComposing) return;             /* 中文输入法组合中不触发快捷键 */
+      if (this.license.gate || this.license.overlay) return;  /* v0.9.2 授权门禁/浮层拦截业务快捷键 */
       const editable = this.isEditableTarget(e.target);
 
       /* ?：快捷键说明（无弹窗、不在输入框） */
@@ -4220,6 +4282,106 @@ app.directive("clickable", {
         el.click();
       }
     });
+  },
+});
+
+/* v0.9.2 Margin 授权：激活页组件（启动门禁与试用浮层共用同一张激活页；SDK 联网调用在壳侧） */
+app.component("license-panel", {
+  template: "#license-panel-tpl",
+  props: {
+    mode: { type: String, default: "gate" },
+    reason: { type: String, default: "" },
+    detail: { type: String, default: "" },
+    meta: { type: Object, default: null },
+    trialText: { type: String, default: "" },
+    trialEndText: { type: String, default: "" },
+  },
+  emits: ["activated", "close"],
+  data() {
+    return {
+      code: "", busy: false, error: "", errorWarn: false, manageUrl: "",
+      success: false, seats: 0, deviceName: "", unavailable: false,
+    };
+  },
+  computed: {
+    canSubmit() {
+      return !this.busy && !this.success && !this.unavailable &&
+        !!window.WAMX_License && window.WAMX_License.codeComplete(this.code);
+    },
+  },
+  mounted() {
+    const L = window.WAMX_License;
+    if (this.meta) this.applyMeta(this.meta);
+    else L.bridge().meta().then(m => this.applyMeta(m)).catch(() => {});
+    /* 启动原因：只有门禁页显示；no_code 不显示错误（只留输入框） */
+    if (this.mode === "gate" && this.reason && this.reason !== "no_code") {
+      this.error = L.reasonText(this.reason);
+      this.errorWarn = L.reasonWarn(this.reason);
+      if (this.reason === "unavailable") {
+        this.unavailable = true;
+        if (this.detail) this.error += "（" + this.detail + "）";
+      }
+    }
+    document.addEventListener("keydown", this.onPanelKeydown, true);
+    this.$nextTick(() => { if (this.$refs.codeInput) this.$refs.codeInput.focus(); });
+  },
+  beforeUnmount() {
+    document.removeEventListener("keydown", this.onPanelKeydown, true);
+  },
+  methods: {
+    applyMeta(meta) {
+      if (!meta) return;
+      this.deviceName = String(meta.device_name || "");
+      if (meta.last_code) this.code = window.WAMX_License.formatCode(meta.last_code);
+    },
+    onCodeInput(e) {
+      const L = window.WAMX_License;
+      const el = e.target;
+      const res = L.formatCodeWithCaret(el.value, el.selectionStart);
+      this.code = res.value;
+      this.error = "";
+      this.errorWarn = false;
+      this.manageUrl = "";
+      this.$nextTick(() => {
+        try { el.value = this.code; el.setSelectionRange(res.caret, res.caret); } catch (err) {}
+      });
+    },
+    submit() {
+      if (!this.canSubmit) return;
+      const L = window.WAMX_License;
+      const self = this;
+      this.busy = true;
+      this.error = "";
+      this.errorWarn = false;
+      this.manageUrl = "";
+      L.bridge().activate(this.code).then(function (res) {
+        self.busy = false;
+        if (!res || res.ok !== true) {
+          self.error = L.activateFailureText(res && res.failure);
+          if (res && res.failure === "seats_full" && res.manage_url) self.manageUrl = String(res.manage_url);
+          return;
+        }
+        self.success = true;
+        self.seats = Number(res.seats) || 0;
+        self.$emit("activated", { seats: self.seats });
+      }).catch(function (err) {
+        self.busy = false;
+        self.error = L.reasonText("unavailable");
+        self.unavailable = true;
+      });
+    },
+    openShop() { window.WAMX_License.openExternal(window.WAMX_License.SHOP_URL); },
+    openManage() { if (this.manageUrl) window.WAMX_License.openExternal(this.manageUrl); },
+    close() { if (!this.busy) this.$emit("close"); },
+    onPanelKeydown(e) {
+      /* 浮层：Esc 关闭（进行中不可关）；键盘输入不外漏到主界面（主界面另用 inert + 全局守卫） */
+      if (this.mode !== "overlay") return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.busy) this.$emit("close");
+      }
+    },
   },
 });
 

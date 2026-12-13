@@ -513,6 +513,18 @@ async fn license_activate(
     }
 }
 
+/// 打开 Margin 授权相关外链（购买页 / 设备管理页）；只放行 margin.rightkey.studio 的 https 地址。
+#[tauri::command]
+fn open_license_url(url: String) -> Result<(), String> {
+    let parsed = url
+        .parse::<tauri::Url>()
+        .map_err(|e| format!("地址不合法：{e}"))?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("margin.rightkey.studio") {
+        return Err("只能打开 Margin 授权相关地址".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| format!("打开链接失败：{e}"))
+}
+
 #[tauri::command]
 fn license_meta(app: tauri::AppHandle) -> Result<LicenseMetaDto, String> {
     let licensing = licensing_impl(&app)?;
@@ -531,7 +543,8 @@ fn main() {
             show_update_dialog,
             license_status,
             license_activate,
-            license_meta
+            license_meta,
+            open_license_url
         ])
         // v0.9.0 热更新一期：原生提示框 + 打开下载页
         .plugin(tauri_plugin_dialog::init())

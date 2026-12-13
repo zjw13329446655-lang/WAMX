@@ -2020,3 +2020,89 @@ body.select-mode .music-row, body.select-mode .music-card { cursor: pointer; }
   .music-check, .music-check svg { transition: none !important; }
   .music-play:hover { transform: none; }
 }
+
+/* ============================================================
+   v0.9.2 Margin 激活码 / 试用期
+   启动门禁（整屏激活页）+ 激活页卡片（门禁与试用浮层共用）
+   只用 tokens；单色设计：主操作墨色实心，警示 = 加粗 + 墨色，不引入第二色相。
+   ============================================================ */
+.license-gate {
+  position: absolute; left: 0; right: 0; bottom: 0; top: 0;
+  z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--s-6);
+  overflow: auto;
+  background: var(--glass-sheet-bg);
+  -webkit-backdrop-filter: var(--glass-float-blur);
+  backdrop-filter: var(--glass-float-blur);
+}
+/* 无边框满窗形态：门禁落在卡片内、标题带下方（窗口按钮/拖拽条仍可用） */
+html[data-frame="frameless"] .license-gate { top: var(--titlebar-h); }
+
+.license-card {
+  position: relative;
+  width: min(var(--modal-w-sm), 92%);
+  display: flex; flex-direction: column; gap: var(--s-4);
+  padding: var(--s-6);
+  background: var(--card-float-bg);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-5);
+  box-shadow: var(--sh-card-float);
+  color: var(--text-1);
+  animation: modalIn var(--t-base);
+}
+
+.license-close { position: absolute; top: var(--s-2); right: var(--s-2); }
+
+.license-head { display: flex; align-items: center; gap: var(--s-4); padding-right: var(--s-6); }
+.license-lockup { height: calc(var(--s-8) + var(--s-4)); width: auto; flex: none; display: block; }
+.license-head-text { min-width: 0; }
+.license-title { font-size: var(--fs-20); font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.license-sub { margin-top: var(--s-1); font-size: var(--fs-13); color: var(--text-2); line-height: 1.6; }
+
+.license-field { display: flex; flex-direction: column; gap: var(--s-2); }
+.license-label { font-size: var(--fs-12); font-weight: 500; color: var(--text-2); }
+.license-code {
+  width: 100%; height: var(--s-8);
+  font-family: var(--font-num); font-size: var(--fs-16); font-weight: 500;
+  text-transform: uppercase;
+}
+.license-code:disabled { opacity: .6; }
+
+.license-err {
+  min-height: calc(var(--fs-12) * 1.8);
+  font-size: var(--fs-12); line-height: 1.8; color: var(--text-2);
+}
+.license-err.warn { color: var(--text-1); font-weight: 600; }
+.license-err .link-btn { margin-left: var(--s-1); font-size: var(--fs-12); }
+
+.license-submit { width: 100%; height: var(--s-8); font-size: var(--fs-14); }
+
+.license-notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-1); }
+.license-notes li { position: relative; padding-left: var(--s-3); font-size: var(--fs-12); line-height: 1.7; color: var(--text-2); }
+.license-notes li::before {
+  content: ""; position: absolute; left: 0; top: calc(var(--s-1) + var(--s-1));
+  width: var(--s-1); height: var(--s-1); border-radius: 50%; background: var(--line-3);
+}
+
+.license-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  padding-top: var(--s-3); border-top: 1px solid var(--line-1);
+  font-size: var(--fs-12); color: var(--text-2);
+}
+.license-foot .link-btn { font-size: var(--fs-12); flex: none; }
+.license-device { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.license-done { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); padding: var(--s-5) 0; text-align: center; }
+.license-done-icon {
+  width: var(--s-8); height: var(--s-8); border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--btn-black); color: var(--on-black); box-shadow: var(--sh-float-chip);
+}
+.license-done-icon svg { width: var(--s-5); height: var(--s-5); }
+.license-done b { font-size: var(--fs-16); font-weight: 600; }
+.license-done p { font-size: var(--fs-13); color: var(--text-2); line-height: 1.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .license-card { animation: none; }
+}
