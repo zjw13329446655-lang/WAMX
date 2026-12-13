@@ -4,7 +4,7 @@
 > 目标形态：**Tauri v2 原生窗口 + Python sidecar**，无浏览器、无控制台黑框；模型随包、数据在 app 外。
 > 相关：交接 `docs/交接-新会话-2026-12-11-Tauri公测路线.md`；壳工程 `desktop/tauri/`；报告 `work/audit/v4.78-tauri-w0-report.md`。
 
-> 2026-12-13：应用版本升到 **0.9.1**（更新改为强制更新，见 `docs/热更新一期.md`）；Windows 构建机新手指引 = `docs/Windows-构建机-上手指南.md`（check-env.ps1 + build.ps1 三步走）。
+> 2026-12-13：应用版本升到 **0.9.2**（强制更新 + Margin 激活码/试用期，见 `docs/热更新一期.md`、`docs/授权-Margin-接入.md`）；Windows 构建机新手指引 = `docs/Windows-构建机-上手指南.md`（check-env.ps1 + build.ps1 三步走）。
 
 ## 1. 目标产物与目录布局
 
@@ -111,7 +111,7 @@ CI（若改用 GitHub Actions）：`desktop/tauri/ci/windows-build.yml`（手动
 - 远程页面（`http://127.0.0.1`）通过 `withGlobalTauri` + `capabilities/default.json` 的 `remote.urls` 只放开窗口控制最小集：
   `minimize / toggle-maximize / is-maximized / close / start-dragging / set-title / internal-toggle-maximize`。
 - 窗口形态（v4.82）：满窗卡片——窗口尺寸 = 内容 1366×800（最小 1024×700），无留缝；`#app` 铺满 + 保留 30 圆角 + 描边（四角透桌面）；卡片内 32px 标题带（拖拽 + WAMX + 窗口按钮，Mac 红黄绿左上 / Windows 玻璃三枚右上）。真机需复测：拖动 / 按钮 / 最大化 / Aero Snap / 缩放边 / 高 DPI。
-- 构建 kit（v0.9.1 强制更新）：`dist-kit/WAMX-tauri-windows-kit-2026-12-13-v0.9.1.zip`；构建机解压覆盖到纯英文目录（**不要删 `.wamx-cache`**），先跑 `check-env.ps1` 再跑 `build.ps1`。旧 kit 不含 v0.9.1 改动。
+- 构建 kit（v0.9.2 强制更新 + Margin 授权）：`dist-kit/WAMX-tauri-windows-kit-2026-12-13-v0.9.2.zip`；构建机解压覆盖到纯英文目录（**不要删 `.wamx-cache`**），先跑 `check-env.ps1` 再跑 `build.ps1`。旧 kit 不含 v0.9.1 改动。
 - 材质明暗（v4.81 / v4.83 扩展）：Mica 与 **Acrylic** 都跟**应用主题**（页面经 IPC `set_material_theme` 同步），不跟系统；系统深浅只决定应用默认主题。
 - 材质对比开关（v4.81，v4.83 默认改 Acrylic）：`set WAMX_MATERIAL=acrylic`（**v4.83 默认**，模糊窗后桌面，观感最「透」；Win10 可能卡）/ `=mica`（近不透明淡色面）/ `=acrylic`（模糊窗后内容，观感更「透」，Win10 可能卡）/ `=blur`（最轻）。
   **注意**：Mica 是近不透明的淡色面（浅色主题≈浅灰），看不到桌面；要真「透」用 Acrylic。切主题时只有 mica 会被重设明暗。

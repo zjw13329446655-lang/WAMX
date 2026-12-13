@@ -1,4 +1,4 @@
-# WAMX · Windows 构建机上手指南（2026-12-13 · kit v0.9.1）
+# WAMX · Windows 构建机上手指南（2026-12-13 · kit v0.9.2）
 
 > **一句话**：这台 Windows 机只干两件事——① 首次搭环境 + 出 **0.9.1** 安装包（用于验证强制更新）；② 之后重打 **0.9.2 公测包**。
 > 不需要装 Git、不需要改代码、不需要提前装 VS/Rust/Python/Node/NSIS：**kit 里的 `build.ps1` 会自动安装**。
@@ -18,7 +18,7 @@
 
 ### 第 1 步：解压 kit
 
-把 `WAMX-tauri-windows-kit-2026-12-13-v0.9.1.zip` 解压到上面的纯英文路径。
+把 `WAMX-tauri-windows-kit-2026-12-13-v0.9.2.zip` 解压到上面的纯英文路径。
 
 - zip **根目录就是 `WAMX-tauri-windows-kit`**，解压后目录结构直接是 `D:\WAMX-tauri-windows-kit\build.ps1`。
 - 如果机器上**已有旧 kit 目录**：解压时选「替换/覆盖」到**同一个目录**，**不要删整个目录**——`.wamx-cache\`（Rust/VS 缓存）不在 zip 里，覆盖会保留，之后重打只要 3–6 分钟。
@@ -49,11 +49,11 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 **成功口径**：
 
-- 产物：`out\WAMX_0.9.1_x64-setup.exe` + `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
+- 产物：`out\WAMX_0.9.2_x64-setup.exe` + `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
 - `build-log.txt` 末尾出现类似：`冒烟通过：页面加载成功、退出码 0、sidecar 已清理`
 - 失败也没关系：**把 `build-log.txt` 发回**，里面每一步都有明确原因。
 
-## 2. 0.9.1 真机验收清单（出包后）
+## 2. 0.9.2 真机验收清单（出包后）
 
 便携版（`out\portable\WAMX.exe`）与安装版各跑一次：
 
@@ -72,19 +72,19 @@ powershell -ExecutionPolicy Bypass -File build.ps1
   - 删掉文件/断网：不弹也不报错。
   - 切换测试状态：删 `out\portable\library\.update-check.json`（6h 缓存）或启动加 `?update=1`。
   - 排障：设 `$env:WAMX_UPDATE_PROBE="1"` 只写日志不弹窗。
-- [ ] 安装器：双击 `out\WAMX_0.9.1_x64-setup.exe` 安装 → 启动 → 关窗后任务管理器无 `WAMX.exe` / `wamx-server.exe` → 卸载（程序目录清空、`library\output` 保留）
+- [ ] 安装器：双击 `out\WAMX_0.9.2_x64-setup.exe` 安装 → 启动 → 关窗后任务管理器无 `WAMX.exe` / `wamx-server.exe` → 卸载（程序目录清空、`library\output` 保留）
 - [ ] 回传：截图（浅/深窗口、更新弹窗）+ `out\portable\logs\wamx-*.log` + `logs\desktop-shell.log`
 
-## 3. 之后重打 0.9.2 公测包（约 3–6 分钟）
+## 3. 之后重打 0.9.3 更新包（约 3–6 分钟）
 
 ```powershell
-# 把新的 kit v0.9.2 解压覆盖同一目录（保留 .wamx-cache），然后：
+# 把新的 kit v0.9.3 解压覆盖同一目录（保留 .wamx-cache），然后：
 cd D:\WAMX-tauri-windows-kit
 powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 ```
 
 - 公测包默认**不带模型**（约 200MB）；要带模型用 `-WithModel`（需要 `models\whisper-medium`，整包约 1.2–1.5GB，首次启动更慢）。
-- 产物同样回传：`out\WAMX_0.9.2_x64-setup.exe` + `build-log.txt`。
+- 产物同样回传：`out\WAMX_0.9.3_x64-setup.exe` + `build-log.txt`。
 
 ## 4. 常见失败与处理
 
@@ -109,5 +109,5 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 
 ## 6. 这台机器的定位（产品 2026-12-13 拍板）
 
-- 这台 Windows 机**临时用于本轮出包**（0.9.1 验证包 + 0.9.2 公测包），**不作为长期构建机**；CI 后续再说（工作区无 git，前置未做）。
+- 这台 Windows 机**临时用于本轮出包**（0.9.2 公测候选包 + 0.9.3 更新验证包），**不作为长期构建机**；CI 后续再说（工作区无 git，前置未做）。
 - 本轮出完包后环境可以不保留；若之后还要打补丁包，按 §1 重新解压 kit 跑一次完整构建（40–70 分钟）即可。

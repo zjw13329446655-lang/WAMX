@@ -1,6 +1,6 @@
 # WAMX · Margin 激活码 + 试用期接入方案（2026-12-13 · 待产品确认）
 
-> 状态：**只完成资料落位与项目侦察，未改任何生产代码**。本文确认后按 §7 步骤实施。
+> 状态：**已确认并执行完成**（2026-12-13）。产品拍板：接法按推荐、厂商名暂用 `WAMX`、先建 git 仓库按步提交、先出样张（已出 `work/ui-shots/v4.84/`）；实施结果与真机清单见 `docs/授权-Margin-接入.md`、报告 `work/audit/v0.9.2-license-report.md`。本文保留为方案/改文件清单记录。
 > 依据：`vendor/margin-license/`（原始 SKILL.md、references/flow-and-ui.md、protocol.md、testing.md、templates/licensing.rs、sdk/license 0.2.0）。
 
 ## 1. 资料与 skill 已就位
@@ -158,7 +158,7 @@
 - 试用提示位置/样式需产品确认（见 §9 待确认）。
 - 0.9.2 出包：kit 需补 SDK 源文件（体积 +约 60KB），打包配置/名称/图标不变。
 
-## 11. 需要你拍板（6 项）
+## 11. 需要你拍板（6 项）——已拍板：接法确认 / vendor=WAMX（首个对外版本前可改）/ git 已初始化并按步提交 / 先出样张 / 试用提示放筛选栏头部 / 浏览器开发版不门禁
 
 1. **接法**：Rust 壳用 SDK + Web UI（本文方案）确认？
 2. **厂商名**：授权文件路径 `<厂商名>/wamx/license.json`，定了不能改，请给一个（公司名/品牌英文名均可）。

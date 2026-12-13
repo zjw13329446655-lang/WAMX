@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-license-url"
+description = "Enables the open_license_url command without any pre-configured scope."
+commands.allow = ["open_license_url"]
+
+[[permission]]
+identifier = "deny-open-license-url"
+description = "Denies the open_license_url command without any pre-configured scope."
+commands.deny = ["open_license_url"]
