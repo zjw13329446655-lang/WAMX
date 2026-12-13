@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -287,6 +288,19 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         r4 = update.check_for_update(force=True)
         check("force=1 绕过缓存拿到新版本", r4["latest"] == v3 and r4["cached"] is False,
               f'{r4["latest"]} cached={r4["cached"]}')
+
+        # C2b 缓存只在同版本内有效（v0.9.4：升级后不沿用旧版本缓存，避免升级后仍误弹更新）
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        stale = {"at": time.time(), "result": {
+            "status": "update_available", "current": "0.9.2", "channel": "stable",
+            "latest": "9.9.9", "notes": "", "published_at": "", "download_url": "http://x/y.exe",
+            "sha256": "", "size": 0, "mandatory": False, "reason": "",
+            "checked_at": "2026-01-01T00:00:00+08:00",
+        }}
+        cache_file.write_text(json.dumps(stale, ensure_ascii=False), encoding="utf-8")
+        r = update.check_for_update()  # 非 force：旧版本缓存必须忽略并重新检查
+        check("缓存按版本失效：旧版本缓存被忽略（cached=False）", r["cached"] is False, str(r.get("cached")))
+        check("缓存按版本失效：不沿用旧 latest", r["latest"] != "9.9.9", str(r.get("latest")))
 
         # C3 无更新
         update.reset_cache(); cache_file.unlink(missing_ok=True)

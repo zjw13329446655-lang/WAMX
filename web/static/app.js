@@ -40,6 +40,8 @@ const app = createApp({
         ready: false, status: "", endsAt: 0, reason: "", detail: "", meta: null,
         gate: false, overlay: false, trial: null, activatedSeats: 0, activating: false,
       },
+      /* v0.9.4 强制更新：检测到 mandatory 更新时锁屏（{version,current,notes,url}；null=不锁） */
+      updateGate: null,
       detail: null,
       scanDlg: false, scanDir: "", scanKind: "video", scanRoots: [], scanErr: "", shortcutsDlg: false,
       importKind: "video",
@@ -711,6 +713,16 @@ const app = createApp({
     document.addEventListener("keydown", this.onDocKeydown);
     /* v0.9.2 Margin 授权：先过门禁（已授权 / 试用才加载主界面数据；未授权停在激活页） */
     this.initLicense();
+    /* v0.9.4 强制更新：update.js 检测到 mandatory 更新时调用，锁住主界面（只能去下载） */
+    window.WAMX_ShowUpdateGate = (payload) => {
+      const p = payload || {};
+      this.updateGate = {
+        version: String(p.version || ""),
+        current: String(p.current || ""),
+        notes: String(p.notes || ""),
+        url: String(p.url || ""),
+      };
+    };
     /* v4.34：滚动 / 缩放时行菜单不能悬空 */
     const closeFloating = () => {
       this.closeRowMenu(false);
@@ -734,6 +746,25 @@ const app = createApp({
         throw new Error(msg);
       }
       return (await resp.json()).data;
+    },
+    /* ── v0.9.4 强制更新：阻塞层「去下载」 ── */
+    /* 壳内：调已有命令弹原生提示（其「去下载」走 opener 打开下载页）；浏览器预览退回 window.open。 */
+    openUpdateDownload() {
+      const g = this.updateGate || {};
+      const url = String(g.url || "");
+      if (!url) return;
+      const t = window.__TAURI__;
+      if (t && t.core && typeof t.core.invoke === "function") {
+        t.core.invoke("show_update_dialog", {
+          version: String(g.version || ""),
+          current: String(g.current || ""),
+          notes: String(g.notes || ""),
+          url: url,
+          mandatory: true,
+        }).catch(() => {});
+        return;
+      }
+      try { window.open(url, "_blank", "noopener"); } catch (e) {}
     },
     /* ── v0.9.2 Margin 授权：启动门禁 / 激活 ── */
     async initLicense() {

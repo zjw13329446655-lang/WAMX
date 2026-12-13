@@ -40,6 +40,14 @@
     try { if (version) localStorage.setItem(SKIP_KEY, version); } catch (e) {}
   }
 
+  /* v0.9.4 强制更新：检测到 mandatory 更新时先锁住界面（全屏阻塞层），再让壳弹原生提示。
+     阻塞层不提供关闭入口；断网 / 服务端异常 / 无更新都不阻塞。 */
+  function showGate(payload) {
+    try {
+      if (typeof window.WAMX_ShowUpdateGate === "function") window.WAMX_ShowUpdateGate(payload);
+    } catch (e) { }
+  }
+
   function checkAndPrompt() {
     // 只在桌面壳（Tauri）里跑：浏览器形态/无 IPC 时静默跳过，避免无意义的网络请求
     var invoke = ipcInvoke();
@@ -56,6 +64,13 @@
         var mandatory = d.mandatory === true;
         // 强制更新不给「稍后」：忽略 skip 记忆，每次启动都提示
         if (!mandatory && !q.force && skipped() === d.latest) return;
+        // v0.9.4：强制更新 = 全屏阻塞（主界面不可用），只能去下载；非强制仍只是弹窗提示
+        if (mandatory) showGate({
+          version: String(d.latest),
+          current: String(d.current || ""),
+          notes: String(d.notes || ""),
+          url: String(d.download_url),
+        });
         return invoke("show_update_dialog", {
           version: String(d.latest),
           current: String(d.current || ""),

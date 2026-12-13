@@ -259,7 +259,10 @@ def check_for_update(force: bool = False) -> dict:
     with _lock:
         if not force:
             cached = _read_cache()
-            if cached and (time.time() - float(cached["at"])) < _ttl():
+            # 缓存只在「同一个程序版本」内有效：升级后必须重新检查，
+            # 否则升级到新版的客户端会拿旧版本缓存继续提示更新（v0.9.4 修复）。
+            if (cached and (time.time() - float(cached["at"])) < _ttl()
+                    and str(cached["result"].get("current", "")) == __version__):
                 result = dict(cached["result"])
                 result["cached"] = True
                 return result
