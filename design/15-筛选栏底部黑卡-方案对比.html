@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 筛选栏底部黑卡 · 方案对比（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     15 · 筛选栏底部黑卡 · 方案对比（非产品界面）
+     只改黑卡内部，不动工具行 / 内容区。三个方向：
+       A 体检卡：数字 + 异常摘要 + 一个文字入口（回答「我该处理什么」）
+       B 回执卡：数字 + 最近一次动态（回答「刚刚发生了什么」）
+       C 状态优先：状态为主、数字为辅（回答「现在在发生什么」，任务页）
+     数据均为示例值；视觉值全部走 design-tokens.css（v8.5）。
+     ============================================================ */
+  :root { --doc-w: 1120px; }
+  html, body { min-height:100%; }
+  body {
+    margin:0; padding:32px 32px 72px; background:var(--bg-0); color:var(--text-1);
+    font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased;
+  }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; display:flex; align-items:center; gap:8px; }
+
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:12px 14px; }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  .legend { display:grid; grid-template-columns:repeat(4, 240px); gap:24px; margin:26px 0 10px; }
+  .legend .lg { color:var(--text-2); font-size:var(--fs-12); line-height:1.6; }
+  .legend .lg b { display:inline-flex; align-items:center; gap:6px; color:var(--text-1); font-size:var(--fs-13); font-weight:600; }
+  .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); }
+  .tag.rec { border-color:var(--text-1); background:var(--text-1); color:var(--bg-1); }
+
+  .page-row { margin:26px 0 34px; }
+  .row-head { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; }
+  .row-head h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .row-head span { color:var(--text-2); font-size:var(--fs-12); }
+  .grid4 { display:grid; grid-template-columns:repeat(4, 240px); gap:24px; align-items:end; }
+
+  /* ── 迷你筛选栏：完整 240 宽、带上下文，方便判断黑卡在侧栏底部的比例 ── */
+  .sx {
+    width:240px; height:392px; display:flex; flex-direction:column; overflow:hidden;
+    border-radius:var(--r-4); border:1px solid var(--line-1);
+    background:var(--glass-panel-bg);
+    -webkit-backdrop-filter:var(--glass-float-blur); backdrop-filter:var(--glass-float-blur);
+    box-shadow:var(--sh-float-block);
+  }
+  .sx-head { flex:none; padding:16px 14px 6px; }
+  .sx-head h3 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .sx-head .m { margin-top:3px; color:var(--text-2); font-size:var(--fs-12); }
+  .sx-list { flex:1; min-height:0; padding:6px 10px 8px; overflow:hidden; }
+  .sx-item { display:flex; align-items:center; gap:9px; height:36px; padding:0 10px; border-radius:var(--r-2); color:var(--text-2); font-size:var(--fs-13); }
+  .sx-item.on { background:var(--accent-bg); color:var(--text-1); }
+  .sx-item svg { width:17px; height:17px; flex:none; }
+  .sx-item .n { margin-left:auto; flex:none; color:var(--text-2); font:var(--fs-12) var(--font-num); }
+  .sx-title { padding:12px 8px 5px; color:var(--text-2); font-size:var(--fs-11); font-weight:500; letter-spacing:.04em; }
+  .sx-foot { flex:none; padding:10px 12px 14px; }
+  .sx-foot .stats-box { margin:0; }
+
+  /* ── 黑卡内部：三种方案共用的新增行（只用 ink / brand 语义 token） ── */
+  .stats-box .t .kwhen { margin-left:auto; color:var(--ink-text-2); font:400 var(--fs-10)/1.4 var(--font-num); letter-spacing:0; }
+  .kfoot { display:flex; align-items:center; gap:8px; margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); font-size:var(--fs-11); line-height:1.5; color:var(--ink-text-2); }
+  .kfoot .txt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .kfoot .txt b { color:var(--ink-text); font-weight:500; }
+  .klink { display:inline-flex; align-items:center; gap:2px; flex:none; padding:0; border:0; background:none; color:var(--ink-text); font:inherit; font-size:var(--fs-11); text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+  .klink svg { width:11px; height:11px; display:block; }
+  .kstate { display:flex; align-items:center; gap:7px; padding:4px 6px 0; color:var(--ink-text); font-size:var(--fs-13); font-weight:600; }
+  .ksub { padding:2px 6px 0; color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.5; }
+  .kbar { height:5px; margin:9px 6px 0; border-radius:var(--r-pill); background:rgba(255,255,255,.12); overflow:hidden; }
+  .kbar i { display:block; height:100%; width:30%; border-radius:inherit; background:var(--aurora-grad-h); }
+  .stats-box .nums-sm { margin-top:10px; }
+  .nums-sm .cell b { font-size:var(--fs-13); }
+  .nums-sm .cell span { font-size:var(--fs-10); }
+  .stats-box.alt { background:var(--ink-card); }
+
+  .cap { margin-top:10px; color:var(--text-2); font-size:var(--fs-11); line-height:1.6; min-height:34px; }
+  .cap b { color:var(--text-1); font-weight:500; }
+
+  /* ── 反例 ── */
+  .bad-row { display:grid; grid-template-columns:repeat(2, 240px); gap:24px; margin:12px 0 6px; }
+  .sx.bad { border-style:dashed; border-color:var(--line-3); }
+  .kbtns { display:flex; flex-direction:column; gap:6px; margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); }
+  .kbtns .ghost { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:26px; border-radius:var(--r-pill); border:1px solid rgba(255,255,255,.28); background:transparent; color:var(--ink-text); font-size:var(--fs-11); cursor:pointer; }
+  .kbtns .ghost svg { width:12px; height:12px; }
+  .kdesc { margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.65; }
+  .bad-note { color:var(--text-2); font-size:var(--fs-12); line-height:1.8; margin:2px 0 26px; max-width:760px; }
+  .bad-note b { color:var(--text-1); font-weight:600; }
+
+  /* ── 说明表 ── */
+  .notes { margin:28px 0 0; border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); overflow:hidden; }
+  .notes .hd, .notes .tr { display:grid; grid-template-columns:150px 1fr 1fr 1fr 118px; gap:0; }
+  .notes .hd { background:var(--bg-3); color:var(--text-2); font-size:var(--fs-11); font-weight:500; letter-spacing:.02em; }
+  .notes .hd > div, .notes .tr > div { padding:10px 14px; border-bottom:1px solid var(--line-1); border-right:1px solid var(--line-1); min-width:0; }
+  .notes .hd > div:last-child, .notes .tr > div:last-child { border-right:0; }
+  .notes .tr:last-child > div { border-bottom:0; }
+  .notes .tr > div { color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+  .notes .tr .name { color:var(--text-1); font-weight:600; font-size:var(--fs-13); }
+  .notes .tr .stage { color:var(--text-1); font-weight:500; }
+  .doc-foot { max-width:var(--doc-w); margin:28px auto 0; padding-top:16px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .doc-foot b { color:var(--text-1); font-weight:500; }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>筛选栏底部黑卡 · 方案对比</h1>
+    <p>设计样张 · 非产品界面 · 方案对比 · C 已采纳（v4.30）· 对应 DESIGN.md v4.30 ↔ 设计系统 v8.6 · 2026-12-07</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>只改黑卡内部</b><span>三页同构：标题 + 三格数字 + 一行（可选）+ 至多一个文字入口；不改工具行、内容区与筛选栏其余部分。</span></div>
+    <div class="box"><b>黑面预算不变</b><span>一屏黑面 = 图标轨 + 黑卡 + 主按钮，已用满 3 个；因此卡内不动用实心按钮，入口只用 11px 文字链。</span></div>
+    <div class="box"><b>状态不用颜色</b><span>异常/失败只用文字与数字表达；品牌绿点仍是品牌点（不是状态灯）；数字 16/600 tnum、标签 11、辅助文字 11（6.43:1）。</span></div>
+  </div>
+
+  <div class="legend">
+    <div class="lg"><b><span class="tag">现状</span>当前应用</b><br/>只有三格数字，异常与动态都要自己去列表里找。</div>
+    <div class="lg"><b><span class="tag rec">A</span>体检卡 · 推荐</b><br/>数字 + 一句异常摘要 + 一个文字入口，回答「我该处理什么」。</div>
+    <div class="lg"><b><span class="tag">B</span>回执卡</b><br/>数字 + 最近一次操作结果，回答「刚刚发生了什么」。</div>
+    <div class="lg"><b><span class="tag">C</span>状态优先</b><br/>状态为主、数字为辅，回答「现在在发生什么」（任务页最适用）。</div>
+  </div>
+
+  <!-- ================= 素材库 ================= -->
+  <section class="page-row">
+    <div class="row-head"><h2>素材库</h2><span>黑卡「库统计」· 示例数据：成片 7 / 片段 7 / 失效 2</span></div>
+    <div class="grid4">
+
+      <!-- 现状 -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4M12 15.5h.01"/></svg><span>已失效</span><span class="n">2</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="nums">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>现状</b>：数字与侧栏标题重复，失效之外的「质量缺口」看不见。</div>
+      </div>
+
+      <!-- A -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4M12 15.5h.01"/></svg><span>已失效</span><span class="n">2</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="nums">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt">9 个素材还没打标签</span>
+                <button type="button" class="klink">去补标签<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>A · 体检卡</b>：异常行 + 一个入口，把统计变成待办。</div>
+      </div>
+
+      <!-- B -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4M12 15.5h.01"/></svg><span>已失效</span><span class="n">2</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计<span class="kwhen">最近 18:20</span></div>
+              <div class="nums">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+              <div class="kfoot"><span class="txt">扫描完成 · 新增 3 条素材</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>B · 回执卡</b>：给操作一个回执，无入口、不增加黑面负担。</div>
+      </div>
+
+      <!-- C -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4M12 15.5h.01"/></svg><span>已失效</span><span class="n">2</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="kstate">2 条素材失效待处理</div>
+              <div class="ksub">最近扫描 18:20 · 共 16 条素材</div>
+              <div class="nums nums-sm">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt"></span>
+                <button type="button" class="klink">查看失效<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>C · 状态优先</b>：先给结论（失效待处理），数字降为辅助。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 框架库 ================= -->
+  <section class="page-row">
+    <div class="row-head"><h2>框架库</h2><span>黑卡「当前框架」· 示例数据：槽位 6 / 候选 33 / 规则 3</span></div>
+    <div class="grid4">
+
+      <!-- 现状 -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>框架库</h3><div class="m">6 槽位 · 33 候选</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>演示框架-收纳盒口播</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建框架</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">当前框架</div>
+              <div class="nums">
+                <div class="cell"><b>6</b><span>槽位</span></div>
+                <div class="cell"><b>33</b><span>候选</span></div>
+                <div class="cell"><b>3</b><span>规则</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>现状</b>：6 / 33 / 3 只说明规模，不知道哪个槽位是空的。</div>
+      </div>
+
+      <!-- A -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>框架库</h3><div class="m">6 槽位 · 33 候选</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>演示框架-收纳盒口播</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建框架</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">当前框架</div>
+              <div class="nums">
+                <div class="cell"><b>6</b><span>槽位</span></div>
+                <div class="cell"><b>33</b><span>候选</span></div>
+                <div class="cell"><b>3</b><span>规则</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt">2 个槽位还没有候选</span>
+                <button type="button" class="klink">去补候选<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>A · 体检卡</b>：空槽位一眼可见，入口直达「添加候选」。</div>
+      </div>
+
+      <!-- B -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>框架库</h3><div class="m">6 槽位 · 33 候选</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>演示框架-收纳盒口播</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建框架</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">当前框架<span class="kwhen">最近 18:32</span></div>
+              <div class="nums">
+                <div class="cell"><b>6</b><span>槽位</span></div>
+                <div class="cell"><b>33</b><span>候选</span></div>
+                <div class="cell"><b>3</b><span>规则</span></div>
+              </div>
+              <div class="kfoot"><span class="txt">新增 <b>6</b> 条候选到「啊啊啊啊」</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>B · 回执卡</b>：最近一次拉取/添加的结果，确认操作生效。</div>
+      </div>
+
+      <!-- C -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>框架库</h3><div class="m">6 槽位 · 33 候选</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>演示框架-收纳盒口播</span><span class="n">6</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建框架</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">当前框架</div>
+              <div class="kstate">2 个槽位还没有候选</div>
+              <div class="ksub">当前槽位「啊啊啊啊」· 8 候选 · 规则拉取</div>
+              <div class="nums nums-sm">
+                <div class="cell"><b>6</b><span>槽位</span></div>
+                <div class="cell"><b>33</b><span>候选</span></div>
+                <div class="cell"><b>3</b><span>规则</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt"></span>
+                <button type="button" class="klink">去补候选<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>C · 状态优先</b>：先给「缺口」，再补当前槽位上下文与规模。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 任务后台 ================= -->
+  <section class="page-row">
+    <div class="row-head"><h2>任务后台</h2><span>黑卡「任务统计」· 示例数据：出片中 1 / 排队 0 / 已出片 12 / 失败 1</span></div>
+    <div class="grid4">
+
+      <!-- 现状 -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>任务后台</h3><div class="m">13 个任务 · 本地后台队列</div></div>
+          <div class="sx-list">
+            <div class="sx-title">任务状态</div>
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>全部</span><span class="n">13</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg><span>出片</span><span class="n">1</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg><span>失败</span><span class="n">1</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">任务统计</div>
+              <div class="nums">
+                <div class="cell"><b>1</b><span>出片中</span></div>
+                <div class="cell"><b>0</b><span>排队</span></div>
+                <div class="cell"><b>12</b><span>已出片</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>现状</b>：失败数没进黑卡，失败要翻列表或看侧栏才找得到。</div>
+      </div>
+
+      <!-- A -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>任务后台</h3><div class="m">13 个任务 · 本地后台队列</div></div>
+          <div class="sx-list">
+            <div class="sx-title">任务状态</div>
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>全部</span><span class="n">13</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg><span>出片</span><span class="n">1</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg><span>失败</span><span class="n">1</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">任务统计</div>
+              <div class="nums">
+                <div class="cell"><b>1</b><span>出片中</span></div>
+                <div class="cell"><b>0</b><span>排队</span></div>
+                <div class="cell"><b>12</b><span>已出片</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt">1 个任务失败</span>
+                <button type="button" class="klink">查看失败<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>A · 体检卡</b>：失败提醒 + 直达失败筛选，出片人最需要的提醒。</div>
+      </div>
+
+      <!-- B -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>任务后台</h3><div class="m">13 个任务 · 本地后台队列</div></div>
+          <div class="sx-list">
+            <div class="sx-title">任务状态</div>
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>全部</span><span class="n">13</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg><span>出片</span><span class="n">1</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg><span>失败</span><span class="n">1</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">任务统计<span class="kwhen">最近 18:02</span></div>
+              <div class="nums">
+                <div class="cell"><b>1</b><span>出片中</span></div>
+                <div class="cell"><b>0</b><span>排队</span></div>
+                <div class="cell"><b>12</b><span>已出片</span></div>
+              </div>
+              <div class="kfoot"><span class="txt">「M3 测试 03」出片完成 · 10 条</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>B · 回执卡</b>：最近一次出片结果与条数，确认批量任务跑完。</div>
+      </div>
+
+      <!-- C -->
+      <div>
+        <div class="sx">
+          <div class="sx-head"><h3>任务后台</h3><div class="m">13 个任务 · 本地后台队列</div></div>
+          <div class="sx-list">
+            <div class="sx-title">任务状态</div>
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>全部</span><span class="n">13</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg><span>出片</span><span class="n">1</span></div>
+            <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg><span>失败</span><span class="n">1</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">任务统计</div>
+              <div class="kstate">正在出片 3/10</div>
+              <div class="kbar"><i></i></div>
+              <div class="ksub">「M3 测试 03」· 9:16 · 预计 02:10</div>
+              <div class="nums nums-sm">
+                <div class="cell"><b>1</b><span>出片中</span></div>
+                <div class="cell"><b>0</b><span>排队</span></div>
+                <div class="cell"><b>12</b><span>已出片</span></div>
+              </div>
+              <div class="kfoot">
+                <span class="txt"></span>
+                <button type="button" class="klink">查看队列<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>C · 状态优先</b>：出片中态用极光进度条 + 预计时间，滚动队列时也一直可见。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 反例 ================= -->
+  <section class="page-row">
+    <div class="row-head"><h2>反例：不建议把这几种东西放进去</h2><span>用虚线描边标记，仅用于说明边界</span></div>
+    <div class="bad-row">
+      <div>
+        <div class="sx bad">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="nums">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+              <div class="kbtns">
+                <button type="button" class="ghost">扫描文件夹</button>
+                <button type="button" class="ghost">打开库文件夹</button>
+                <button type="button" class="ghost">重新统计</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>工具入口区</b>：按钮塞进黑卡。</div>
+      </div>
+      <div>
+        <div class="sx bad">
+          <div class="sx-head"><h3>素材库</h3><div class="m">16 个素材 · 7 成片 · 9 片段</div></div>
+          <div class="sx-list">
+            <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>全部素材</span><span class="n">16</span></div>
+          </div>
+          <div class="sx-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="nums">
+                <div class="cell"><b>7</b><span>成片</span></div>
+                <div class="cell"><b>7</b><span>片段</span></div>
+                <div class="cell"><b>2</b><span>失效</span></div>
+              </div>
+              <div class="kdesc">素材库用于收录与整理本地素材：扫描只登记路径、不复制文件；失效素材是硬盘上已被移动或删除的文件记录，建议重扫后清理。</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>长描述文字</b>：说明性段落常驻在这里。</div>
+      </div>
+    </div>
+    <p class="bad-note"><b>为什么不做</b>：黑面一屏已用满 3 个（图标轨 + 黑卡 + 主按钮），卡内再放按钮会与顶部工具行争夺主次、增加误触，也违反「黑卡不承载操作按钮、不可点」的既有规则；长描述文字会被忽略、挤掉数字层级，且会随版本过期——这类内容属于空态、首次引导或帮助浮层，不属于常驻黑卡。若未来确实需要更多功能入口，宿主应是顶部工具浮片行或独立浮层，而不是黑卡。</p>
+  </section>
+
+  <!-- ================= 说明表 ================= -->
+  <section class="notes" aria-label="方案说明">
+    <div class="hd"><div>方案</div><div>回答的问题</div><div>优点</div><div>代价 / 需要补的数据</div><div>建议阶段</div></div>
+    <div class="tr">
+      <div class="name">A · 体检卡</div>
+      <div>我该处理什么？</div>
+      <div>把静态统计变成待办；一个文字入口即可闭环，不增加黑面；三页同构、实现成本低。</div>
+      <div>需要派生统计：未打标签数、无候选/无规则槽位数、失败任务摘要（部分前端可算，「未打标签」要补接口）；需定义入口去向（切筛选 / 打开面板）。</div>
+      <div class="stage">第一阶段 · 推荐</div>
+    </div>
+    <div class="tr">
+      <div class="name">B · 回执卡</div>
+      <div>刚刚发生了什么？</div>
+      <div>零新增界面；给每次扫描/导入/拉取/出片一个回执，减少「到底成没成」的疑问；纯前端事件即可记录。</div>
+      <div>需要记录最近动作（内存或 localStorage，刷新后可退化）；长文案要单行截断；不解决「下一步」。可与 A 叠加成两行。</div>
+      <div class="stage">第一阶段 · 可叠加</div>
+    </div>
+    <div class="tr">
+      <div class="name">C · 状态优先</div>
+      <div>现在在发生什么？</div>
+      <div>任务页滚动时也能看到进度与预计时间；层级更贴「当前」，极光进度条属于规范允许的进度用途。</div>
+      <div>数字降为辅助（13px）；只有任务页有真正的「实时状态」，其他页需要先定义状态是什么；空队列要回到统计态。</div>
+      <div class="stage">第二阶段 · 任务页</div>
+    </div>
+  </section>
+
+  <p class="doc-foot"><b>下一步</b>：确定方向后，先落 A（可叠加 B），后端补「未打标签 / 最近扫描 / 统计」端点；C 在任务页出片中态接入。本页仅用于方案对比，未改动应用与 tokens；数值均为示例值，浅/深主题可用右上角按钮切换检查。</p>
+</div>
+
+</body>
+</html>

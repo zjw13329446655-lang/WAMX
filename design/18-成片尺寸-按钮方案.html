@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 成片尺寸按钮 · 方案对比（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     18 · 成片尺寸按钮 · 方案对比（非产品界面）
+     背景：任务页「成片尺寸」三个比例按钮要重做；比例是多选（可同时勾选多批），
+           不是单选 tab。本页只对比按钮控件，不改真实应用。
+     方案：A 比例卡（推荐） / B 图形胶囊 / C 方图格。
+     ============================================================ */
+  :root { --doc-w: 1180px; }
+  body { margin:0; padding:32px 32px 72px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:var(--s-4); margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:var(--s-3) var(--s-4); }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  /* 任务页「成片尺寸」面板真尺寸：配置列 490 */
+  .demo-panel { width:min(var(--task-col-w), 100%); background:var(--paper-bg); border:1px solid var(--line-1); border-radius:var(--r-5); overflow:hidden; }
+  .demo-head { display:flex; align-items:center; gap:var(--s-2); min-height:57px; padding:14px var(--s-5); border-bottom:1px solid var(--line-1); }
+  .demo-head b { font-size:var(--fs-14); font-weight:600; white-space:nowrap; }
+  .demo-head span { font-size:var(--fs-12); color:var(--text-2); }
+  .demo-body { padding:var(--s-5); }
+
+  .variant { margin:26px 0 10px; }
+  .vhead { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  .vhead .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); }
+  .vhead .tag.rec { background:var(--text-1); color:var(--bg-1); border-color:var(--text-1); }
+  .vhead h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .vhead .d { color:var(--text-2); font-size:var(--fs-12); }
+  .stage { display:grid; grid-template-columns:minmax(0, var(--task-col-w)) minmax(0, 1fr); gap:var(--s-5); align-items:start; }
+  .notes { color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .notes b { color:var(--text-1); font-weight:600; }
+  .notes ul { margin:0; padding-left:16px; }
+  .notes li { margin:2px 0; }
+  .sel { margin:var(--s-3) 0 0; color:var(--text-2); font-size:var(--fs-11); min-height:16px; }
+  .sel b { color:var(--text-1); font-weight:600; }
+
+  /* 现状：文字胶囊（应用当前样式） */
+  .cur-ratio { display:flex; gap:6px; flex-wrap:wrap; }
+  .cur-chip { display:inline-flex; align-items:center; height:26px; padding:0 13px; border:1px solid var(--line-2); border-radius:var(--r-pill); color:var(--text-2); font-size:var(--fs-12); white-space:nowrap; }
+  .cur-chip.on { background:var(--accent-bg); border-color:var(--accent-line); color:var(--text-1); }
+
+  /* 方案 A：比例卡 */
+  .ra-cards { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--s-2); }
+  .ra-card { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-1); padding:var(--s-2) var(--s-3); border:1px solid var(--line-1); border-radius:var(--r-2); background:var(--bg-1); color:var(--text-1); cursor:pointer; text-align:left; transition:border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast); }
+  .ra-card:hover { border-color:var(--line-2); }
+  .ra-card.on { border-color:var(--text-1); background:var(--accent-bg); box-shadow:inset 0 0 0 1px var(--text-1); }
+  .ra-top { display:flex; align-items:center; gap:var(--s-2); width:100%; }
+  .ra-glyph { width:16px; height:16px; flex:none; color:var(--text-2); }
+  .ra-glyph svg { display:block; width:16px; height:16px; }
+  .ra-card.on .ra-glyph { color:var(--text-1); }
+  .ra-top b { font:600 var(--fs-13)/1.2 var(--font-ui); }
+  .ra-sub { font-size:var(--fs-11); color:var(--text-2); line-height:1.4; }
+  .ra-check { width:15px; height:15px; flex:none; margin-left:auto; border-radius:50%; display:none; place-items:center; background:var(--text-1); color:var(--bg-1); }
+  .ra-card.on .ra-check { display:grid; }
+  .ra-check svg { width:9px; height:9px; }
+
+  /* 方案 B：图形胶囊 */
+  .rb-pills { display:flex; gap:var(--s-2); flex-wrap:wrap; }
+  .rb-pill { display:inline-flex; align-items:center; gap:var(--s-1); height:var(--chip-h); padding:0 var(--s-3); border:1px solid var(--line-2); border-radius:var(--r-pill); background:transparent; color:var(--text-2); cursor:pointer; transition:border-color var(--t-fast), background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast); }
+  .rb-pill:hover { border-color:var(--line-3); color:var(--text-1); }
+  .rb-pill.on { border-color:var(--text-1); background:var(--accent-bg); color:var(--text-1); box-shadow:inset 0 0 0 1px var(--text-1); }
+  .rb-glyph { width:14px; height:14px; flex:none; }
+  .rb-glyph svg { display:block; width:14px; height:14px; }
+  .rb-pill b { font:600 var(--fs-12)/1 var(--font-num); }
+  .rb-sub { font-size:var(--fs-11); color:var(--text-2); }
+  .rb-check { width:14px; height:14px; flex:none; margin-left:2px; border-radius:50%; display:none; place-items:center; background:var(--text-1); color:var(--bg-1); }
+  .rb-pill.on .rb-check { display:grid; }
+  .rb-check svg { width:8px; height:8px; }
+
+  /* 方案 C：方图格 */
+  .rc-tiles { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--s-2); }
+  .rc-tile { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--s-1); padding:var(--s-3) var(--s-2); border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); color:var(--text-1); cursor:pointer; transition:border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast); }
+  .rc-tile:hover { border-color:var(--line-2); }
+  .rc-tile.on { border-color:var(--text-1); background:var(--accent-bg); box-shadow:inset 0 0 0 1px var(--text-1); }
+  .rc-glyph { width:30px; height:30px; color:var(--text-2); }
+  .rc-glyph svg { display:block; width:30px; height:30px; }
+  .rc-tile.on .rc-glyph { color:var(--text-1); }
+  .rc-tile b { font:600 var(--fs-13)/1 var(--font-num); }
+  .rc-sub { font-size:var(--fs-11); color:var(--text-2); }
+  .rc-check { position:absolute; top:var(--s-2); right:var(--s-2); width:15px; height:15px; border-radius:50%; display:none; place-items:center; background:var(--text-1); color:var(--bg-1); }
+  .rc-tile.on .rc-check { display:grid; }
+  .rc-check svg { width:9px; height:9px; }
+
+  /* 对比表 */
+  .cmp { width:100%; margin:26px 0 8px; border-collapse:collapse; font-size:var(--fs-12); }
+  .cmp th, .cmp td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line-1); vertical-align:top; }
+  .cmp th { color:var(--text-2); font-weight:500; font-size:var(--fs-11); letter-spacing:.04em; }
+  .cmp td:first-child { font-weight:600; white-space:nowrap; }
+  .cmp tr.rec td { background:var(--accent-bg); }
+  .cmp .good { color:var(--text-1); }
+  .cmp .muted { color:var(--text-2); }
+
+  .foot { margin-top:28px; padding-top:14px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .foot b { color:var(--text-1); }
+
+  @media (max-width: 980px) {
+    .stage { grid-template-columns:1fr; }
+    .intro { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>成片尺寸按钮 · 方案对比</h1>
+    <p>设计样张 · 非产品界面 · A 已采纳（v4.43 落地）· 对应 DESIGN.md v4.43 ↔ 设计系统 v8.6 · 2026-12-08</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>要解决的问题</b><span>任务页「成片尺寸」现有三个文字胶囊：没有比例方向图形，选中态只有淡底+描边；同时可勾选多个比例，多选状态不够明确。</span></div>
+    <div class="box"><b>设计目标</b><span>一眼看出比例方向（竖/横/方）；多选有明确勾选；只用黑白灰；在 490px 配置列内一行放下；可键盘/读屏操作。</span></div>
+    <div class="box"><b>本页范围</b><span>A 已采纳并在 v4.43 落地真实应用；B / C 保留作对照。两段说明文字已在 v4.42 删除，样张不再演示。</span></div>
+  </div>
+
+  <!-- ================= 现状 ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">现状</span>
+      <h2>文字胶囊</h2>
+      <span class="d">应用当前样式：3 × chip，选中淡底 + 描边，没有图形与勾选</span>
+    </div>
+    <div class="stage">
+      <div class="demo-panel">
+        <div class="demo-head"><b>成片尺寸</b><span>同比例片段才互拼</span></div>
+        <div class="demo-body">
+          <div class="cur-ratio" role="group" aria-label="成片尺寸（现状）">
+            <span class="cur-chip on">9:16 竖屏</span>
+            <span class="cur-chip">16:9 横屏</span>
+            <span class="cur-chip">1:1 方图</span>
+          </div>
+          <p class="sel">已选：<b>9:16 竖屏</b></p>
+        </div>
+      </div>
+      <div class="notes">
+        <b>问题</b>
+        <ul>
+          <li>只有文字，竖屏/横屏/方图全靠读标签；</li>
+          <li>选中态弱，且没有勾选符号；多选时看不出「还能再选」；</li>
+          <li>三个按钮像筛选 chip，不像「成片规格」设置。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 方案 A ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag rec">A</span>
+      <h2>比例卡（推荐）</h2>
+      <span class="d">图形 + 比例 + 方向 + 勾选；多选状态最清晰，高度适中</span>
+    </div>
+    <div class="stage">
+      <div class="demo-panel">
+        <div class="demo-head"><b>成片尺寸</b><span>同比例片段才互拼</span></div>
+        <div class="demo-body">
+          <div class="ra-cards" role="group" aria-label="成片尺寸（方案 A，可多选）" data-ratio-group data-group="a">
+            <button type="button" class="ra-card on" data-ratio="9:16" data-label="9:16 竖屏" aria-pressed="true">
+              <span class="ra-top">
+                <span class="ra-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="3" width="10" height="18" rx="2"/></svg></span>
+                <b>9:16</b>
+                <span class="ra-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+              </span>
+              <span class="ra-sub">竖屏</span>
+            </button>
+            <button type="button" class="ra-card on" data-ratio="16:9" data-label="16:9 横屏" aria-pressed="true">
+              <span class="ra-top">
+                <span class="ra-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="10" rx="2"/></svg></span>
+                <b>16:9</b>
+                <span class="ra-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+              </span>
+              <span class="ra-sub">横屏</span>
+            </button>
+            <button type="button" class="ra-card" data-ratio="1:1" data-label="1:1 方图" aria-pressed="false">
+              <span class="ra-top">
+                <span class="ra-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></span>
+                <b>1:1</b>
+                <span class="ra-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+              </span>
+              <span class="ra-sub">方图</span>
+            </button>
+          </div>
+          <p class="sel" data-summary="a">已选：<b>9:16 竖屏 · 16:9 横屏</b></p>
+        </div>
+      </div>
+      <div class="notes">
+        <b>为什么推荐（已采纳）</b>
+        <ul>
+          <li>图形直接表达竖/横/方，比例数字保留；</li>
+          <li>选中：墨色描边 + 淡底 + 右上勾选，三重编码，多选一目了然；</li>
+          <li>占高约 56（padding + 两行内容），490 列一行三张；</li>
+          <li>不新增颜色、不出现黑卡面；勾选圆点是唯一实心元素，不抢主按钮。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 方案 B ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">B</span>
+      <h2>图形胶囊</h2>
+      <span class="d">当前胶囊 + 图形 + 勾选；改动最小、最省高度</span>
+    </div>
+    <div class="stage">
+      <div class="demo-panel">
+        <div class="demo-head"><b>成片尺寸</b><span>同比例片段才互拼</span></div>
+        <div class="demo-body">
+          <div class="rb-pills" role="group" aria-label="成片尺寸（方案 B，可多选）" data-ratio-group data-group="b">
+            <button type="button" class="rb-pill on" data-ratio="9:16" data-label="9:16 竖屏" aria-pressed="true">
+              <span class="rb-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="3" width="10" height="18" rx="2"/></svg></span>
+              <b>9:16</b><span class="rb-sub">竖屏</span>
+              <span class="rb-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+            <button type="button" class="rb-pill" data-ratio="16:9" data-label="16:9 横屏" aria-pressed="false">
+              <span class="rb-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="10" rx="2"/></svg></span>
+              <b>16:9</b><span class="rb-sub">横屏</span>
+              <span class="rb-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+            <button type="button" class="rb-pill on" data-ratio="1:1" data-label="1:1 方图" aria-pressed="true">
+              <span class="rb-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></span>
+              <b>1:1</b><span class="rb-sub">方图</span>
+              <span class="rb-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+          </div>
+          <p class="sel" data-summary="b">已选：<b>9:16 竖屏 · 1:1 方图</b></p>
+        </div>
+      </div>
+      <div class="notes">
+        <b>取舍</b>
+        <ul>
+          <li>保持一行胶囊，改动最小；</li>
+          <li>多选靠勾选表达，选中仍有描边 + 淡底；</li>
+          <li>高度与工具行 chip 一致（36），比 A 轻；</li>
+          <li>缺点是图形较小、方向感弱于 A。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 方案 C ================= -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="tag">C</span>
+      <h2>方图格</h2>
+      <span class="d">以比例图形为主，像素材规格卡；视觉最强但占高</span>
+    </div>
+    <div class="stage">
+      <div class="demo-panel">
+        <div class="demo-head"><b>成片尺寸</b><span>同比例片段才互拼</span></div>
+        <div class="demo-body">
+          <div class="rc-tiles" role="group" aria-label="成片尺寸（方案 C，可多选）" data-ratio-group data-group="c">
+            <button type="button" class="rc-tile on" data-ratio="9:16" data-label="9:16 竖屏" aria-pressed="true">
+              <span class="rc-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="3" width="10" height="18" rx="2"/></svg></span>
+              <b>9:16</b><span class="rc-sub">竖屏</span>
+              <span class="rc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+            <button type="button" class="rc-tile" data-ratio="16:9" data-label="16:9 横屏" aria-pressed="false">
+              <span class="rc-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="10" rx="2"/></svg></span>
+              <b>16:9</b><span class="rc-sub">横屏</span>
+              <span class="rc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+            <button type="button" class="rc-tile" data-ratio="1:1" data-label="1:1 方图" aria-pressed="false">
+              <span class="rc-glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></span>
+              <b>1:1</b><span class="rc-sub">方图</span>
+              <span class="rc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            </button>
+          </div>
+          <p class="sel" data-summary="c">已选：<b>9:16 竖屏</b></p>
+        </div>
+      </div>
+      <div class="notes">
+        <b>取舍</b>
+        <ul>
+          <li>图形最大，比例方向最直观；</li>
+          <li>占高约 86，三个全选时像一排卡片，容易抢「开始出片」的注意力；</li>
+          <li>与配置列里其它卡片（换片方式）视觉重量接近，层级会变重。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 对比 ================= -->
+  <table class="cmp">
+    <thead>
+      <tr><th>方案</th><th>比例可读性</th><th>多选清晰度</th><th>占高</th><th>改动成本</th><th>结论</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>现状</td><td class="muted">低（纯文字）</td><td class="muted">低（无勾选）</td><td>26</td><td>—</td><td class="muted">要换</td>
+      </tr>
+      <tr class="rec">
+        <td>A 比例卡</td><td class="good">高（图形 + 数字 + 方向）</td><td class="good">高（勾选 + 描边 + 淡底）</td><td>约 56</td><td>中（新组件样式）</td><td><b>推荐</b></td>
+      </tr>
+      <tr>
+        <td>B 图形胶囊</td><td>中（小图形）</td><td>高（勾选 + 描边）</td><td>36</td><td>小（在现有 chip 上加图形/勾选）</td><td class="muted">可选，最保守</td>
+      </tr>
+      <tr>
+        <td>C 方图格</td><td class="good">高（大图形）</td><td>高（勾选 + 描边）</td><td>约 86</td><td>中</td><td class="muted">视觉偏重</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="foot">
+    <p><b>实现约定（若采纳）</b>：三个比例是 <b>多选</b>，容器 `role="group"`，每项用 `<button aria-pressed>`；选中 = 墨色描边 + 淡底 + 勾选（不使用品牌绿，品牌绿不参与状态）；图形用内联 SVG（24 视框、1.8 描边、currentColor）；不新增颜色/黑面；尺寸/间距/字号全部走现有 token（`--r-2/--r-3`、`--s-*`、`--fs-13/11`、`--text-1/2`、`--line-1/2`、`--accent-bg`）。</p>
+    <p><b>键盘</b>：按钮可 Tab，Space/Enter 切换；焦点环沿用全局 `:focus-visible`。若选 A，真实应用需把现在的 `span` chip 换成 `button`，并保留 `aria-pressed`。</p>
+  </div>
+
+</div>
+
+<script>
+  document.querySelectorAll("[data-ratio-group]").forEach(function (group) {
+    function sync() {
+      const on = [...group.querySelectorAll("button[data-ratio]")].filter(b => b.classList.contains("on"));
+      const out = document.querySelector('[data-summary="' + group.dataset.group + '"]');
+      if (!out) return;
+      out.innerHTML = on.length
+        ? "已选：<b>" + on.map(b => b.dataset.label).join(" · ") + "</b>"
+        : "未选择比例（不能开始出片）";
+    }
+    group.addEventListener("click", function (e) {
+      const btn = e.target.closest("button[data-ratio]");
+      if (!btn) return;
+      const on = btn.classList.toggle("on");
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      sync();
+    });
+    sync();
+  });
+</script>
+</body>
+</html>

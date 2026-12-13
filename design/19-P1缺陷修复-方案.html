@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · P1 缺陷修复 · 方案样张（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     19 · P1 缺陷修复 · 方案样张（非产品界面）
+     来源：work/audit/spec-audit-2026-12-08.md 的 4 个 P1。
+     P1-1 批量删除第二步「取消」实际执行「只删记录」
+     P1-2 批量确认正文为空（传 message，askConfirm 只读 msg）
+     P1-3 「导入文件」是 label 包 hidden input，键盘不可达
+     P1-4 12px --text-2 压在 --accent-bg 上：4.26–4.45，嵌套 3.74–3.91
+     本页只做对比与实现约定，不改真实应用、不改 token。
+     ============================================================ */
+  :root { --doc-w: 1180px; }
+  body { margin:0; padding:32px 32px 80px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:var(--s-4); margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:var(--s-3) var(--s-4); }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  .sec { margin-top:36px; }
+  .vhead { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; flex-wrap:wrap; padding-top:18px; border-top:1px solid var(--line-1); }
+  .vhead h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .vhead .d { color:var(--text-2); font-size:var(--fs-12); }
+  .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); white-space:nowrap; }
+  .tag.rec { background:var(--text-1); color:var(--bg-1); border-color:var(--text-1); }
+  .tag.ghost { border-style:dashed; color:var(--text-2); }
+
+  .stage { display:grid; gap:var(--s-4); align-items:start; }
+  .stage.two { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
+  .pane { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); overflow:hidden; }
+  .pane-head { display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line-1); background:var(--bg-0); }
+  .pane-head b { font-size:var(--fs-13); font-weight:600; }
+  .pane-head .sep { color:var(--line-3); }
+  .pane-head .d { color:var(--text-2); font-size:var(--fs-12); }
+  .pane-body { padding:16px; }
+
+  .notes { margin:12px 0 0; padding:0; list-style:none; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .notes li { position:relative; margin:4px 0; padding-left:12px; }
+  .notes li::before { content:""; position:absolute; left:0; top:8px; width:5px; height:5px; border-radius:50%; background:var(--text-3); }
+  .notes b { color:var(--text-1); font-weight:600; }
+  .notes code, .inline-code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  /* 弹窗演示：用真实 confirm 结构，但静止嵌在页面里（非 fixed 遮罩） */
+  .demo-scrim { background:var(--overlay); border-radius:var(--r-2); padding:20px; display:flex; align-items:center; justify-content:center; min-height:224px; }
+  .demo-scrim .modal { position:relative; inset:auto; z-index:auto; width:100%; background:none; -webkit-backdrop-filter:none; backdrop-filter:none; animation:none; display:flex; align-items:center; justify-content:center; }
+  .demo-scrim .modal-box { width:min(var(--modal-w-confirm), 100%); animation:none; }
+  .flow { display:flex; flex-direction:column; }
+  .flow-step { display:flex; flex-direction:column; gap:6px; }
+  .step-label { color:var(--text-2); font-size:var(--fs-11); letter-spacing:.04em; }
+  .step-arrow { text-align:center; color:var(--text-3); font-size:var(--fs-12); line-height:1; padding:6px 0; }
+  .flow.horiz { display:grid; grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr); align-items:start; gap:var(--s-2); }
+  .flow.horiz .step-arrow { padding-top:110px; }
+
+  /* 工具行演示 */
+  .demo-toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 14px; background:var(--paper-bg); border:1px solid var(--line-1); border-radius:var(--r-3); }
+  .demo-toolbar .seg button.on { background:var(--btn-black); color:var(--on-black); }
+  .btn.is-focus { outline:2px solid var(--focus-ring); outline-offset:2px; }
+  .tabflow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:0 0 10px; }
+  .kchip { display:inline-flex; align-items:center; height:26px; padding:0 10px; border:1px solid var(--line-2); border-radius:var(--r-pill); font-size:var(--fs-12); color:var(--text-1); white-space:nowrap; }
+  .kchip.skip { border-style:dashed; color:var(--text-2); }
+  .kchip.hit { border-color:var(--text-1); background:var(--accent-bg); font-weight:500; }
+  .karrow { color:var(--text-3); font-size:var(--fs-12); }
+
+  /* P1-4 落点案例 */
+  .case { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); margin:14px 0; overflow:hidden; }
+  .case-head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:11px 14px; border-bottom:1px solid var(--line-1); background:var(--bg-0); }
+  .case-head b { font-size:var(--fs-13); font-weight:600; }
+  .case-head code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 6px; }
+  .case-head .metric { margin-left:auto; font:var(--fs-11) var(--font-num); color:var(--text-2); }
+  .case-head .metric .bad { color:var(--text-1); font-weight:600; }
+  .case-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .case-cell { padding:16px; min-width:0; }
+  .case-cell + .case-cell { border-left:1px solid var(--line-1); }
+  .cell-label { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:10px; color:var(--text-2); font-size:var(--fs-11); letter-spacing:.04em; }
+  .cell-label .v { font:600 var(--fs-11) var(--font-num); color:var(--text-1); }
+  .cell-label .v.bad { color:var(--text-2); }
+
+  /* 演示用容器（复刻真实组件的宿主面） */
+  .demo-paper { background:var(--paper-bg); border:1px solid var(--line-1); border-radius:var(--r-2); padding:14px; }
+  .demo-side { width:240px; max-width:100%; height:auto; border-radius:var(--r-2); }
+  .demo-side .side-scroll { overflow:visible; flex:none; }
+  .demo-swap { max-width:340px; }
+  .demo-task { border:1px solid var(--line-1); border-radius:var(--r-2); overflow:hidden; background:var(--paper-bg); }
+  .demo-task .task-row { grid-template-columns:32px minmax(0,1.1fr) minmax(0,1fr) auto; gap:12px; padding:12px 14px; }
+  .demo-task .task-row.on { background:var(--accent-bg); }
+  .demo-task .task-row .t-name .m { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .is-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .is-text > b { font-weight:600; }
+  .is-text > span { font-size:var(--fs-12); }
+
+  /* 方案侧的改动规则（只在 .fix 作用域内生效，示意落地后的效果） */
+  .fix .side-item.active .n { color:var(--text-1); }
+  .fix .seg button:not(.on) { color:var(--text-1); }
+  .fix .swap-card.on .sc-desc { color:var(--text-1); }
+  .fix .info-strip { color:var(--text-1); }
+  .fix .info-strip .is-text > span { color:var(--text-1); }
+  .fix .info-strip .seg { background:var(--bg-1); border-color:var(--line-1); }
+  .fix .info-strip .seg button:not(.on) { color:var(--text-1); }
+  .fix .task-row.on .t-name .m,
+  .fix .task-row.on .t-progress .txt { color:var(--text-1); }
+
+  /* 规则卡 / 对比表 */
+  .rulebox { border:1px dashed var(--line-3); border-radius:var(--r-3); padding:14px 16px; margin:12px 0 4px; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .rulebox b { color:var(--text-1); font-weight:600; }
+  .rulebox + .rulebox { margin-top:8px; }
+  .cmp { width:100%; margin:20px 0 8px; border-collapse:collapse; font-size:var(--fs-12); }
+  .cmp th, .cmp td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line-1); vertical-align:top; }
+  .cmp th { color:var(--text-2); font-weight:500; font-size:var(--fs-11); letter-spacing:.04em; }
+  .cmp td:first-child { font-weight:600; }
+  .cmp tr.rec td { background:var(--accent-bg); }
+  .cmp .muted { color:var(--text-2); }
+  .cmp .num { font-family:var(--font-num); font-variant-numeric:tabular-nums; }
+  .cmp .ok { color:var(--text-1); font-weight:600; }
+
+  .foot { margin-top:30px; padding-top:14px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .foot b { color:var(--text-1); }
+  .foot code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  @media (max-width: 980px) {
+    .intro, .stage.two, .case-body, .flow.horiz { grid-template-columns:1fr; }
+    .case-cell + .case-cell { border-left:none; border-top:1px solid var(--line-1); }
+    .flow.horiz .step-arrow { padding:4px 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>P1 缺陷修复 · 方案样张</h1>
+    <p>设计样张 · 非产品界面 · 方案 A 已采纳（v4.44 落地）· 对应 DESIGN.md v4.44 ↔ 设计系统 v8.6 · 2026-12-09</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>这轮要修什么</b><span>全量走查的 4 个 P1：批量删除确认的取消语义与正文丢失（P1-1/P1-2）、「导入文件」键盘不可达（P1-3）、12px 信息文字压在 accent-bg 上 3.74–4.45（P1-4）。</span></div>
+    <div class="box"><b>不改什么</b><span>不改 token 值、三页布局、品牌绿/黑面/玻璃用量与任何彩色；P2/P3（任务页错误态、错误文案、aria、焦点环、角标、批量条）另轮处理。</span></div>
+    <div class="box"><b>怎么验收</b><span>「取消」不产生任何删除；确认弹窗有对象 + 后果正文；Tab 能走到导入并由 Enter 触发；对比度按 WCAG 复算 ≥4.5；双主题截图 + reduced-motion 无差异。</span></div>
+  </div>
+
+  <!-- ============================================================
+       一、批量删除确认（P1-1 / P1-2）
+       ============================================================ -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">P1-1 · P1-2</span>
+      <h2>批量删除确认：取消语义与后果说明</h2>
+      <span class="d">取消必须真正中止；确认弹窗必须有「对象 + 后果」正文</span>
+    </div>
+
+    <div class="stage two">
+      <!-- 现状 -->
+      <div class="pane">
+        <div class="pane-head"><span class="tag">现状</span><b>两步确认，正文为空</b></div>
+        <div class="pane-body">
+          <div class="flow">
+            <div class="flow-step">
+              <div class="step-label">第一步 · 删除记录</div>
+              <div class="demo-scrim">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cur1">
+                  <div class="modal-box" style="width:min(var(--modal-w-confirm), 100%)">
+                    <div class="modal-body">
+                      <div class="confirm-body">
+                        <div class="confirm-icon danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+                        <div class="confirm-title" id="cur1">删除素材</div>
+                        <div class="confirm-msg"></div>
+                      </div>
+                    </div>
+                    <div class="modal-foot">
+                      <button type="button" class="btn btn-ghost">取消</button>
+                      <button type="button" class="btn btn-danger-solid">继续</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="step-arrow" aria-hidden="true">↓</div>
+            <div class="flow-step">
+              <div class="step-label">第二步 · 选择是否连文件一起删</div>
+              <div class="demo-scrim">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cur2">
+                  <div class="modal-box" style="width:min(var(--modal-w-confirm), 100%)">
+                    <div class="modal-body">
+                      <div class="confirm-body">
+                        <div class="confirm-icon danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+                        <div class="confirm-title" id="cur2">同时删除硬盘文件？</div>
+                        <div class="confirm-msg"></div>
+                      </div>
+                    </div>
+                    <div class="modal-foot">
+                      <button type="button" class="btn btn-ghost">取消</button>
+                      <button type="button" class="btn btn-danger-solid">连文件一起删</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="notes">
+            <li><b>正文为空</b>：<code>batchDelete</code> 传的是 <code>message</code>，<code>askConfirm</code> 只读 <code>msg</code>，两段后果说明都不显示（P1-2）。</li>
+            <li><b>「取消」不是中止</b>：第二步的 <code>cancelText:'只删记录'</code> 未实现，弹窗固定「取消」；点它返回 <code>false</code>，代码继续按 <code>remove_file=false</code> 删除记录（P1-1）。</li>
+            <li><b>第二步没有返回出口</b>：Esc 与遮罩在不可逆确认里被拦截，用户以为中止，标签与评分仍随记录一起消失。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 方案 A -->
+      <div class="pane fix">
+        <div class="pane-head"><span class="tag rec">方案 A</span><b>单弹窗 + 显式勾选</b><span class="d">已采纳 · v4.44 落地</span></div>
+        <div class="pane-body">
+          <div class="flow-step">
+            <div class="step-label">一次确认 · 硬盘删除是显式 opt-in（正文左对齐 + 分隔线 + 勾选行）</div>
+            <div class="demo-scrim">
+              <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fixa">
+                <div class="modal-box" style="width:min(var(--modal-w-confirm), 100%)">
+                  <div class="modal-body">
+                    <div class="confirm-body">
+                      <div class="confirm-icon danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+                      <div class="confirm-title" id="fixa">删除 3 个素材</div>
+                      <div class="confirm-msg" id="fixa-msg">软件记录会从资源库移除，硬盘文件默认保留；之后可重新扫描收录。</div>
+                      <label class="check confirm-opt"><input type="checkbox" id="rmFiles"><span class="box"></span><span>同时删除硬盘文件（不可撤销）</span></label>
+                    </div>
+                  </div>
+                  <div class="modal-foot">
+                    <button type="button" class="btn btn-ghost">取消</button>
+                    <button type="button" class="btn btn-danger-solid confirm-opt-ok" id="okDelete">删除记录</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="notes">
+            <li><b>取消 = 真中止</b>：返回 <code>{ok:false}</code>，不删记录也不动文件；没有隐藏分支。</li>
+            <li><b>两步合一步</b>：少一次确认；硬盘删除改为默认关闭的显式勾选，勾选后主按钮文案同步变「连文件一起删」，动作名 = 结果。</li>
+            <li><b>正文恢复</b>：对象（3 个素材）+ 后果（记录移除、文件默认保留、可重扫）写清，符合「确认弹窗必须有正文」。</li>
+            <li><b>小字重排</b>：正文不再居中堆叠——单行按内容宽度居中、多行按 340 宽左对齐换行；勾选行用 1px 分隔线与正文分组；按钮固定最小宽，勾选文案切换不跳动。</li>
+            <li><b>键盘可达</b>：勾选框 input 改为透明覆盖在方框上（原 <code>display:none</code> 不可聚焦），Tab 到勾选、Space 切换、焦点环落在方框上。</li>
+            <li><b>层级不变</b>：仍只有 1 个墨色实心按钮（斜纹 = 破坏），不新增颜色、黑面与圆角档。</li>
+            <li><b>不可逆规则不变</b>：弹窗不响应 Esc/遮罩，但「取消」始终可点，且不会执行删除。</li>
+            <li><b>实现</b>：<code>askConfirm</code> 增加 <code>option:{label, default, okTextOn}</code>，返回 <code>{ok, checked}</code>；<code>batchDelete</code> 一次确认写 <code>remove_file</code>；三处 <code>message</code> 统一改 <code>msg</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- 方案 B -->
+    <div class="stage" style="margin-top:16px">
+      <div class="pane">
+        <div class="pane-head"><span class="tag">方案 B</span><b>保留两步，第二步三选一</b><span class="d">未采纳 · 保留对照</span></div>
+        <div class="pane-body">
+          <div class="flow horiz">
+            <div class="flow-step">
+              <div class="step-label">第一步 · 恢复正文</div>
+              <div class="demo-scrim">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="b1">
+                  <div class="modal-box" style="width:min(var(--modal-w-confirm), 100%)">
+                    <div class="modal-body">
+                      <div class="confirm-body">
+                        <div class="confirm-icon danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+                        <div class="confirm-title" id="b1">删除素材</div>
+                        <div class="confirm-msg">将删除 3 个素材的软件记录；硬盘文件默认保留。</div>
+                      </div>
+                    </div>
+                    <div class="modal-foot">
+                      <button type="button" class="btn btn-ghost">取消</button>
+                      <button type="button" class="btn btn-danger-solid">继续</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="step-arrow" aria-hidden="true">→</div>
+            <div class="flow-step">
+              <div class="step-label">第二步 · 三个出口</div>
+              <div class="demo-scrim">
+                <div class="modal" role="dialog" aria-modal="true" aria-labelledby="b2">
+                  <div class="modal-box" style="width:min(var(--modal-w-confirm), 100%)">
+                    <div class="modal-body">
+                      <div class="confirm-body">
+                        <div class="confirm-icon danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+                        <div class="confirm-title" id="b2">同时删除硬盘文件？</div>
+                        <div class="confirm-msg">已选 3 个素材。只删记录可在重扫时重新收录；连硬盘文件一起删不可撤销。</div>
+                      </div>
+                    </div>
+                    <div class="modal-foot">
+                      <button type="button" class="btn btn-ghost">返回</button>
+                      <button type="button" class="btn btn-ghost">只删记录</button>
+                      <button type="button" class="btn btn-danger-solid">连文件一起删</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="notes">
+            <li>「返回」= 中止整个删除（<b>不再有「取消即删除」</b>）；三个按钮按后果从轻到重排列。</li>
+            <li>打开时焦点默认落在「返回」，<code>Enter</code> 不会误触「连文件一起删」。</li>
+            <li>改动量最小：<code>askConfirm</code> 支持自定义 <code>cancelText</code> + 可选第三按钮；两步节奏与二次确认保留。</li>
+            <li>代价：连续两个弹窗、三个按钮仍需读文案；第二步仍是唯一拦截点。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span class="tag ghost">对照</span><b>代码位置（当前实现）</b></div>
+        <div class="pane-body">
+          <table class="cmp" style="margin:0">
+            <tbody>
+              <tr><td>批量删除流程</td><td><code>web/static/app.js:719</code> <code>batchDelete()</code>（单弹窗 + <code>askConfirmWithOption</code>）</td></tr>
+              <tr><td>确认弹窗入口</td><td><code>web/static/app.js:1438</code> <code>askConfirm</code> / <code>:1444</code> <code>askConfirmWithOption</code>（返回 <code>{ok, checked}</code>）</td></tr>
+              <tr><td>正文丢失点</td><td>修复前 <code>app.js:706 / 716 / 718</code> 三处传 <code>message</code>；现已统一 <code>msg</code></td></tr>
+              <tr><td>弹窗结构</td><td><code>web/index.html:1167-1191</code>：选项行 + <code>aria-describedby</code>；取消 = <code>confirmClose(false)</code></td></tr>
+            </tbody>
+          </table>
+          <table class="cmp">
+            <thead><tr><th>方案</th><th>点击次数</th><th>取消语义</th><th>不可逆防护</th><th>改动量</th><th>结论</th></tr></thead>
+            <tbody>
+              <tr><td>现状</td><td class="num">2</td><td class="muted">「取消」= 只删记录</td><td class="muted">无真正中止</td><td>—</td><td class="muted">必修</td></tr>
+              <tr class="rec"><td>A 单弹窗 + 勾选</td><td class="num">1 + 勾选</td><td class="ok">取消 = 中止</td><td class="ok">显式 opt-in，默认保留文件</td><td>中（confirm 选项行）</td><td><b>已采纳</b></td></tr>
+              <tr><td>B 两步三选一</td><td class="num">2</td><td class="ok">返回 = 中止</td><td class="ok">独立步骤拦截</td><td>小（confirm 三按钮）</td><td class="muted">未采纳</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       二、导入文件键盘可达（P1-3）
+       ============================================================ -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">P1-3</span>
+      <h2>「导入文件」键盘可达</h2>
+      <span class="d">视觉不变，把 label 换成 button；Tab 能到达、Enter 能打开文件选择器</span>
+    </div>
+
+    <div class="stage two">
+      <div class="pane">
+        <div class="pane-head"><span class="tag">现状</span><b>label 包 hidden input</b><span class="d">focusable: false</span></div>
+        <div class="pane-body">
+          <div class="demo-toolbar">
+            <span class="seg" role="group" aria-label="导入类型（现状）"><button type="button" class="on" aria-pressed="true">成片</button><button type="button" aria-pressed="false">片段</button></span>
+            <button type="button" class="btn btn-ghost">扫描文件夹</button>
+            <span class="btn btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>导入文件</span>
+            <button type="button" class="btn btn-ghost">多选</button>
+          </div>
+          <ul class="notes">
+            <li>结构是 <code>&lt;label class="btn btn-primary"&gt;</code> 包一个 <code>hidden</code> 的 <code>&lt;input type="file"&gt;</code>；label 没有 <code>tabindex</code>/<code>role</code>，键盘聚焦不到。</li>
+            <li>实测 Tab 从「扫描文件夹」直接跳到「多选」——本页唯一主操作不可键盘触发。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span class="tag rec">方案</span><b>button + 隐藏 input</b><span class="d">视觉零变化</span></div>
+        <div class="pane-body">
+          <div class="demo-toolbar">
+            <span class="seg" role="group" aria-label="导入类型（方案）"><button type="button" class="on" aria-pressed="true">成片</button><button type="button" aria-pressed="false">片段</button></span>
+            <button type="button" class="btn btn-ghost">扫描文件夹</button>
+            <button type="button" class="btn btn-primary is-focus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>导入文件</button>
+            <button type="button" class="btn btn-ghost">多选</button>
+          </div>
+          <ul class="notes">
+            <li>换成 <code>&lt;button type="button"&gt;</code>，input 留在原处并保持 <code>hidden</code>，点击时 <code>ref.click()</code> 打开选择器。</li>
+            <li>黑主片、图标、文案（导入文件 / 导入片段）、宽度与圆角全部不变；键盘聚焦时显示全局 <code>:focus-visible</code> 焦点环（上图）。</li>
+            <li>Enter / Space 触发；取消文件选择后焦点回到按钮；<code>aria-label</code> 与文案一致。</li>
+            <li>不做「给 label 加 <code>tabindex="0" role="button"</code>」的补丁写法——语义不如原生 button，且要自己处理 Space。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" style="margin-top:16px">
+      <div class="pane-head"><span class="tag ghost">键盘</span><b>素材库页头 Tab 顺序</b></div>
+      <div class="pane-body">
+        <div class="step-label" style="margin:0 0 8px">现状（实测）</div>
+        <div class="tabflow"><span class="kchip">搜索</span><span class="karrow">→</span><span class="kchip">成片</span><span class="karrow">→</span><span class="kchip">片段</span><span class="karrow">→</span><span class="kchip">扫描文件夹</span><span class="karrow">→</span><span class="kchip skip">导入文件 · 跳过</span><span class="karrow">→</span><span class="kchip">多选</span><span class="karrow">→</span><span class="kchip">网格视图</span><span class="karrow">→</span><span class="kchip">列表视图</span><span class="karrow">→</span><span class="kchip">重扫</span><span class="karrow">→</span><span class="kchip">卡片</span></div>
+        <div class="step-label" style="margin:10px 0 8px">方案（目标）</div>
+        <div class="tabflow"><span class="kchip">搜索</span><span class="karrow">→</span><span class="kchip">成片</span><span class="karrow">→</span><span class="kchip">片段</span><span class="karrow">→</span><span class="kchip">扫描文件夹</span><span class="karrow">→</span><span class="kchip hit">导入文件</span><span class="karrow">→</span><span class="kchip">多选</span><span class="karrow">→</span><span class="kchip">网格视图</span><span class="karrow">→</span><span class="kchip">列表视图</span><span class="karrow">→</span><span class="kchip">重扫</span><span class="karrow">→</span><span class="kchip">卡片</span></div>
+        <ul class="notes">
+          <li><b>实现</b>：<code>index.html</code> 的 <code>&lt;label class="btn btn-primary"&gt;</code> 改 <code>&lt;button type="button" class="btn btn-primary" @click="pickImport"&gt;</code>；input 移出按钮、加 <code>ref="importInput"</code>；新增 <code>pickImport(){ this.$refs.importInput.click(); }</code>，<code>@change="upload"</code> 不变。</li>
+          <li><b>不用新样式</b>：焦点环、按压、loading 形变都沿用现有按钮规则；不改 tokens、不改页头布局。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       三、accent-bg 上 12px 信息文字（P1-4）
+       ============================================================ -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">P1-4</span>
+      <h2>accent-bg 上的 12px 信息文字</h2>
+      <span class="d">浅色主题 3.74–4.45 不达标；统一改用 --text-1，不改 token</span>
+    </div>
+
+    <div class="rulebox"><b>规则</b>：凡是 <code>--accent-bg</code> 淡底上的 12px（含 11px）信息文字，只用 <code>--text-1</code>；信息条里再嵌分段时，内层轨道改 <code>--bg-1</code> + <code>--line-1</code>，避免双层淡底把未选中文字压到 3.74。</div>
+    <div class="rulebox"><b>为什么不动 token</b>：<code>--accent-bg</code> 调浅到 4%（单层 4.65）虽然能救单层，但救不了双层（4.27），还会削弱 hover 反馈；改文字色影响面更小、两主题一致。<b>深色主题现状已达标</b>（单层 5.86、双层 4.61），同一规则照走，不做主题分支。</div>
+
+    <!-- 案例 1 侧栏选中计数 -->
+    <div class="case">
+      <div class="case-head"><b>侧栏选中行计数</b><code>.side-item.active .n / .side-item.selected .n</code><span class="metric">现状 <span class="bad">4.26</span> → 方案 14.13</span></div>
+      <div class="case-body">
+        <div class="case-cell">
+          <div class="cell-label"><span>现状 · --text-2</span><span class="v bad">4.26</span></div>
+          <div class="side-panel demo-side">
+            <div class="side-head"><h1>素材库</h1><div class="meta">12 个素材</div></div>
+            <div class="side-scroll">
+              <div class="side-group">
+                <div class="side-title">全部</div>
+                <div class="side-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span>全部素材</span><span class="n">12</span></div>
+                <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>已失效</span><span class="n">3</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="case-cell fix">
+          <div class="cell-label"><span>方案 · --text-1</span><span class="v">14.13</span></div>
+          <div class="side-panel demo-side">
+            <div class="side-head"><h1>素材库</h1><div class="meta">12 个素材</div></div>
+            <div class="side-scroll">
+              <div class="side-group">
+                <div class="side-title">全部</div>
+                <div class="side-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span>全部素材</span><span class="n">12</span></div>
+                <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg><span>已失效</span><span class="n">3</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 案例 2 分段控件 -->
+    <div class="case">
+      <div class="case-head"><b>页头分段控件未选中项</b><code>.seg button</code><span class="metric">现状 <span class="bad">4.45</span> → 方案 14.77</span></div>
+      <div class="case-body">
+        <div class="case-cell">
+          <div class="cell-label"><span>现状 · --text-2</span><span class="v bad">4.45</span></div>
+          <div class="demo-paper"><span class="seg" role="group" aria-label="导入类型（现状）"><button type="button" class="on" aria-pressed="true">成片</button><button type="button" aria-pressed="false">片段</button></span></div>
+        </div>
+        <div class="case-cell fix">
+          <div class="cell-label"><span>方案 · --text-1</span><span class="v">14.77</span></div>
+          <div class="demo-paper"><span class="seg" role="group" aria-label="导入类型（方案）"><button type="button" class="on" aria-pressed="true">成片</button><button type="button" aria-pressed="false">片段</button></span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 案例 3 选中换片卡 -->
+    <div class="case">
+      <div class="case-head"><b>选中换片卡说明</b><code>.swap-card.on .sc-desc</code><span class="metric">现状 <span class="bad">4.45</span> → 方案 14.77</span></div>
+      <div class="case-body">
+        <div class="case-cell">
+          <div class="cell-label"><span>现状 · --text-2</span><span class="v bad">4.45</span></div>
+          <div class="demo-swap"><div class="swap-card on">
+            <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <div class="sc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>轮换</div>
+            <div class="sc-desc">第 1 条用 <b>a</b>、第 2 条用 <b>b</b>、第 3 条用 <b>c</b>，循环分配，产出自然差异化。</div>
+            <div class="swap-diagram"><span class="swap-box letter-a">a</span><span class="swap-box letter-b">b</span><span class="swap-box letter-c">c</span></div>
+          </div></div>
+        </div>
+        <div class="case-cell fix">
+          <div class="cell-label"><span>方案 · --text-1</span><span class="v">14.77</span></div>
+          <div class="demo-swap"><div class="swap-card on">
+            <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <div class="sc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>轮换</div>
+            <div class="sc-desc">第 1 条用 <b>a</b>、第 2 条用 <b>b</b>、第 3 条用 <b>c</b>，循环分配，产出自然差异化。</div>
+            <div class="swap-diagram"><span class="swap-box letter-a">a</span><span class="swap-box letter-b">b</span><span class="swap-box letter-c">c</span></div>
+          </div></div>
+          <ul class="notes"><li>备选：去掉选中淡底（白卡 + 墨边 + 内环已有三重编码），说明保持 <code>--text-2</code>（白底 5.07）；本轮按统一规则走 <code>--text-1</code>。</li></ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- 案例 4 信息条 + 内嵌分段 -->
+    <div class="case">
+      <div class="case-head"><b>任务「当前组」信息条 + 内嵌分段</b><code>.info-strip / .info-strip .seg</code><span class="metric">现状 <span class="bad">4.44 · 嵌套 3.91</span> → 方案 14.77 / 12.99</span></div>
+      <div class="case-body">
+        <div class="case-cell">
+          <div class="cell-label"><span>现状 · 双层淡底</span><span class="v bad">4.44 / 3.91</span></div>
+          <div class="info-strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <span class="is-text"><b>当前组：b 组</b><span>所有槽位将取各自编号为 b 的候选。</span></span>
+            <span class="seg" role="group" aria-label="当前固定组（现状）"><button type="button" aria-pressed="false">a 组</button><button type="button" class="on" aria-pressed="true">b 组</button><button type="button" aria-pressed="false">c 组</button></span>
+          </div>
+        </div>
+        <div class="case-cell fix">
+          <div class="cell-label"><span>方案 · 文字 text-1 + 内层轨道 bg-1</span><span class="v">14.77 / 12.99</span></div>
+          <div class="info-strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            <span class="is-text"><b>当前组：b 组</b><span>所有槽位将取各自编号为 b 的候选。</span></span>
+            <span class="seg" role="group" aria-label="当前固定组（方案）"><button type="button" aria-pressed="false">a 组</button><button type="button" class="on" aria-pressed="true">b 组</button><button type="button" aria-pressed="false">c 组</button></span>
+          </div>
+          <ul class="notes"><li>内层 <code>.seg</code> 轨道从 <code>--accent-bg</code> 改 <code>--bg-1</code> + <code>--line-1</code>；选中态仍是墨色胶囊，不改观感层级。</li></ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- 案例 5 任务行 -->
+    <div class="case">
+      <div class="case-head"><b>任务行选中 / 悬停</b><code>.task-row.on .t-name .m / .t-progress .txt</code><span class="metric">现状 <span class="bad">4.45</span> → 方案 14.77</span></div>
+      <div class="case-body">
+        <div class="case-cell">
+          <div class="cell-label"><span>现状 · --text-2</span><span class="v bad">4.45</span></div>
+          <div class="demo-task">
+            <div class="task-row on">
+              <span class="t-status is-running"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg></span>
+              <div class="t-name"><div class="n">M3 差异化验证 v3</div><div class="m"><span class="badge">出片中</span><span>随机 · 9:16 · 4 条</span></div></div>
+              <div class="t-progress"><div class="progress running"><div class="fill" style="width:64%"></div></div><span class="txt">64%</span></div>
+              <div class="t-actions"><button type="button" class="btn btn-ghost btn-sm">打开文件夹</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="case-cell fix">
+          <div class="cell-label"><span>方案 · --text-1</span><span class="v">14.77</span></div>
+          <div class="demo-task">
+            <div class="task-row on">
+              <span class="t-status is-running"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg></span>
+              <div class="t-name"><div class="n">M3 差异化验证 v3</div><div class="m"><span class="badge">出片中</span><span>随机 · 9:16 · 4 条</span></div></div>
+              <div class="t-progress"><div class="progress running"><div class="fill" style="width:64%"></div></div><span class="txt">64%</span></div>
+              <div class="t-actions"><button type="button" class="btn btn-ghost btn-sm">打开文件夹</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <table class="cmp">
+      <thead><tr><th>落点</th><th>现状（浅色）</th><th>方案</th><th>深色主题现状</th></tr></thead>
+      <tbody>
+        <tr><td>侧栏选中行计数 <code>.n</code></td><td class="num">4.26（实测 4.37）</td><td class="ok num">14.13</td><td class="muted">6.31 ✓ 不改</td></tr>
+        <tr><td>页头分段未选中 <code>.seg button</code></td><td class="num">4.45</td><td class="ok num">14.77</td><td class="muted">5.86 ✓</td></tr>
+        <tr><td>选中换片卡说明 <code>.sc-desc</code></td><td class="num">4.45</td><td class="ok num">14.77</td><td class="muted">5.86 ✓</td></tr>
+        <tr><td>信息条正文 <code>.info-strip</code></td><td class="num">4.44</td><td class="ok num">14.77</td><td class="muted">5.86 ✓</td></tr>
+        <tr><td>信息条内嵌分段（双层淡底）</td><td class="num">3.91（实测 3.89）</td><td class="ok num">12.99</td><td class="muted">4.61 ✓ 临界</td></tr>
+        <tr><td>任务行选中/悬停元信息、进度</td><td class="num">4.45</td><td class="ok num">14.77</td><td class="muted">6.31 ✓</td></tr>
+        <tr><td>同类（同规则一并覆盖）：槽位行计数 <code>.slot-count</code>、选材弹窗选中项 <code>.p-meta</code>、选段条 <code>.seg-item.on .m/.si-tc</code></td><td class="num">4.45</td><td class="ok num">14.77</td><td class="muted">达标</td></tr>
+      </tbody>
+    </table>
+
+    <table class="cmp">
+      <thead><tr><th>文件 / 选择器</th><th>现在</th><th>改为</th></tr></thead>
+      <tbody>
+        <tr><td><code>design-tokens.css</code> <code>.side-item.active .n</code>；<code>style.css:47</code> <code>.side-item.selected .n</code></td><td><code>--text-2</code></td><td><code>--text-1</code></td></tr>
+        <tr><td><code>design-tokens.css</code> <code>.seg button</code>（未选中）</td><td><code>--text-2</code></td><td><code>--text-1</code></td></tr>
+        <tr><td><code>design-tokens.css</code> <code>.swap-card.on .sc-desc</code></td><td><code>--text-2</code></td><td><code>--text-1</code></td></tr>
+        <tr><td><code>design-tokens.css</code> <code>.info-strip</code> 正文</td><td><code>--text-2</code></td><td><code>--text-1</code></td></tr>
+        <tr><td><code>style.css</code> <code>.info-strip .seg</code> 轨道</td><td><code>--accent-bg</code></td><td><code>--bg-1</code> + <code>--line-1</code></td></tr>
+        <tr><td><code>design-tokens.css</code> <code>.task-row .t-progress .txt</code>；<code>style.css</code> 补 <code>.task-row:hover/.on</code> 的 <code>.m</code>/<code>.txt</code></td><td><code>--text-2</code></td><td><code>--text-1</code>（仅 tinted 面）</td></tr>
+        <tr><td>同类三个组件：<code>.slot-row.active .slot-count</code>、<code>.pick-item.sel .p-meta</code>、<code>.seg-item.on .si-main .m / .si-tc</code></td><td><code>--text-2</code></td><td><code>--text-1</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============================================================
+       四、回写与验收
+       ============================================================ -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">回写</span>
+      <h2>实现约定与验收</h2>
+      <span class="d">方案 A 已按 v4.44 落地；版本 文档 v4.44 ↔ 设计系统 v8.6</span>
+    </div>
+
+    <div class="stage two">
+      <div class="pane">
+        <div class="pane-head"><span class="tag ghost">规范</span><b>回写清单</b></div>
+        <div class="pane-body">
+          <table class="cmp" style="margin:0">
+            <tbody>
+              <tr><td>DESIGN.md</td><td>新增 v4.44 节；Components 弹窗段补「确认弹窗选项行」、按钮段补导入按钮键盘语义；Colors 对比度表补 accent-bg 行；变更表登记</td></tr>
+              <tr><td>README.md</td><td>「刚完成」+ 里程碑 M3.44 + 版本口径</td></tr>
+              <tr><td>design/README.md</td><td>样张 19 索引与状态（已采纳 A，v4.44 落地）</td></tr>
+              <tr><td>work/audit/</td><td>v4.44-p1-fix-report.md（改了什么 / 证据 / 未做）</td></tr>
+              <tr><td>tokens</td><td>无值变化（仍 v8.6）；改完跑 <code>tools/sync_tokens.sh</code> + <code>cmp</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span class="tag ghost">验收</span><b>DoD</b></div>
+        <div class="pane-body">
+          <ul class="notes">
+            <li><b>P1-1</b>：第二步（或单弹窗）点「取消 / 返回」后，不产生任何 DELETE 请求；记录、标签、评分、硬盘文件都不变。</li>
+            <li><b>P1-2</b>：两处确认弹窗都能看到「对象 + 后果」正文；三处 <code>message</code> 统一为 <code>msg</code>。</li>
+            <li><b>P1-3</b>：Tab 序列含「导入文件」；Enter/Space 打开选择器；取消选择后焦点回按钮；视觉与现在一致。</li>
+            <li><b>P1-4</b>：上表 7 个落点复算 ≥4.5；嵌套场景 ≥4.5；深色主题不回退；hover/选中态一并覆盖。</li>
+            <li><b>通用</b>：1366 / 1024、浅 / 深主题截图；reduced-motion 无动画残留；console 无报错；<code>cmp</code> token 同步通过。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <ul class="notes" style="margin-top:14px">
+      <li><b>本轮不做</b>：P2（任务页错误态、错误文案透出英文、aria-current/pressed、原地重命名焦点环、「片段」角标 4.35、批量条命中区与破坏编码）与 P3（图标描边、裸值债、重复 cardIn、星级轨道等）另开一轮。</li>
+    </ul>
+  </section>
+
+  <div class="foot">
+    <p><b>样张状态</b>：已落地真实应用（v4.44）。产品确认走方案 A；P1-3 / P1-4 按本页规则执行；B 方案保留对照、未采纳。实现与验证记录见 <code>work/audit/v4.44-p1-fix-report.md</code>。</p>
+    <p>依据：<code>work/audit/spec-audit-2026-12-08.md</code> §二（P1）、§五（对比度实测）；本页数值按 WCAG 2.x 相对亮度复算（合成色：accent-bg 叠白纸 / 叠筛选栏玻璃）。</p>
+  </div>
+
+</div>
+
+<script>
+  // 方案 A 演示：勾选「同时删除硬盘文件」后主按钮文案同步（动作名 = 结果）
+  (function () {
+    var cb = document.getElementById('rmFiles');
+    var ok = document.getElementById('okDelete');
+    if (!cb || !ok) return;
+    cb.addEventListener('change', function () {
+      ok.textContent = cb.checked ? '连文件一起删' : '删除记录';
+    });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 爆款框架编辑器（设计样张 · v3.0）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     02 框架编辑器 · v3.0 设计样张（新壳：深色玻璃轨 + 玻璃筛选栏 + 内容区）
+     外壳（.app-shell / .rail / .side-panel / .side-item / .stats-box /
+     .content-head / .content-sub / .content-body）由 design-tokens.css
+     提供；本块只写本页内容区布局，颜色/圆角/间距一律用 token。
+     说明：演示占位图为灰阶；产品中缩略图保留素材原色，仅失效态灰阶。
+     ============================================================ */
+  html, body { overflow:hidden; }
+
+  /* 轨内链式导航：样张页间可点击（产品中为按钮 + aria-current） */
+  a.rail-btn, a.rail-brand { text-decoration:none; }
+
+  /* 内容页头：框架名 + meta · 自动拉取 switch · 编辑规则 · 添加候选 · 删除 */
+  .ch-title { display:flex; align-items:center; gap:10px; min-width:0; }
+  .ch-title h2 { font-size:var(--fs-16); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ch-meta { color:var(--text-2); font-size:var(--fs-12); white-space:nowrap; }
+  .ch-actions { margin-left:auto; display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; row-gap:6px; }
+  .ch-actions .note { white-space:nowrap; }
+  .content-sub b { color:var(--text-1); font-weight:500; }
+
+  .side-head .doc-tag { margin-top:6px; color:var(--text-2); font-size:var(--fs-10); line-height:1.5; }
+
+  /* 筛选栏槽位行前的序号（页内局部元素，值用 token） */
+  .side-item .idx { width:18px; flex:none; text-align:center; font:400 var(--fs-11) var(--font-num); color:var(--text-3); }
+  .side-item.active .idx { color:var(--text-2); }
+
+  /* 候选竖卡区（9:16）：卡体样式由 tokens .cand 提供，这里只定列宽与多选勾标 */
+  .cand-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:var(--s-4); align-content:start; }
+  .cand { width:auto; }
+  .cand .cv .csel { position:absolute; left:6px; bottom:6px; width:18px; height:18px; border-radius:50%; background:var(--accent); color:var(--on-accent); display:flex; align-items:center; justify-content:center; }
+  .cand .cv .csel svg { width:11px; height:11px; }
+
+  /* 底部批量条 */
+  .batch-bar { flex:none; display:flex; align-items:center; gap:10px; padding:10px 20px; border-top:1px solid var(--line-1); background:var(--bg-1); flex-wrap:wrap; row-gap:8px; }
+  .batch-bar .spacer { flex:1; }
+  .batch-bar .note { color:var(--text-2); }
+  .batch-bar .note b { color:var(--text-1); font-weight:500; }
+  .batch-bar .btn:disabled { opacity:.4; }
+
+  /* 规则提示条 */
+  .rule-strip { margin-bottom:var(--s-3); }
+
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- ==================== 图标轨 ==================== -->
+  <nav class="rail" aria-label="主导航">
+    <a class="rail-brand" href="04-素材库.html" title="WAMX 素材库" aria-label="WAMX 素材库">
+      <img src="logo/wamx-mark-sq-64.png" alt=""/>
+    </a>
+    <div class="rail-nav">
+      <a class="rail-btn" href="04-素材库.html" aria-label="素材库" title="素材库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg>
+      </a>
+      <a class="rail-btn" href="02-框架编辑器.html" aria-label="爆款框架" title="爆款框架" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+      </a>
+      <a class="rail-btn" href="03-任务面板.html" aria-label="出片任务" title="出片任务">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
+      </a>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-sep"></div>
+    <div class="rail-foot">
+      <div class="topbar-actions">
+      <button class="rail-btn" type="button" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹" onclick="toast('提示','打开资源库文件夹（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button class="rail-btn" type="button" aria-label="标签管理" title="标签管理" onclick="toast('提示','打开标签管理（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg>
+      </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ==================== 框架 · 玻璃筛选栏 ==================== -->
+  <aside class="side-panel" aria-label="框架与槽位筛选">
+    <div class="side-head">
+      <h1>爆款框架</h1>
+      <div class="meta">2 个框架 · 12 槽位</div>
+      <div class="doc-tag">设计样张 · 非产品界面<br/>对齐 DESIGN.md v3.4 / tokens v7.1</div>
+    </div>
+    <div class="side-scroll">
+      <div class="side-title">框架
+        <button class="mini" type="button" aria-label="新建框架" title="新建框架" onclick="toast('提示','已新建空白框架（原型演示）')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div class="side-item active" data-fw="1" tabindex="0" role="button" aria-current="true" onclick="pickFw(1)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+        <span class="txt">M3测试框架</span>
+        <span class="n">6 槽</span>
+      </div>
+      <div class="side-item" data-fw="2" tabindex="0" role="button" onclick="pickFw(2)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+        <span class="txt">演示框架-收纳盒口播</span>
+        <span class="n">6 槽</span>
+      </div>
+      <div class="side-item add" tabindex="0" role="button" onclick="toast('提示','已新建空白框架（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="txt">新建框架</span>
+      </div>
+
+      <div class="side-title">槽位
+        <button class="mini" type="button" aria-label="添加槽位" title="添加槽位" onclick="addSlot()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div id="slotList"></div>
+      <div class="side-item add" tabindex="0" role="button" onclick="addSlot()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="txt">添加槽位</span>
+      </div>
+    </div>
+    <div class="side-foot">
+      <div class="stats-box">
+        <div class="t">当前框架</div>
+        <div class="nums">
+          <div class="cell"><b id="statSlots">6</b><span>槽位</span></div>
+          <div class="cell"><b id="statCands">16</b><span>候选</span></div>
+          <div class="cell"><b>2</b><span>框架</span></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 内容区 ==================== -->
+  <div class="main-col">
+    <section class="page page-fade" aria-label="爆款框架编辑器">
+
+      <div class="content-head">
+        <div class="ch-title">
+          <h2 id="fwTitle">M3测试框架</h2>
+          <span class="ch-meta" id="fwMeta">6 槽位 · 16 候选 · 手动编组</span>
+        </div>
+        <div class="ch-actions">
+          <span class="note">自动拉取</span>
+          <label class="switch" title="按标签规则自动拉取候选">
+            <input type="checkbox" id="autoRule" onchange="toggleRule()"/>
+            <span class="track"></span><span class="knob"></span>
+          </label>
+          <button class="btn btn-ghost btn-sm" type="button" onclick="toast('提示','打开标签规则编辑（原型演示）')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+            编辑规则
+          </button>
+          <button class="btn btn-primary btn-sm" type="button" onclick="openPicker()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            添加候选
+          </button>
+          <button class="btn btn-danger btn-sm" type="button" onclick="confirmDeleteFramework()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/></svg>
+            删除
+          </button>
+        </div>
+      </div>
+
+      <div class="content-sub">
+        <span id="slotSummary"><b>槽 01 · 开场钩子</b> · 手动编组 · 候选 <b class="num">4</b></span>
+        <span class="right">
+          <span>双击侧栏槽位可重命名</span>
+          <span class="divider-v"></span>
+          <span>候选字母 a / b / c = 换片分组</span>
+        </span>
+      </div>
+
+      <div class="content-body">
+        <div class="info-strip rule-strip" id="ruleStrip" style="display:none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span>规则：标签 <b>「口播」+「特写」</b> · 比例 <b>9:16</b> → 已自动拉取 4 条；手动添加 2 条。新入库素材命中规则时自动追加。</span>
+          <a href="javascript:void(0)" onclick="toast('提示','打开标签规则编辑（原型演示）')">编辑规则</a>
+        </div>
+        <div class="cand-grid" id="candGrid"></div>
+        <p class="note" style="margin-top:var(--s-4)">演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶。</p>
+      </div>
+
+      <div class="batch-bar">
+        <span class="note">已选 <b id="candBarCount">0</b> 个</span>
+        <span class="note">设为组</span>
+        <span class="seg" id="grpSeg" role="group" aria-label="设为候选组">
+          <button class="a" type="button" onclick="setGroup('a')">a 组</button>
+          <button class="b" type="button" onclick="setGroup('b')">b 组</button>
+          <button class="c" type="button" onclick="setGroup('c')">c 组</button>
+        </span>
+        <span class="spacer"></span>
+        <span class="note">同组候选至少 2 条才适合「固定组」换片</span>
+        <button class="btn btn-sm btn-danger" type="button" id="removeSelBtn" onclick="removeSelected()">移除</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- 选材弹窗 -->
+<div class="modal" id="picker" role="dialog" aria-modal="true" aria-label="从资源库添加候选" style="display:none">
+  <div class="modal-box large">
+    <div class="modal-head">
+      <h2>从资源库添加候选</h2>
+      <button class="btn btn-icon" type="button" aria-label="关闭" onclick="closePicker()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="picker-filters">
+      <span class="search-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input class="input" placeholder="搜索文件名 / 标签…" oninput="filterPicker()" id="pickerSearch"/></span>
+      <span class="seg" id="ratioSeg"><button class="on" type="button" onclick="filterPicker('9:16',this)">9:16</button><button type="button" onclick="filterPicker('16:9',this)">16:9</button><button type="button" onclick="filterPicker('1:1',this)">1:1</button></span>
+      <select class="select"><option>全部类型</option><option>片段</option><option>成片 / 素材</option></select>
+      <span class="chip chip-filter on">口播</span>
+      <span class="chip chip-filter">特写</span>
+      <span class="chip chip-filter">促销</span>
+    </div>
+    <div class="picker-grid" id="pickerGrid"></div>
+    <div class="modal-foot">
+      <div class="left">已选 <b class="num" id="pickCount">0</b> 条 · 添加后按 <b>a → b → c</b> 自动编组</div>
+      <button class="btn btn-ghost" type="button" onclick="closePicker()">取消</button>
+      <button class="btn btn-primary" type="button" data-autofocus onclick="confirmAdd()">添加为候选</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" style="display:none"><svg id="toastIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span id="toastMsg"></span></div>
+
+<!-- 应用内确认弹窗（替换浏览器原生 confirm） -->
+<div class="modal" id="confirmModal" data-confirm role="dialog" aria-modal="true" aria-label="确认操作" style="display:none">
+  <div class="modal-box small" style="width:min(440px,94vw)">
+    <div class="modal-body">
+      <div class="confirm-body">
+        <div class="confirm-icon" id="confirmIcon"></div>
+        <div class="confirm-title" id="confirmTitle"></div>
+        <div class="confirm-msg" id="confirmMsg"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" onclick="closeModal('confirmModal')">取消</button>
+      <button class="btn btn-danger-solid" id="confirmOk" type="button" onclick="confirmAccept()">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 应用内重命名弹窗（替换浏览器原生 prompt） -->
+<div class="modal" id="renameModal" role="dialog" aria-modal="true" aria-label="重命名槽位" style="display:none">
+  <div class="modal-box small" style="width:min(440px,94vw)">
+    <div class="modal-head"><h2>重命名槽位</h2></div>
+    <div class="modal-body">
+      <input class="input w100" id="renameInput" data-autofocus onkeyup="if(event.key==='Enter')renameAccept()" placeholder="槽位名称"/>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" onclick="closeModal('renameModal')">取消</button>
+      <button class="btn btn-primary" type="button" onclick="renameAccept()">保存名称</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------- 演示缩略图（内联 SVG data-URI，离线可用） ---------- */
+const THUMBS = [
+  ['#3a3a40','#101014'], ['#4a4a52','#16161a'], ['#56565e','#1a1a1f'],
+  ['#2e2e34','#0e0e12'], ['#6a6a72','#222228'], ['#44444c','#15151a'],
+  ['#52525a','#191920'], ['#38383f','#111116'],
+];
+function thumb(c1,c2){ return "data:image/svg+xml;utf8," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="178">' +
+  '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+  '<stop offset="0" stop-color="'+c1+'"/><stop offset="1" stop-color="'+c2+'"/></linearGradient></defs>' +
+  '<rect width="100%" height="100%" fill="url(#g)"/>' +
+  '<circle cx="28" cy="38" r="10" fill="rgba(255,255,255,.12)"/>' +
+  '<circle cx="70" cy="120" r="16" fill="rgba(255,255,255,.08)"/></svg>'); }
+function thumbW(c1,c2){ return "data:image/svg+xml;utf8," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">' +
+  '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+  '<stop offset="0" stop-color="'+c1+'"/><stop offset="1" stop-color="'+c2+'"/></linearGradient></defs>' +
+  '<rect width="100%" height="100%" fill="url(#g)"/>' +
+  '<circle cx="70" cy="55" r="14" fill="rgba(255,255,255,.12)"/></svg>'); }
+
+/* ---------- 数据 ---------- */
+let slots = [
+  { id:1, name:'开场钩子', cands:[
+    {id:101,name:'口播-开场钩子A',dur:12,letter:'a',miss:false},
+    {id:102,name:'口播-开场钩子B',dur:9, letter:'b',miss:false},
+    {id:103,name:'口播-开场钩子C',dur:15,letter:'c',miss:false},
+    {id:104,name:'旧版-钩子素材',dur:8, letter:'a',miss:true},
+    {id:105,name:'口播-新品卖点第三镜',dur:11,letter:'b',miss:false},
+    {id:106,name:'开场-俯拍全景',dur:8, letter:'c',miss:false},
+    {id:107,name:'特写-包装盒开箱',dur:13,letter:'a',miss:false},
+    {id:108,name:'促销-倒计时大字报',dur:7, letter:'b',miss:false},
+    {id:109,name:'CTA-箭头指引动效',dur:6, letter:'c',miss:false},
+    {id:110,name:'镜头05-特写展示',dur:12,letter:'a',miss:false},
+  ]},
+  { id:2, name:'产品特写', cands:[
+    {id:201,name:'特写-旋转展示A',dur:14,letter:'a',miss:false},
+    {id:202,name:'特写-功能演示B',dur:11,letter:'b',miss:false},
+    {id:203,name:'特写-材质细节C',dur:10,letter:'c',miss:false},
+  ]},
+  { id:3, name:'信任背书', cands:[
+    {id:301,name:'背书-销量截图A',dur:9, letter:'a',miss:false},
+    {id:302,name:'背书-好评截图B',dur:8, letter:'b',miss:false},
+  ]},
+  { id:4, name:'促销信息', cands:[
+    {id:401,name:'促销-价格弹窗A',dur:6, letter:'a',miss:false},
+    {id:402,name:'促销-限时倒计时B',dur:7, letter:'b',miss:false},
+    {id:403,name:'促销-优惠券C',dur:5,   letter:'c',miss:false},
+    {id:404,name:'旧促销图',dur:5,      letter:'a',miss:true},
+  ]},
+  { id:5, name:'行动号召', cands:[
+    {id:501,name:'CTA-立即下单A',dur:6,letter:'a',miss:false},
+    {id:502,name:'CTA-点击下方B',dur:6,letter:'b',miss:false},
+  ]},
+  { id:6, name:'片尾品牌', cands:[
+    {id:601,name:'品牌-落版logo',dur:4,letter:'a',miss:false},
+  ]},
+];
+let activeSlot = 1, selectedCands = new Set([101,102]), renameTarget = null;
+/* 初始演示：默认选中槽 01 的前两条候选（展示批量条与 a/b/c 分组状态） */
+
+/* ---------- 渲染 ---------- */
+function candTotal(){ return slots.reduce((n,s)=>n+s.cands.length,0); }
+function updateHead(){
+  document.getElementById('fwMeta').textContent = slots.length+' 槽位 · '+candTotal()+' 候选 · 手动编组';
+  document.getElementById('statSlots').textContent = slots.length;
+  document.getElementById('statCands').textContent = candTotal();
+}
+function renderSlots(){
+  const el = document.getElementById('slotList');
+  el.innerHTML = slots.map((s,i)=>{
+    const grps = [...new Set(s.cands.map(c=>c.letter))].sort();
+    return '<div class="side-item'+(s.id===activeSlot?' active':'')+'" data-slot="'+s.id+'" tabindex="0" role="button" onclick="selectSlot('+s.id+')" ondblclick="renamePrompt('+s.id+')" title="双击重命名槽位">'+
+      '<b class="idx">'+String(i+1).padStart(2,'0')+'</b>'+
+      '<span class="txt">'+s.name+'</span>'+
+      '<span class="n">'+s.cands.length+' 候选</span>'+
+    '</div>';
+  }).join('');
+  updateHead();
+}
+function renderCands(){
+  const s = slots.find(x=>x.id===activeSlot);
+  const grid = document.getElementById('candGrid');
+  if(!s){
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1"><div class="t">还没有选中槽位</div><div class="d">在左侧筛选栏点一个槽位，或点「添加槽位」新建。</div></div>';
+    return;
+  }
+  document.getElementById('slotSummary').innerHTML =
+    '<b>槽 '+String(slots.indexOf(s)+1).padStart(2,'0')+' · '+s.name+'</b> · 手动编组 · 候选 <b class="num">'+s.cands.length+'</b>';
+  grid.innerHTML = s.cands.length ? s.cands.map(c=>{
+    const [c1,c2] = THUMBS[(c.id*7)%THUMBS.length];
+    const on = selectedCands.has(c.id);
+    return '<div class="cand'+(c.miss?' missing':'')+(on?' selected':'')+'" onclick="pickCand('+c.id+')" title="'+(c.miss?'文件失效，仅移除':'点击多选候选')+'">'+
+      '<div class="cv"><img src="'+thumb(c1,c2)+'" alt=""/>'+
+      '<span class="gletter '+c.letter+'">'+c.letter+'</span>'+
+      '<span class="cdur">'+(c.miss?'--:--':'0:'+String(c.dur).padStart(2,'0'))+'</span>'+
+      (on?'<span class="csel" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>':'')+
+      '<span class="crm" role="button" aria-label="移除候选" title="移除候选" onclick="event.stopPropagation();removeCand('+c.id+')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></span></div>'+
+      '<div class="cname">'+c.name+(c.miss?' ⚠':'')+'</div></div>';
+  }).join('') :
+  '<div class="empty" style="grid-column:1/-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 3v18M3 8h5M3 15h5"/></svg><div class="t">这个槽位还没有候选</div><div class="d">点页头「添加候选」从资源库挑选，或开启「自动拉取」按标签规则补充。</div></div>';
+  const sel = s.cands.filter(c=>selectedCands.has(c.id));
+  document.getElementById('candBarCount').textContent = sel.length;
+  const letters = [...new Set(sel.map(c=>c.letter))];
+  document.querySelectorAll('#grpSeg button').forEach(b=>b.classList.toggle('on', letters.length===1 && b.classList.contains(letters[0])));
+  document.getElementById('grpSeg').classList.toggle('disabled', !sel.length);
+  document.getElementById('removeSelBtn').disabled = !sel.length;
+}
+function selectSlot(id){ activeSlot = id; selectedCands.clear(); renderSlots(); renderCands(); }
+function pickFw(id){
+  if(id===1) return;
+  toast('提示','已切换框架「演示框架-收纳盒口播」（原型演示，本页演示数据仍为 M3测试框架）');
+}
+function addSlot(){
+  const n = slots.length+1;
+  slots.push({ id:Date.now(), name:'新槽位 '+n, cands:[] });
+  activeSlot = slots[slots.length-1].id; selectedCands.clear();
+  renderSlots(); renderCands(); toast('提示','已添加「新槽位 '+n+'」，双击侧栏名称可重命名');
+}
+function delSlot(id){
+  const s = slots.find(x=>x.id===id); if(!s) return;
+  askConfirm({
+    icon:'del', title:'删除槽位？',
+    msg:'将删除槽位 <b>「'+s.name+'」</b> 及其中的 <b>'+s.cands.length+' 个候选引用</b>。已产出的成片不受影响，下次出片不再包含该槽位。',
+    ok:'删除槽位', danger:true,
+    onOk(){
+      slots = slots.filter(x=>x.id!==id);
+      activeSlot = slots[0] ? slots[0].id : null; selectedCands.clear();
+      renderSlots(); renderCands(); toast('ok','槽位已删除');
+    }
+  });
+}
+function renamePrompt(id){
+  const s = slots.find(x=>x.id===id); if(!s) return;
+  renameTarget = id;
+  document.getElementById('renameInput').value = s.name;
+  openModal('renameModal');
+  setTimeout(()=>{ const i=document.getElementById('renameInput'); if(i){ i.focus(); i.select(); } },30);
+}
+function renameAccept(){
+  const s = slots.find(x=>x.id===renameTarget);
+  const v = document.getElementById('renameInput').value.trim();
+  if(s && v){ s.name = v; renderSlots(); renderCands(); toast('ok','已重命名为「'+v+'」'); }
+  closeModal('renameModal');
+}
+function pickCand(id){ selectedCands.has(id) ? selectedCands.delete(id) : selectedCands.add(id); renderCands(); }
+function setGroup(g){
+  const s = slots.find(x=>x.id===activeSlot); if(!s) return;
+  const sel = s.cands.filter(c=>selectedCands.has(c.id));
+  if(!sel.length) return toast('错误','请先点选要设为 '+g+' 组的候选');
+  sel.forEach(c=>c.letter=g);
+  renderSlots(); renderCands();
+  toast('ok','已将 '+sel.length+' 个候选设为 '+g+' 组——任务面板「固定组」换片将使用这组候选');
+}
+function removeCand(id){
+  const s = slots.find(x=>x.id===activeSlot); if(!s) return;
+  const c = s.cands.find(x=>x.id===id); if(!c) return;
+  askConfirm({
+    icon:'del', title:'移除候选？',
+    msg:'将从槽位 <b>「'+s.name+'」</b> 移除候选 <b>「'+c.name+'」</b>；出片时该候选不再参与抽取。',
+    ok:'移除候选', danger:true,
+    onOk(){
+      s.cands = s.cands.filter(x=>x.id!==id); selectedCands.delete(id);
+      renderSlots(); renderCands(); toast('ok','已移除候选');
+    }
+  });
+}
+function removeSelected(){
+  const s = slots.find(x=>x.id===activeSlot); if(!s) return;
+  const sel = s.cands.filter(c=>selectedCands.has(c.id));
+  if(!sel.length) return;
+  askConfirm({
+    icon:'del', title:'移除已选候选？',
+    msg:'将从槽位 <b>「'+s.name+'」</b> 移除 <b>'+sel.length+' 个候选</b>；出片时这些候选不再参与抽取。',
+    ok:'移除 '+sel.length+' 个', danger:true,
+    onOk(){
+      const ids = new Set(sel.map(c=>c.id));
+      s.cands = s.cands.filter(c=>!ids.has(c.id)); selectedCands.clear();
+      renderSlots(); renderCands(); toast('ok','已移除 '+sel.length+' 个候选');
+    }
+  });
+}
+function confirmDeleteFramework(){
+  askConfirm({
+    icon:'del', title:'删除框架？',
+    msg:'将删除框架 <b>「M3测试框架」</b>（'+slots.length+' 槽位 · '+candTotal()+' 候选配置）。已产出的成片与结果不受影响。',
+    ok:'删除框架', danger:true,
+    onOk(){ toast('ok','框架已删除（原型演示）'); }
+  });
+}
+function toggleRule(){
+  const on = document.getElementById('autoRule').checked;
+  document.getElementById('ruleStrip').style.display = on ? 'flex' : 'none';
+  if(on) toast('提示','已开启按标签自动拉取：新入库素材命中规则自动追加（原型演示）');
+}
+
+/* ---------- 应用内弹窗：Esc 关闭 / 点遮罩关闭（确认类除外）/ 焦点锁 ---------- */
+const ICON_CONFIRM = {
+  warn:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>',
+  del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>'
+};
+let confirmCb = null;
+function askConfirm(o){
+  document.getElementById('confirmIcon').innerHTML = ICON_CONFIRM[o.icon] || ICON_CONFIRM.warn;
+  document.getElementById('confirmTitle').textContent = o.title;
+  document.getElementById('confirmMsg').innerHTML = o.msg;
+  const ok = document.getElementById('confirmOk');
+  ok.textContent = o.ok || '确认';
+  ok.className = 'btn ' + (o.danger ? 'btn-danger-solid' : 'btn-primary');
+  confirmCb = o.onOk || null;
+  openModal('confirmModal');
+}
+function confirmAccept(){
+  const cb = confirmCb; confirmCb = null;
+  closeModal('confirmModal');
+  if(cb) cb();
+}
+function topModal(){
+  const all = [...document.querySelectorAll('.modal')].filter(m=>m.style.display!=='none');
+  return all[all.length-1] || null;
+}
+function openModal(id){
+  const m = document.getElementById(id); if(!m) return;
+  m.style.display = 'flex';
+  const f = m.querySelector('[data-autofocus]') || m.querySelector('button.btn-primary,button.btn-danger-solid,input,button');
+  if(f) setTimeout(()=>f.focus(), 30);
+}
+function closeModal(id){ const m = document.getElementById(id); if(m) m.style.display='none'; }
+document.addEventListener('keydown', e=>{
+  const m = topModal(); if(!m) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeModal(m.id); return; }
+  if(e.key!=='Tab') return;
+  const items = [...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+    .filter(x=>!x.disabled && x.offsetParent!==null);
+  if(!items.length) return;
+  const first = items[0], last = items[items.length-1];
+  if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+});
+document.addEventListener('click', e=>{
+  if(!e.target.classList || !e.target.classList.contains('modal')) return;
+  if(e.target.hasAttribute('data-confirm')) return;    // 确认类：点遮罩不关闭
+  closeModal(e.target.id);
+});
+
+/* ---------- 选材弹窗 ---------- */
+const LIB = [
+  {id:901,name:'口播-新品卖点第三镜',dur:11,ratio:'9:16',tags:['口播']},
+  {id:902,name:'特写-包装盒开箱',dur:13,ratio:'9:16',tags:['特写']},
+  {id:903,name:'促销-倒计时大字报',dur:7,ratio:'9:16',tags:['促销']},
+  {id:904,name:'背书-资质证书展示',dur:9,ratio:'16:9',tags:[]},
+  {id:905,name:'开场-俯拍全景',dur:8,ratio:'9:16',tags:['特写']},
+  {id:906,name:'CTA-箭头指引动效',dur:6,ratio:'9:16',tags:['促销']},
+  {id:907,name:'横屏-工厂实拍',dur:21,ratio:'16:9',tags:[]},
+  {id:908,name:'方图-产品对比',dur:12,ratio:'1:1',tags:['特写']},
+];
+let picked = new Set(), pickerRatio = '9:16';
+function openPicker(){ picked.clear(); renderPicker(); openModal('picker'); }
+function closePicker(){ closeModal('picker'); }
+function renderPicker(){
+  const kw = document.getElementById('pickerSearch').value.trim();
+  const list = LIB.filter(m=>m.ratio===pickerRatio && (!kw || m.name.includes(kw)));
+  document.getElementById('pickerGrid').innerHTML = list.map(m=>{
+    const [c1,c2] = THUMBS[m.id%THUMBS.length];
+    return '<div class="pick-item'+(picked.has(m.id)?' sel':'')+'" onclick="togglePick('+m.id+')">'+
+      '<div class="p-thumb"><img src="'+thumbW(c1,c2)+'" alt=""/><span class="p-dur">0:'+String(m.dur).padStart(2,'0')+'</span></div>'+
+      '<div class="p-main"><div class="p-name">'+m.name+'</div><div class="p-meta">'+m.ratio+' · 片段'+(m.tags.length?' · '+m.tags.join(' '):'')+'</div></div>'+
+      '<span class="p-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></div>';
+  }).join('') || '<div class="empty" style="grid-column:1/-1"><div class="t">没有匹配的素材</div><div class="d">换个关键词或比例再试。</div></div>';
+  document.getElementById('pickCount').textContent = picked.size;
+}
+function togglePick(id){ picked.has(id) ? picked.delete(id) : picked.add(id); renderPicker(); }
+function filterPicker(r, btn){
+  if(btn){ document.querySelectorAll('#ratioSeg button').forEach(b=>b.classList.toggle('on', b===btn)); }
+  pickerRatio = r || pickerRatio; renderPicker();
+}
+function confirmAdd(){
+  if(!picked.size) return toast('错误','请先勾选要添加的片段');
+  const s = slots.find(x=>x.id===activeSlot);
+  if(!s) return toast('错误','请先在左侧选择一个槽位');
+  const items = LIB.filter(m=>picked.has(m.id)).map(m=>({ id:Date.now()+Math.random()*1e4|0, name:m.name, dur:m.dur, letter:'a', miss:false }));
+  s.cands.push(...items);
+  closePicker(); renderSlots(); renderCands();
+  toast('ok','已添加 '+items.length+' 条候选，按 a→b→c 自动编组');
+}
+
+/* ---------- Toast ---------- */
+let toastTimer=null;
+function toast(type,msg){
+  const t=document.getElementById('toast');
+  document.getElementById('toastMsg').textContent=msg;
+  document.getElementById('toastIcon').innerHTML = type==='ok' ? '<path d="M20 6L9 17l-5-5"/>'
+    : type==='错误' ? '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>'
+    : '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>';
+  t.className = 'toast ' + (type==='ok'?'ok':type==='错误'?'err':'info');
+  t.style.display='flex';
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ t.style.display='none'; }, 3200);
+}
+
+renderSlots(); renderCands();
+</script>
+</body>
+</html>

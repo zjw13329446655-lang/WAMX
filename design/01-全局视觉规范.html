@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 全局视觉规范（对齐 DESIGN.md v3.4 / tokens v7.1）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 24px 96px; }
+  .sect { margin-top: 36px; }
+  .sect > h2 { font-size: var(--fs-20); font-weight: 600; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; letter-spacing: -.01em; }
+  .sect > h2 .no { color: var(--accent); font-family: var(--font-num); font-size: var(--fs-14); font-weight: 600; }
+  .sect > .lead { color: var(--text-2); font-size: 13px; margin-bottom: 16px; line-height: 1.8; max-width: 900px; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
+  .sw { border: 1px solid var(--line-1); border-radius: 12px; overflow: hidden; background: var(--bg-1); }
+  .sw .c { height: 52px; }
+  .sw .i { padding: 9px 11px; }
+  .sw .i b { display: block; font: 600 12px var(--font-num); color: var(--text-1); }
+  .sw .i span { font: 11px var(--font-num); color: var(--text-3); word-break: break-all; }
+  .row-wrap { display: flex; flex-wrap: wrap; gap: 20px 36px; align-items: center; }
+  .demo-box { background: var(--bg-1); border: 1px solid var(--line-1); border-radius: 16px; padding: 20px; }
+  .demo-box .cap { color: var(--text-3); font-size: 12px; margin-bottom: 14px; font-weight: 500; }
+  .type-row { display: flex; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px dashed var(--line-1); }
+  .type-row:last-child { border-bottom: none; }
+  .type-row .s { width: 170px; flex: none; font: 600 12px var(--font-num); color: var(--text-3); }
+  .space-demo { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
+  .space-demo .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 4px; height: 14px; }
+  .space-demo span { font: 11px var(--font-num); color: var(--text-3); width: 80px; }
+  .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px; }
+  .icon-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 4px; background: var(--bg-2); border: 1px solid var(--line-1); border-radius: 12px; color: var(--text-2); font-size: 11px; }
+  .icon-cell svg { width: 19px; height: 19px; }
+  .grid-demo { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--grid-card-min,200px), 1fr)); gap: var(--s-4); }
+  table.states { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.states th, table.states td { border: 1px solid var(--line-1); padding: 10px 12px; text-align: left; vertical-align: middle; }
+  table.states th { background: var(--bg-2); color: var(--text-2); font-weight: 500; font-size: 12px; }
+  table.states td b { color: var(--text-1); font-weight: 500; }
+  table.states .d { color: var(--text-3); font-size: 12px; }
+  .motion-card { flex: 1; min-width: 190px; background: var(--bg-2); border: 1px solid var(--line-1); border-radius: var(--r-3); padding: 16px; }
+  .motion-card b { display: block; font-size: 13px; margin-bottom: 4px; }
+  .motion-card span { color: var(--text-3); font-size: 12px; line-height: 1.7; }
+
+  /* ── v3.0 新增演示区（只做布局；颜色/材质/圆角全部走 tokens v7.1）── */
+  .doc-title { font-size: var(--fs-14); font-weight: 600; white-space: nowrap; }
+  .doc-title .doc-sub { margin-left: 6px; color: var(--text-3); font-size: var(--fs-12); font-weight: 400; }
+  .demo-box { border-radius: var(--r-4); }
+  .sw { border-radius: var(--r-2); }
+  .mat-note { color: var(--text-2); font-size: var(--fs-12); line-height: 1.8; margin-top: 10px; }
+  .mat-note b { color: var(--text-1); font-weight: 500; }
+  .mat-note code, .states code { font: 11px var(--font-num); }
+  .glass-stage {
+    position: relative; display: flex; height: 300px; overflow: hidden;
+    border: 1px solid var(--line-1); border-radius: var(--r-4);
+    background:
+      radial-gradient(520px 340px at 18% 0%, var(--glow-brand), transparent 62%),
+      linear-gradient(135deg, var(--bg-3) 0%, var(--ink-card) 100%);
+  }
+  .glass-stage .stage-note {
+    position: absolute; right: 10px; top: 8px; z-index: 3;
+    color: rgba(255, 255, 255, .72); font-size: var(--fs-11); pointer-events: none;
+  }
+  .glass-stage .rail { height: 100%; padding: 10px 0; }
+  .glass-stage .side-panel { height: 100%; }
+  .glass-stage .stage-content {
+    flex: 1; min-width: 0; margin: 12px; display: flex; align-items: center; justify-content: center;
+    background: var(--bg-1); border: 1px solid var(--line-1); border-radius: var(--r-3);
+    color: var(--text-2); font-size: var(--fs-12); text-align: center; padding: 12px;
+  }
+  .radius-grid { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; }
+  .radius-demo { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .radius-demo .box { width: 118px; height: 62px; background: var(--bg-2); border: 1px solid var(--line-2); }
+  .radius-demo span { font: 11px var(--font-num); color: var(--text-2); }
+  .shell-stage { height: 380px; border: 1px solid var(--line-1); border-radius: var(--r-4); overflow: hidden; }
+  .shell-stage .app-shell { height: 100%; }
+  .shell-stage .content-head { flex: none; row-gap: 6px; }
+  .shell-stage .content-body { padding: 8px 16px 16px; }
+  .mini-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); align-content: start; }
+  .mini-grid .card-info { padding: 8px 10px 10px; }
+  .mini-grid .card-info .name { font-size: var(--fs-12); }
+  .spec-table td:first-child { white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="logo/wamx-mark-sq-64.png" alt="WAMX"/>
+  </div>
+  <span class="doc-title">全局视觉规范<span class="doc-sub">v3.0 · tokens v7.1</span></span>
+  <div class="topbar-actions"><!-- theme.js 注入主题切换按钮 --></div>
+</header>
+
+<div class="wrap">
+
+  <p class="note" style="margin:var(--s-4) 0 0">设计样张 · 非产品界面 · 对齐 DESIGN.md v3.4 / tokens v7.1</p>
+
+  <div class="sect">
+    <h2><span class="no">00</span>总览</h2>
+    <p class="lead">v3.0 视觉语言：<b style="color:var(--text-1)">黑白灰</b>承担层级与状态 + <b style="color:var(--text-1)">唯一品牌绿</b>（只做品牌 / 选中 / 光效 / 标签点）+ <b style="color:var(--text-1)">黑面</b>重点（导航轨 / 黑色统计卡 / 黑色主按钮）+ <b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）+ <b style="color:var(--text-1)">大圆角</b>（8 / 14 / 24 / 28 / 30 / pill）。产品界面无顶栏：56px 深色玻璃图标轨 + 240px 玻璃筛选栏 + 不透明内容区。完整口径以 DESIGN.md v3.4 为准；<b style="color:var(--text-1)">探索期结束，v3.1 起严格执行</b>。</p>
+    <div class="info-strip">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span>硬约束自检：<b>零外链</b>（无 CDN/在线字体/图标库，图标全部内联 SVG，Logo 为本地文件）· <b>无构建</b>（纯 CSS 变量 + 现代 CSS）· <b>微交互 160ms、层切换 240ms</b>；<b>reduced-motion 全站降级、reduced-transparency 实底</b> · <b>1366×768 可用、内容 4 列（1024 → 3 列）</b>。</span>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">01</span>色彩系统（黑白灰 + 唯一品牌绿 + 黑面 + 壳层玻璃）</h2>
+    <p class="lead"><b style="color:var(--text-1)">黑白灰</b>继续承担层级与状态（填充 / 描边 / 虚线 + 文字图标双编码）；v3.0 新增<b style="color:var(--text-1)">品牌绿</b>为全站唯一允许的彩色，且只做品牌 / 选中 / 光效 / 标签点，不做状态语义；新增<b style="color:var(--text-1)">黑面</b>（导航轨 / 黑色统计卡 / 黑色主按钮）与<b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）。两套主题共用同一组 token，切换 <code>data-theme="dark"</code>（右上角按钮实时切换，默认跟随系统）。</p>
+    <div class="demo-box">
+      <div class="cap">浅色主题（默认）</div>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:#f5f5f7"></div><div class="i"><b>--bg-0</b><span>#f5f5f7 · 页面底</span></div></div>
+        <div class="sw"><div class="c" style="background:#ffffff;border-bottom:1px solid var(--line-1)"></div><div class="i"><b>--bg-1/2</b><span>#ffffff · 顶栏/面板/卡片</span></div></div>
+        <div class="sw"><div class="c" style="background:#ececf0"></div><div class="i"><b>--bg-3 / input</b><span>#ececf0 · 悬浮/输入框</span></div></div>
+        <div class="sw"><div class="c" style="background:#1d1d1f"></div><div class="i"><b>--text-1</b><span>#1d1d1f · 主文字</span></div></div>
+        <div class="sw"><div class="c" style="background:#6e6e73"></div><div class="i"><b>--text-2</b><span>#6e6e73 · 次级</span></div></div>
+        <div class="sw"><div class="c" style="background:#a1a1a6"></div><div class="i"><b>--text-3</b><span>#a1a1a6 · 辅助/装饰</span></div></div>
+        <div class="sw"><div class="c" style="background:#ffffff;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(0,0,0,.10)"></div></div><div class="i"><b>--line-1</b><span>rgba(0,0,0,.10)</span></div></div>
+        <div class="sw"><div class="c" style="background:#ffffff;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(0,0,0,.18)"></div></div><div class="i"><b>--line-2</b><span>rgba(0,0,0,.18)</span></div></div>
+        <div class="sw"><div class="c" style="background:#ffffff;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(0,0,0,.30)"></div></div><div class="i"><b>--line-3</b><span>rgba(0,0,0,.30) · 虚线/失效</span></div></div>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">深色主题（同一组 token 反向；点顶栏右上角按钮切换）</div>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:#0a0a0e"></div><div class="i"><b>--bg-0</b><span>#0a0a0e · 页面底</span></div></div>
+        <div class="sw"><div class="c" style="background:#131317"></div><div class="i"><b>--bg-1</b><span>#131317 · 面板</span></div></div>
+        <div class="sw"><div class="c" style="background:#1c1c22"></div><div class="i"><b>--bg-2</b><span>#1c1c22 · 卡片</span></div></div>
+        <div class="sw"><div class="c" style="background:#2a2a32"></div><div class="i"><b>--bg-3</b><span>#2a2a32 · 悬浮/输入</span></div></div>
+        <div class="sw"><div class="c" style="background:#f5f5f7"></div><div class="i"><b>--text-1</b><span>#f5f5f7 · 主文字</span></div></div>
+        <div class="sw"><div class="c" style="background:#a1a1a6"></div><div class="i"><b>--text-2</b><span>#a1a1a6 · 次级</span></div></div>
+        <div class="sw"><div class="c" style="background:#6e6e73"></div><div class="i"><b>--text-3</b><span>#6e6e73 · 辅助/装饰</span></div></div>
+        <div class="sw"><div class="c" style="background:#131317;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(255,255,255,.10)"></div></div><div class="i"><b>--line-1</b><span>rgba(255,255,255,.10)</span></div></div>
+        <div class="sw"><div class="c" style="background:#131317;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(255,255,255,.18)"></div></div><div class="i"><b>--line-2</b><span>rgba(255,255,255,.18)</span></div></div>
+        <div class="sw"><div class="c" style="background:#131317;display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:rgba(255,255,255,.30)"></div></div><div class="i"><b>--line-3</b><span>rgba(255,255,255,.30)</span></div></div>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">品牌绿阶（唯一允许的彩色；只做品牌 / 选中 / 光效 / 标签点，不做状态语义）</div>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:var(--brand-50)"></div><div class="i"><b>--brand-50</b><span>#F4FFD9 · 品牌底色阶</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-300)"></div><div class="i"><b>--brand-300</b><span>#DDFC8E · 次级光效</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-500)"></div><div class="i"><b>--brand-500</b><span>#C9F45B · 主品牌绿</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-600)"></div><div class="i"><b>--brand-600</b><span>#B4E83C · 品牌绿 Hover / 选中</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-700)"></div><div class="i"><b>--brand-700</b><span>#4A6308 · 浅色主题绿字 6.82:1</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-500);display:flex;align-items:center;justify-content:center;color:var(--brand-ink);font:600 13px var(--font-ui)">Aa 墨字</div><div class="i"><b>--brand-ink</b><span>#1D1D1F · 绿底墨字 13.28:1</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--ink-card);display:flex;align-items:center;justify-content:center;color:var(--brand-500);font:600 13px var(--font-ui)">Aa 绿字</div><div class="i"><b>--brand-text</b><span>浅色 = brand-700；深色 = brand-500</span></div></div>
+      </div>
+      <div class="row-wrap mt3">
+        <span style="color:var(--brand-text);font-weight:500">浅色主题品牌绿字 --brand-text（深绿 6.82:1，字号 ≥12，仅强调）</span>
+        <span style="background:var(--brand-500);color:var(--brand-ink);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">绿底墨字 13.28:1</span>
+        <span style="background:var(--ink-card);color:var(--brand-500);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">深色 / 黑底绿字 15.6:1</span>
+      </div>
+      <p class="note mt2">绿只出现在品牌标识、选中态与光效；<b>不做</b>成功 / 失败等状态语义、<b>不做</b>彩色阴影（--glow-brand 品牌光晕除外）。<b>禁止绿字 / 绿描边放白底</b>（荧光绿 / 白 1.27:1，不可读）。</p>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">黑面（两主题一致；一屏黑色重点面 ≤3：图标轨 + 黑色统计卡 + 黑色主按钮）</div>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:var(--ink-card)"></div><div class="i"><b>--ink-card</b><span>#101014 · 轨 / 统计卡底</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--ink-card-2)"></div><div class="i"><b>--ink-card-2</b><span>#1A1A1F · 黑面渐变上层</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--ink-card);display:flex;align-items:flex-end"><div style="width:100%;height:18px;background:var(--ink-card-line)"></div></div><div class="i"><b>--ink-card-line</b><span>rgba(255,255,255,.10) · 黑面描边</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--ink-card);display:flex;align-items:center;justify-content:center;color:var(--ink-text);font:600 13px var(--font-ui)">正文 17.4:1</div><div class="i"><b>--ink-text</b><span>#F5F5F7 · 黑卡文字</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--ink-card);display:flex;align-items:center;justify-content:center;color:var(--ink-text-2);font:500 13px var(--font-ui)">次级 6.43:1</div><div class="i"><b>--ink-text-2</b><span>rgba(255,255,255,.56) · 黑卡次级</span></div></div>
+      </div>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">壳层玻璃（白名单：只允许导航轨 / 筛选栏；内容区与卡片保持不透明）</div>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:var(--glass-rail-bg)"></div><div class="i"><b>--glass-rail-bg</b><span>rgba(10,10,14,.54) · 深色轨</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--glass-side-bg)"></div><div class="i"><b>--glass-side-bg</b><span>rgba(255,255,255,.46) · 筛选栏</span></div></div>
+        <div class="sw"><div class="c" style="background:linear-gradient(135deg,var(--bg-3),var(--ink-card))"></div><div class="i"><b>--glass-blur-strong</b><span>blur(28px) saturate(170%) · 壳层模糊</span></div></div>
+      </div>
+      <p class="note mt2">玻璃只做「壳」：图标轨与筛选栏半透明 + 模糊透出壁纸；<b>内容区、卡片、弹窗一律不透明</b>。降级：浏览器不支持 backdrop-filter 或 <code>prefers-reduced-transparency: reduce</code> → 实底（见 04 材质）。</p>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">对比度（v3.0 验收数值；以 tokens v7.1 最终值为准）</div>
+      <div class="row-wrap">
+        <table class="states">
+          <tr><th>组合</th><th>比例</th><th>用途</th></tr>
+          <tr><td>墨黑 #1D1D1F / 荧光绿 #C9F45B</td><td><b>13.28:1</b></td><td>绿底墨字（绿徽标 / 品牌块）</td></tr>
+          <tr><td>深绿 #4A6308 / 白</td><td><b>6.82:1</b></td><td>浅色主题绿字（仅强调，字号 ≥12）</td></tr>
+          <tr><td>荧光绿 #C9F45B / #0A0A0E</td><td><b>15.6:1</b></td><td>深色主题绿字 / 描边 / 发光</td></tr>
+          <tr><td>白 / 黑卡 #101014</td><td><b>17.4:1</b></td><td>黑卡正文</td></tr>
+          <tr><td>白 56% / 黑卡 #101014</td><td><b>6.43:1</b></td><td>黑卡次级文字（11px 起）</td></tr>
+          <tr><td>荧光绿 / 白</td><td><b>1.27:1</b></td><td><b>禁止</b>绿字 / 绿描边放白底</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">语义编码 · 不用颜色（靠填充 / 描边样式 + 文字双编码；品牌绿不参与状态）</div>
+      <div class="row-wrap">
+        <span class="badge blue"><span class="dot"></span>渲染中</span>
+        <span class="badge green"><span class="dot"></span>已完成</span>
+        <span class="badge amber"><span class="dot"></span>排队中</span>
+        <span class="badge red"><span class="dot"></span>失败</span>
+        <span class="badge gray">已失效</span>
+        <span class="badge violet"><span class="dot"></span>片段</span>
+      </div>
+      <p class="note mt2">实心 = 进行中 / 需注意（渲染中、失败）；描边 = 已完成 / 正常；虚线 = 等待 / 未确定（排队、失效、片段）。候选组 a/b/c 同样三重编码：a 实心反白、b 淡底描边、c 虚线描边。<b>状态永远由形态承担，品牌绿不参与状态语义。</b></p>
+      <div class="row-wrap mt2"><span class="gletter a">a</span><span class="gletter b">b</span><span class="gletter c">c</span><span class="note">字母本身保证可读，不依赖任何彩色</span></div>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">禁令（v3.0 起收紧）</div>
+      <div class="error-banner">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+        <span><b>只允许品牌绿，且只做品牌 / 选中 / 光效 / 标签点。</b>禁止：其他任何色相（蓝 / 红 / 黄 / 紫…）；彩色状态语义（成功绿 / 失败红 / 警告黄）；彩色阴影或彩色发光（--glow-brand 品牌光晕除外）；绿字或绿描边放白底（1.27:1 不可读）。</span>
+      </div>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">链接与焦点（墨色 + 下划线；深色轨 / 玻璃面焦点环 = 白色 65% + 绿光外晕）</div>
+      <div class="row-wrap">
+        <a href="javascript:void(0)">这是一个链接</a>
+        <input class="input" style="width:220px" placeholder="Tab 聚焦查看焦点环"/>
+        <span class="note">正文对比度：浅色 15.46:1 / 深色 18.15:1；中性墨色 + 唯一品牌绿（仅品牌 / 选中 / 光效），无第二强调色。深色轨与玻璃面焦点环为白 65% + 绿光外晕。</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">02</span>字体与字号</h2>
+    <p class="lead">零外链中文字体栈（macOS 落 SF+PingFang SC、Windows 落微软雅黑）；数字与时长统一等宽 + tabular-nums；大标题收紧字距。</p>
+    <div class="demo-box">
+      <div class="type-row"><span class="s">--fs-30 · 600</span><span class="show" style="font-size:30px;font-weight:600">页面大标题：素材库</span></div>
+      <div class="type-row"><span class="s">--fs-20 · 600</span><span class="show" style="font-size:20px;font-weight:600">区块标题：换片方式</span></div>
+      <div class="type-row"><span class="s">--fs-16 · 600</span><span class="show" style="font-size:16px;font-weight:600">面板 / 弹窗标题：素材详情</span></div>
+      <div class="type-row"><span class="s">--fs-14 · 400</span><span class="show" style="font-size:14px">正文基准：从资源库挑选候选片段，支持搜索与标签筛选。</span></div>
+      <div class="type-row"><span class="s">--fs-13 · 500</span><span class="show" style="font-size:13px;font-weight:500">卡片名 / 列表行：口播实拍-开场钩子-第3镜</span></div>
+      <div class="type-row"><span class="s">--fs-12 · 400</span><span class="show muted" style="font-size:12px">元信息：1080×1920 · 9:16 · 23.4 MB</span></div>
+      <div class="type-row"><span class="s">--fs-11 · 500</span><span class="show" style="font-size:11px"><span class="badge blue">徽标字号</span> <span class="num">00:12 ~ 00:34</span></span></div>
+      <div class="type-row"><span class="s">--fs-10 · 400</span><span class="show muted" style="font-size:10px">微型胶囊：口播 · 特写 · 促销</span></div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">03</span>间距 / 圆角 / 阴影</h2>
+    <div class="demo-box">
+      <div class="cap">间距刻度（4px 基准，中密度）</div>
+      <div class="space-demo"><span>--s-1 4px</span><div class="bar" style="width:4px"></div></div>
+      <div class="space-demo"><span>--s-2 8px</span><div class="bar" style="width:8px"></div></div>
+      <div class="space-demo"><span>--s-3 12px</span><div class="bar" style="width:12px"></div></div>
+      <div class="space-demo"><span>--s-4 16px</span><div class="bar" style="width:16px"></div></div>
+      <div class="space-demo"><span>--s-5 24px</span><div class="bar" style="width:24px"></div></div>
+      <div class="space-demo"><span>--s-6 32px</span><div class="bar" style="width:32px"></div></div>
+      <div class="space-demo"><span>--s-8 48px</span><div class="bar" style="width:48px"></div></div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">圆角（v3.0 新档位：8 / 14 / 24 / 28 / 30 / pill；同屏 ≤4 种）</div>
+      <div class="radius-grid">
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-1)"></div><span>--r-1 · 8px 角标</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-2)"></div><span>--r-2 · 14px 输入 / 行</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-3)"></div><span>--r-3 · 14px 列表块</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-4)"></div><span>--r-4 · 24px 卡片</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-5)"></div><span>--r-5 · 28px 面板 / 弹窗</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-6)"></div><span>--r-6 · 30px 应用窗口</span></div>
+        <div class="radius-demo"><div class="box" style="border-radius:var(--r-pill)"></div><span>--r-pill · 胶囊</span></div>
+      </div>
+      <p class="note mt3">v3.0 起半径整体放大：卡片 24、面板 / 弹窗 28、应用窗口 30（浏览器内 .app-shell 铺满视口，窗口圆角由桌面壳提供）；图标轨按钮 / 筛选行 14。同屏圆角档位 ≤4 种，避免节奏散乱。</p>
+      <div class="row-wrap mt3">
+        <span class="badge blue" style="border-radius:var(--r-1)">小角标 r-1</span>
+        <input class="input" style="width:150px" placeholder="输入框 r-2"/>
+        <span class="chip">列表块 / 胶囊</span>
+        <span style="display:inline-block;padding:10px 18px;background:var(--bg-1);border:1px solid var(--line-1);border-radius:var(--r-4)">卡片 r-4</span>
+        <span style="display:inline-block;padding:10px 18px;background:var(--bg-1);border:1px solid var(--line-1);border-radius:var(--r-5)">弹窗 r-5</span>
+        <button class="btn btn-primary">黑色胶囊主按钮</button>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">阴影（轻、柔，仅浮层与 hover 抬升）</div>
+      <div class="row-wrap">
+        <span class="chip" style="box-shadow:var(--sh-1)">--sh-1 卡片抬升</span>
+        <span class="chip" style="box-shadow:var(--sh-2)">--sh-2 弹窗</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">04</span>材质：壳层玻璃 / 黑面</h2>
+    <p class="lead">三件材质共同构成 v3.0 语言：<b style="color:var(--text-1)">玻璃</b>只做「壳」（图标轨、筛选栏），内容区与卡片永远不透明；<b style="color:var(--text-1)">黑面</b>用于重点（轨 / 统计卡 / 主按钮，一屏 ≤3）；壳层不承担信息，内容区保持不透明。</p>
+
+    <div class="demo-box">
+      <div class="cap">玻璃 = 壳层（半透明 + 模糊透出壁纸；白名单：导航轨与筛选栏）</div>
+      <div class="glass-stage">
+        <span class="stage-note">演示壁纸 · 非 UI 内容</span>
+        <nav class="rail" aria-label="玻璃示例图标轨">
+          <a class="rail-brand" href="javascript:void(0)" title="WAMX" aria-label="WAMX"><img src="logo/wamx-mark-sq-64.png" alt="WAMX"/></a>
+          <div class="rail-nav">
+            <button class="rail-btn active" aria-current="page" aria-label="素材库" title="素材库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg></button>
+            <button class="rail-btn" aria-label="爆款框架" title="爆款框架"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></button>
+            <button class="rail-btn" aria-label="出片任务" title="出片任务"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg></button>
+          </div>
+          <div class="rail-spacer"></div>
+          <div class="rail-sep"></div>
+          <div class="rail-foot">
+            <button class="rail-btn" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+          </div>
+        </nav>
+        <aside class="side-panel" aria-label="玻璃示例筛选栏">
+          <div class="side-head"><h1>素材库</h1><div class="meta">12 个素材 · 4 成片 · 8 片段</div></div>
+          <div class="side-scroll">
+            <div class="side-item active" style="pointer-events:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg><span>全部素材</span><span class="n">12</span></div>
+            <div class="side-item" style="pointer-events:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg><span>已失效</span><span class="n">2</span></div>
+            <div class="side-title">类型</div>
+            <div class="side-item" style="pointer-events:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/></svg><span>成片</span><span class="n">4</span></div>
+            <div class="side-item" style="pointer-events:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"><circle cx="12" cy="12" r="7"/></svg><span>片段</span><span class="n">8</span></div>
+          </div>
+          <div class="side-foot">
+            <div class="stats-box">
+              <div class="t">库统计</div>
+              <div class="nums">
+                <div class="cell"><b>4</b><span>成片</span></div>
+                <div class="cell"><b>8</b><span>片段</span></div>
+                <div class="cell warn"><b>2</b><span>失效</span></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+        <div class="stage-content">内容区保持不透明（--bg-1）<br/>卡片 / 弹窗同样不透明</div>
+      </div>
+      <p class="mat-note">玻璃白名单：<code>.rail</code> / <code>.side-panel</code>；内容区、卡片、弹窗一律不透明。降级：不支持 <code>backdrop-filter</code> 或 <code>prefers-reduced-transparency: reduce</code> → 实底（轨 <code>#101014</code> / 筛选栏 <code>--bg-1</code>）。</p>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">黑面 = 重点（图标轨 / 黑色统计卡 / 黑色主按钮；一屏 ≤3 个黑面）</div>
+      <div class="row-wrap">
+        <div class="stats-box" style="width:280px;margin:0">
+          <div class="t">库统计</div>
+          <div class="nums">
+            <div class="cell"><b>4</b><span>成片</span></div>
+            <div class="cell"><b>8</b><span>片段</span></div>
+            <div class="cell warn"><b>2</b><span>失效</span></div>
+          </div>
+        </div>
+        <button class="btn btn-primary">黑色主按钮</button>
+        <span class="note" style="max-width:360px">黑卡 = --ink-card 底 + --ink-card-line 描边 + 品牌绿点（6px，微光）+ 数字 16px --ink-text / 标签 11px --ink-text-2；文字对比 17.4:1 / 6.43:1。主按钮保持黑色，绿色不做主操作色。</span>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">05</span>新壳：图标轨 / 筛选栏 / 内容区</h2>
+    <p class="lead">v3.0 起产品界面<b style="color:var(--text-1)">不再使用顶栏</b>：56px 深色玻璃图标轨（W 标在轨顶、三视图、底部打开库文件夹 / 标签管理 / 主题切换）+ 240px 玻璃筛选栏（标题 + meta、分组筛选、每行右侧计数、底部黑色统计卡）+ 不透明内容区（页头 60 / subbar / 4 列卡片墙）。样张 02 / 03 / 04 与 web 实现共用同一结构；窗口圆角 30 由桌面壳提供。</p>
+    <div class="demo-box">
+      <div class="cap">最小可运行壳（真实组件类：.app-shell / .rail / .side-panel / .content-head / .content-sub / .content-body）</div>
+      <div class="shell-stage">
+        <div class="app-shell">
+          <nav class="rail" aria-label="图标轨示例">
+            <a class="rail-brand" href="javascript:void(0)" title="WAMX" aria-label="WAMX"><img src="logo/wamx-mark-sq-64.png" alt="WAMX"/></a>
+            <div class="rail-nav">
+              <button class="rail-btn active" aria-current="page" aria-label="素材库" title="素材库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg></button>
+              <button class="rail-btn" aria-label="爆款框架" title="爆款框架"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></button>
+              <button class="rail-btn" aria-label="出片任务" title="出片任务"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg></button>
+            </div>
+            <div class="rail-spacer"></div>
+            <div class="rail-sep"></div>
+            <div class="rail-foot">
+              <div class="topbar-actions">
+                <button class="rail-btn" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+                <button class="rail-btn" aria-label="标签管理" title="标签管理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg></button>
+              </div>
+            </div>
+          </nav>
+          <aside class="side-panel" aria-label="筛选栏示例">
+            <div class="side-head"><h1>素材库</h1><div class="meta">12 个素材 · 4 成片 · 8 片段</div></div>
+            <div class="side-scroll">
+              <div class="side-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg><span>全部素材</span><span class="n">12</span></div>
+              <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg><span>已失效</span><span class="n">2</span></div>
+              <div class="side-title">类型</div>
+              <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/></svg><span>成片</span><span class="n">4</span></div>
+              <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"><circle cx="12" cy="12" r="7"/></svg><span>片段</span><span class="n">8</span></div>
+              <div class="side-title">文件夹
+                <button class="mini" aria-label="新建文件夹" title="新建文件夹"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+              <div class="side-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>七月拍摄</span><span class="n">4</span></div>
+              <div class="side-item add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>新建文件夹</span></div>
+            </div>
+            <div class="side-foot">
+              <div class="stats-box">
+                <div class="t">库统计</div>
+                <div class="nums">
+                  <div class="cell"><b>4</b><span>成片</span></div>
+                  <div class="cell"><b>8</b><span>片段</span></div>
+                  <div class="cell warn"><b>2</b><span>失效</span></div>
+                </div>
+              </div>
+            </div>
+          </aside>
+          <div class="main-col">
+            <div class="content-head">
+              <span class="search-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input class="input" placeholder="搜索文件名 / 标签…" aria-label="搜索素材"/></span>
+              <span class="seg" role="group" aria-label="导入类型"><button class="on">成片</button><button>片段</button></span>
+              <button class="btn btn-ghost">扫描文件夹</button>
+              <button class="btn btn-primary">导入文件</button>
+              <div class="right"><button class="btn btn-ghost btn-sm">重扫</button></div>
+            </div>
+            <div class="content-sub"><span>全部素材 · 共 <b>12</b> 个</span><span class="right"><span class="note">视图切换占位</span></span></div>
+            <div class="content-body">
+              <div class="mini-grid">
+                <div class="card"><div class="thumb"><img alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233a3a40'/%3E%3Cstop offset='1' stop-color='%23101014'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:37</span><span class="kindbadge video">成片</span></div><div class="card-info"><div class="name">七夕大促-口播种草成片</div><div class="meta">1080×1920 · 9:16</div></div></div>
+                <div class="card"><div class="thumb"><img alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a4a52'/%3E%3Cstop offset='1' stop-color='%2316161a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:12</span><span class="kindbadge clip">片段</span></div><div class="card-info"><div class="name">镜头05-特写展示</div><div class="meta">1080×1920 · 9:16</div></div></div>
+                <div class="card missing"><div class="thumb"><img alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2356565e'/%3E%3Cstop offset='1' stop-color='%231a1a1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:09</span><span class="kindbadge clip">片段</span><span class="miss">⚠ 文件失效</span></div><div class="card-info"><div class="name">镜头02-开场钩子</div><div class="meta">1080×1920 · 9:16</div></div></div>
+                <div class="card"><div class="thumb"><img alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232e2e34'/%3E%3Cstop offset='1' stop-color='%230e0e12'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:06</span><span class="kindbadge clip">片段</span></div><div class="card-info"><div class="name">促销-价格弹窗</div><div class="meta">1080×1920 · 9:16</div></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="mat-note">尺寸：轨 <b>56</b> / 筛选栏 <b>240</b> / 内容页头 <b>60</b> / 卡片墙 <b>固定 4 列（1366）· 3 列（1024）</b>；<b>v3.3 筛选栏可收起</b>（240→0，240ms），收起后卡片变宽不加列、页头补页面标题；内容区与卡片不透明，玻璃只在轨与筛选栏。窗口圆角 30 由桌面壳提供，浏览器内 <code>.app-shell</code> 铺满视口、不模拟外框。</p>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">组件规格</div>
+      <table class="states spec-table">
+        <tr><th>组件</th><th>尺寸 / 形态</th><th>状态与规则</th></tr>
+        <tr><td><code>.rail</code> 图标轨</td><td>56px 宽 · 深色玻璃 · 右描边白 10%</td><td>W 标 34×34 在轨顶；底部打开库文件夹 / 标签管理 / 主题</td></tr>
+        <tr><td><code>.rail-btn</code></td><td>40×40 · radius 14 · 图标 20</td><td>未选中白 62%；hover 白 8% 底；选中白 16% 底 + 白图标 + <code>aria-current="page"</code>（不加绿）</td></tr>
+        <tr><td><code>.side-panel</code> 筛选栏</td><td>240px 宽 · 玻璃</td><td>头部 h1 20 + meta 12；滚动分组；底部黑统计卡</td></tr>
+        <tr><td><code>.side-item</code></td><td>高 36 · radius 14 · 图标 17 · 计数 12 tabular</td><td>默认 text-2；hover 淡底；选中 accent-bg + text-1 + 左侧 3px 指示条</td></tr>
+        <tr><td><code>.side-item.add</code></td><td>幽灵行</td><td>text-3 + 加号；hover 升 text-1</td></tr>
+        <tr><td><code>.stats-box</code> 黑统计卡</td><td>radius 24 · 内边距 14/8/12</td><td>黑面 + 品牌绿点 + 数字 16px / 标签 11px</td></tr>
+        <tr><td><code>.content-head</code> / <code>.content-sub</code> / <code>.content-body</code></td><td>页头 60 / subbar 12px / 正文滚动</td><td>搜索 220 + 控件 + 右侧动作；subbar = 筛选摘要 · 共 N 个 + 视图切换；正文 padding 4/20/20</td></tr>
+      </table>
+    </div>
+
+    <div class="demo-box mt3">
+      <div class="cap">键盘与语义</div>
+      <p class="mat-note">图标轨按钮用 <code>aria-current="page"</code> 表示当前视图；深色轨焦点环 = 2px 白 65% + 绿光外晕，玻璃面焦点环叠加绿晕，其他面维持墨色环；<b>禁止任何规则用 outline:none 覆盖 :focus-visible</b>。图标注：<code>.rail-brand</code>、<code>.side-item.active</code>、<code>.stats-box</code>。</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">06</span>动效规范（组件动效 + v2.5/v2.6/v3.3 微交互；开屏见 06-启动动画）</h2>
+    <p class="lead">原则不变：动效服务信息、不拖慢操作；微交互 160ms、层切换 240ms（decelerate 曲线）；只动 opacity/transform，禁止整页 reflow 的宽高关键帧；<b style="color:var(--text-1)">prefers-reduced-motion</b> 下全部降级、无限循环静止。不做无限环境动效。完整口径见 DESIGN.md v3.4 Motion。</p>
+    <div class="demo-box">
+      <div class="row-wrap">
+        <div class="motion-card"><b>① 全局 hover/按压</b><span>卡片/候选卡 hover 抬升 2px 出柔影；按钮按下缩放 .97；开关、步进器过渡。</span></div>
+        <div class="motion-card"><b>② 弹窗缩放淡入</b><span>遮罩毛玻璃 blur 8px + 内容缩放 .97→1 上浮，240ms；确认弹窗同款。</span></div>
+        <div class="motion-card"><b>③ 筛选行选中</b><span>选中行：左侧 3px 指示条 + 淡底 + 加粗文字。</span></div>
+        <div class="motion-card"><b>④ 统计数字滚动</b><span>导入/重扫后库统计数字从旧值滚动到新值，600ms easeOut。</span></div>
+        <div class="motion-card"><b>⑤ 评分星级回弹</b><span>点击星级放大 1.45 倍回弹一次；未点星 hover 预览填充。见下方演示。</span></div>
+        <div class="motion-card"><b>⑥ 导入/扫描完成反馈</b><span>进度条流动渐变；完成 Toast 对勾弹出（popcheck 320ms）。</span></div>
+        <div class="motion-card"><b>⑦ 页面切换淡入</b><span>主导航切换时页面内容上浮淡入 240ms，不打断不重绘闪烁。</span></div>
+        <div class="motion-card"><b>⑧ v2.5 按钮/控件微交互</b><span>hover 抬升 1px（仅指针设备）、按压 .97（图标按钮 .92）、图标按钮 hover 旋转 8°、主题切换 20°、勾选 200ms 弹入。</span></div>
+        <div class="motion-card"><b>⑨ v2.6 品牌开屏</b><span>0.88s 故障切片 + 字标揭示 + 进度线；最短展示 880ms + 4s 兜底、任意键跳过、固定黑底；reduced-motion 静态首帧。见 06-启动动画.html。</span></div>
+        <div class="motion-card"><b>⑩ v3.3 筛选栏收起/展开</b><span>240→0，240ms；面板内容固定 240 宽裁切 + 160ms 淡出；网格固定列数只变宽；收起后 <code>inert</code>、焦点回轨底展开按钮；reduced-motion 瞬时。</span></div>
+              </div>
+      <div class="row-wrap mt3">
+        <button class="btn btn-primary" onclick="demoModal()">预览弹窗动效</button>
+        <button class="btn btn-ghost" onclick="demoToast()">预览 Toast 动效</button>
+        <span class="note">星级回弹：</span>
+        <span style="font-size:20px" role="img" aria-label="3 星，共 5 星"><span class="star on" onclick="pop(this)">★</span><span class="star on" onclick="pop(this)">★</span><span class="star on" onclick="pop(this)">★</span><span class="star" onclick="pop(this)">★</span><span class="star" onclick="pop(this)">★</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">07</span>图标规范</h2>
+    <p class="lead"><b style="color:var(--text-1)">全站内联 SVG</b>（24 视框、1.8 描边、currentColor、圆头端点）：图标轨 20、筛选行 17、内容区按钮 15、空状态插画 46 弱化描边。产品界面 W 标只出现在图标轨顶部（34px 品牌块），emoji 与图标字体一律禁用。</p>
+    <div class="demo-box">
+      <div class="icon-grid">
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>搜索</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>文件夹</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3M7 9l5-5 5 5M12 4v12"/></svg>导入</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>刷新</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L12 22l-8.6-8.6a6 6 0 0 1 8.5-8.5l.1.1.1-.1a6 6 0 0 1 8.5 8.5z"/></svg>标签</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>新增</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>关闭</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M10 9l5 3-5 3z"/></svg>播放</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="9" cy="18" r="2.2"/><circle cx="15" cy="18" r="2.2"/></svg>随机</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>确认</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>警告</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4"/></svg>素材</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>时钟</div>
+        <div class="icon-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>编辑</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">08</span>按钮（黑色主按钮体系）</h2>
+    <p class="lead">主按钮黑色（v3.0 起黑色主按钮 = 三类黑面之一，一屏黑色重点面 ≤3：图标轨 + 黑色统计卡 + 主按钮），带柔投影；<b style="color:var(--text-1)">品牌绿不做主操作色</b>（绿只做品牌 / 选中 / 光效 / 标签点）。破坏操作默认用虚线墨描边（.btn-danger），确认删除/移除等不可逆动作才用实心墨底 + 斜纹（.btn-danger-solid）；加载态旋转环替换图标。</p>
+    <div class="demo-box">
+      <div class="cap">变体</div>
+      <div class="row-wrap">
+        <button class="btn btn-primary">主要按钮</button>
+        <button class="btn btn-ghost">次要按钮</button>
+        <button class="btn btn-danger">危险按钮</button>
+        <button class="btn btn-danger-solid">确认删除</button>
+        <button class="btn btn-ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>带图标</button>
+        <button class="btn btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg></button>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">状态</div>
+      <div class="row-wrap">
+        <button class="btn btn-primary">默认</button>
+        <button class="btn btn-primary" disabled>禁用</button>
+        <button class="btn btn-primary" disabled><span class="spinner"></span>渲染中…</button>
+        <button class="btn btn-sm btn-ghost">小号</button>
+        <button class="btn btn-lg btn-primary">大号主按钮</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">09</span>输入控件</h2>
+    <div class="demo-box">
+      <div class="cap">输入框 / 搜索 / 下拉 / 复选 / 开关 / 步进 / 分段</div>
+      <div class="row-wrap">
+        <input class="input" placeholder="默认输入框"/>
+        <span class="search-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input class="input" placeholder="搜索文件名…" style="width:220px"/></span>
+        <select class="select"><option>全部类型</option><option>成片 / 素材</option><option>片段</option></select>
+        <input class="input err" value="路径不存在"/>
+        <label class="check"><input type="checkbox" checked/><span class="box"></span>已选</label>
+        <label class="switch"><input type="checkbox" checked/><span class="track"></span><span class="knob"></span></label>
+        <span class="stepper"><button>−</button><input value="10"/><button>＋</button></span>
+        <span class="seg"><button class="on">9:16</button><button>16:9</button><button>1:1</button></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">10</span>徽标与胶囊</h2>
+    <div class="demo-box">
+      <div class="cap">状态徽标（badge · 中性灰编码：实心 / 描边 / 虚线三种形态）</div>
+      <div class="row-wrap">
+        <span class="badge blue"><span class="dot"></span>处理中</span>
+        <span class="badge blue pulse"><span class="dot"></span>渲染中</span>
+        <span class="badge green"><span class="dot"></span>已完成</span>
+        <span class="badge amber"><span class="dot"></span>排队中</span>
+        <span class="badge red"><span class="dot"></span>失败</span>
+        <span class="badge gray">已失效</span>
+        <span class="badge violet"><span class="dot"></span>片段</span>
+      </div>
+      <p class="note mt2">状态徽标只用中性灰形态（实心 / 描边 / 虚线 + 文字）；<b>品牌绿不用于徽标与状态语义</b>。颜色类名（blue/green/red…）仅为历史类名，取值全部是 token 里的黑白灰。</p>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">胶囊（chip）</div>
+      <div class="row-wrap">
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-1)"></span>口播</span>
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-2)"></span>特写</span>
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-3)"></span>促销</span>
+        <span class="chip chip-filter on">全部比例</span>
+        <span class="chip chip-filter">9:16</span>
+        <span class="chip">普通胶囊 12</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">11</span>卡片（素材卡 + 候选竖卡 + 失效四重信号）</h2>
+    <div class="demo-box">
+      <div class="cap">素材卡：成片 / 片段 / 失效（灰阶 + 斜纹遮罩 + 虚线框 + 居中反白「⚠ 文件失效」徽标）</div>
+      <div class="grid-demo">
+        <div class="card">
+          <div class="thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233a3a40'/%3E%3Cstop offset='1' stop-color='%23101014'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:37</span><span class="kindbadge video">成片</span></div>
+          <div class="card-info"><div class="name">七夕大促-口播种草成片</div><div class="meta">1080×1920 · 9:16 · 48.2 MB</div><div class="row2"><span class="stars"><span class="on">★★★★</span>★</span><span class="chip chip-tag">口播</span></div></div>
+        </div>
+        <div class="card">
+          <div class="thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a4a52'/%3E%3Cstop offset='1' stop-color='%2316161a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:12</span><span class="kindbadge clip">片段</span></div>
+          <div class="card-info"><div class="name">镜头05-特写展示</div><div class="meta">1080×1920 · 9:16 · 6.1 MB</div><div class="row2"><span class="stars"><span class="on">★★★</span>★★</span><span class="chip chip-tag">特写</span></div></div>
+        </div>
+        <div class="card missing">
+          <div class="thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23444444'/%3E%3Cstop offset='1' stop-color='%231f1f1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E"/><span class="dur">00:00</span><span class="kindbadge clip">片段</span><span class="miss">⚠ 文件失效</span></div>
+          <div class="card-info"><div class="name">镜头02-开场钩子（已删除）</div><div class="meta">— · 原文件不在硬盘上</div><div class="row2"><span class="stars">☆☆☆☆☆</span><span class="badge red">失效</span></div></div>
+        </div>
+      </div>
+      <p class="note mt3">演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶。</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">12</span>确认弹窗 / 加载 / 错误 / 空状态</h2>
+    <div class="demo-box">
+      <div class="cap">应用内确认弹窗（替换浏览器原生 confirm）——危险操作 = 墨色 danger 图标 + 实心斜纹危险按钮，可逆操作用描边/实心主按钮</div>
+      <div class="row-wrap">
+        <button class="btn btn-danger" onclick="openConfirm('danger')">演示：危险确认（移出资源库）</button>
+        <button class="btn btn-ghost" onclick="openConfirm('info')">演示：普通确认（切换框架）</button>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">加载态（骨架屏）· 错误态（横幅）</div>
+      <div class="loading-grid" style="padding:0">
+        <div class="sk-card"><div class="skeleton sk-thumb"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div>
+        <div class="sk-card"><div class="skeleton sk-thumb"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div>
+        <div class="sk-card"><div class="skeleton sk-thumb"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div>
+      </div>
+      <div class="error-banner mt3">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+        <span><b>加载失败：</b>无法读取资源库（磁盘被占用 / 数据库锁定）。<a href="javascript:void(0)">重试</a></span>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">空状态</div>
+      <div class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
+        <div class="t">没有找到匹配的素材</div>
+        <div class="d">换个关键词，或清空筛选试试。也可以点「扫描文件夹」把新目录收录进库。</div>
+        <button class="btn btn-ghost btn-sm">清空筛选</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">13</span>状态总览表</h2>
+    <div class="demo-box">
+      <table class="states">
+        <tr><th>对象</th><th>默认</th><th>悬停</th><th>按下 / 选中</th><th>禁用</th><th>加载</th></tr>
+        <tr><td><b>主按钮（黑）</b></td><td>黑面 --btn-black + 白字 + 柔投影</td><td>变浅（--btn-black-hover）</td><td>缩放 .97 + --btn-black-act</td><td>opacity .4</td><td>旋转环 + 文案</td></tr>
+        <tr><td><b>次按钮</b></td><td>白底 + 黑 18% 描边</td><td>底变浅灰</td><td>同悬停 + 缩放 .97</td><td>opacity .4</td><td>旋转环 + 文案</td></tr>
+        <tr><td><b>输入框</b></td><td>浅灰填充 · radius 14</td><td>填充变深</td><td>白底 + 主色描边 + 光环</td><td>opacity .4</td><td class="d">—</td></tr>
+        <tr><td><b>素材卡</b></td><td>白卡 + 10% 描边 · radius 24</td><td>上移 2px + 柔影</td><td>打开详情</td><td class="d">—</td><td>骨架屏</td></tr>
+        <tr><td><b>导航轨按钮 .rail-btn</b></td><td>深色玻璃上 62% 白图标</td><td>白 8% 底</td><td>白 16% 底 + 白图标 + aria-current</td><td class="d">—</td><td class="d">—</td></tr>
+        <tr><td><b>筛选行 .side-item</b></td><td>text-2 · 高 36 · radius 14</td><td>淡底 + text-1</td><td>accent-bg + text-1 + 左侧 3px 指示条</td><td class="d">—</td><td class="d">—</td></tr>
+        <tr><td><b>黑统计卡 .stats-box</b></td><td>黑面 + 品牌绿点 + 数字 16</td><td class="d">—</td><td class="d">—</td><td class="d">—</td><td>数字滚动 600ms</td></tr>
+        <tr><td><b>失效素材</b></td><td colspan="4">灰阶缩略图 + 斜纹遮罩 + 虚线框 + 居中反白徽标「⚠ 文件失效」+ 名称降级</td><td class="d">—</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">14</span>v2.3 组件：换组再出 / 设为组 / 标签中性化</h2>
+    <p class="lead">换组再出与设为组都沿用候选组的 a/b/c 三重编码：<b>a 实心反白</b>、<b>b 淡底描边</b>、<b>c 虚线描边</b>。组身份不靠色相，字母本身即可读。标签胶囊与圆点只做中性灰，不承载状态语义。</p>
+    <div class="demo-box">
+      <div class="cap">任务行内「换组再出」：保留同一套 a/b/c 编码，点组即按该组重出一批（原任务与结果不动）</div>
+      <div class="panel" style="overflow:hidden">
+        <div class="task-row">
+          <span class="t-status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span>
+          <div class="t-name"><div class="n">七夕大促-口播种草 × 10 条 · 9:16</div><div class="m">换片：固定组 a · 已完成</div></div>
+          <div class="t-progress"><div class="progress done"><div class="fill" style="width:100%"></div></div><span class="txt">10/10 · 03:42</span></div>
+          <div class="t-actions">
+            <span class="badge green">已完成</span>
+            <span class="seg"><button class="a on">a 组</button><button class="b">b 组</button><button class="c">c 组</button></span>
+            <button class="btn btn-sm btn-ghost">查看结果</button>
+          </div>
+        </div>
+      </div>
+      <p class="note mt2">编码：a = 实心反白；b = 淡底描边；c = 虚线描边。换组再出 = 以相同框架与条数、改用所选组再渲染，原任务不动。</p>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">设为组（多选批量）：多选候选后出现批量操作条，一次把所选都设为同一组，或移除</div>
+      <div class="panel" style="padding:var(--s-4)">
+        <div class="picker-grid" style="max-height:none;padding:0">
+          <div class="pick-item sel">
+            <div class="p-thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233a3a40'/%3E%3Cstop offset='1' stop-color='%23101014'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E" alt=""/><span class="p-dur">0:12</span></div>
+            <div class="p-main"><div class="p-name">口播-开场钩子A</div><div class="p-meta">9:16 · 片段 · 口播</div></div>
+            <span class="p-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+          </div>
+          <div class="pick-item sel">
+            <div class="p-thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a4a52'/%3E%3Cstop offset='1' stop-color='%2316161a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E" alt=""/><span class="p-dur">0:09</span></div>
+            <div class="p-main"><div class="p-name">口播-开场钩子B</div><div class="p-meta">9:16 · 片段 · 口播</div></div>
+            <span class="p-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+          </div>
+          <div class="pick-item sel">
+            <div class="p-thumb"><img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2356565e'/%3E%3Cstop offset='1' stop-color='%231a1a1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3C/svg%3E" alt=""/><span class="p-dur">0:15</span></div>
+            <div class="p-main"><div class="p-name">口播-开场钩子C</div><div class="p-meta">9:16 · 片段 · 口播</div></div>
+            <span class="p-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+          </div>
+        </div>
+        <div class="info-strip mt3">
+          <span>已选 <b>3</b> 个候选</span>
+          <span>设为组</span>
+          <span class="seg"><button class="a on">a</button><button class="b">b</button><button class="c">c</button></span>
+          <span style="margin-left:auto"><button class="btn btn-sm btn-danger">移除</button></span>
+        </div>
+      </div>
+    </div>
+    <div class="demo-box mt3">
+      <div class="cap">标签胶囊中性化：胶囊与圆点只用 text-1 / text-2 / text-3 三级中性灰</div>
+      <div class="row-wrap">
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-1)"></span>口播</span>
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-2)"></span>特写</span>
+        <span class="chip chip-tag"><span class="dot" style="background:var(--text-3)"></span>促销</span>
+        <span class="note">标签只是分类，不表达状态；状态一律由 badge 的实心 / 描边 / 虚线形态承担。</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">15</span>v2.4 组件：重新拆条确认（应用内 danger 弹窗）</h2>
+    <p class="lead">成片拆条完成后，详情主操作从「拆条入库」变为「重新拆条」；确认弹窗写明会删除现有片段（含标签与片段级设置），不可撤销。危险按钮 = 墨色实心 + 斜纹，不使用色相。</p>
+    <div class="demo-box">
+      <div class="cap">状态：拆条入库 → 已拆条（显示段数）→ 重新拆条（danger 确认）</div>
+      <div class="row-wrap">
+        <button class="btn btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><path d="M8.2 6H20M8.2 18H20"/></svg>拆条入库</button>
+        <span class="badge green">已拆条 · 12 段</span>
+        <button class="btn btn-danger" onclick="openConfirm('resplit')">演示：重新拆条确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2><span class="no">16</span>v3.0 变更摘要（tokens v7.1）</h2>
+    <p class="lead">v3.0 起<b style="color:var(--text-1)">探索期结束、严格执行</b>：以下条款与 DESIGN.md v3.4、design-tokens.css v7 一起构成唯一事实源；样张 01–05 与 web 实现同步。</p>
+    <div class="demo-box">
+      <table class="states spec-table">
+        <tr><th>领域</th><th>v3.0 变更</th></tr>
+        <tr><td><b>颜色</b></td><td>新增品牌绿 5 阶 + --brand-ink / --brand-text / --glow-brand；唯一彩色，只做品牌 / 选中 / 光效 / 标签点，不承担状态语义；禁止其他色相、彩色状态、彩色阴影；绿字禁放白底（1.27:1）。</td></tr>
+        <tr><td><b>黑面 / 玻璃</b></td><td>--ink-card / --ink-card-2 / --ink-card-line / --ink-text / --ink-text-2；玻璃白名单 = 图标轨 + 筛选栏，内容区与卡片不透明；不支持 backdrop-filter 或 reduced-transparency → 实底。</td></tr>
+        <tr><td><b>布局</b></td><td>产品界面移除顶栏：56px 图标轨（W 标在轨顶）+ 240px 筛选栏 + 不透明内容区；固定 4 列（1366）/ 3 列（1024）；筛选栏可收起（240→0，240ms，收起变宽不加列）；窗口圆角 30 由桌面壳提供。</td></tr>
+        <tr><td><b>形状</b></td><td>半径档统一为 8 / 14 / 24 / 28 / 30 / pill（--r-1 … --r-6）；卡片 24、面板 / 弹窗 28；同屏 ≤4 种。</td></tr>
+        <tr><td><b>动效</b></td><td>不做无限环境动效；微交互 160ms / 240ms；筛选栏收起为布局过渡例外（240ms）；reduced-motion 全站降级。</td></tr>
+        <tr><td><b>组件</b></td><td>新增 .rail / .rail-brand / .rail-btn / .side-panel / .side-head / .side-title / .side-item(.active/.add) / .stats-box 黑卡 / .content-head / .content-sub / .content-body / .app-shell；旧 .topbar 仅保留给历史文档与样张页头。</td></tr>
+        <tr><td><b>无障碍</b></td><td>轨按钮 aria-current="page"；深色轨 / 玻璃面焦点环 = 白 65% + 绿光外晕；:focus-visible 不得被 outline:none 覆盖；reduced-motion / reduced-transparency 全站降级。</td></tr>
+        <tr><td><b>治理</b></td><td>tokens 单源 design/design-tokens.css；改完跑 tools/sync_tokens.sh 生成 web/static/tokens.css（cmp 校验）；文档 v3.0 ↔ 设计系统 v7。</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <p class="note mt4">对应页面：<a href="04-素材库.html">04-素材库.html</a>（v3.0 新壳 · 玻璃筛选栏 · 4 列卡片墙）· <a href="02-框架编辑器.html">02-框架编辑器.html</a> · <a href="03-任务面板.html">03-任务面板.html</a> · <a href="05-品牌标识.html">05-品牌标识.html</a> · <a href="06-启动动画.html">06-启动动画.html</a>。落地映射与待确认问题见 <a href="README.md">design/README.md</a> 与 <b style="color:var(--text-1)">DESIGN.md v3.4</b>。</p>
+</div>
+
+<!-- 确认弹窗演示（确认类：点遮罩不关闭，Esc/取消关闭） -->
+<div class="modal" id="confirmDemo" data-confirm role="dialog" aria-modal="true" aria-label="确认操作" style="display:none">
+  <div class="modal-box small" style="width:min(440px,94vw)">
+    <div class="modal-body">
+      <div class="confirm-body" id="confirmDemoBody"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal('confirmDemo')">取消</button>
+      <button class="btn btn-danger-solid" id="confirmDemoOk" onclick="closeModal('confirmDemo')">确认移除</button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="demoModalBox" role="dialog" aria-modal="true" aria-label="弹窗动效预览" style="display:none">
+  <div class="modal-box small">
+    <div class="modal-head"><h2>弹窗动效预览</h2><button class="btn btn-icon" aria-label="关闭" onclick="closeModal('demoModalBox')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+    <div class="modal-body"><p class="note">遮罩毛玻璃 blur(8px) + 内容缩放 .97→1 上浮淡入，240ms Apple decelerate 曲线。</p></div>
+    <div class="modal-foot"><button class="btn btn-primary" data-autofocus onclick="closeModal('demoModalBox')">知道了</button></div>
+  </div>
+</div>
+<div class="toast" id="demoToastBox" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span>Toast 底部滑入，240ms · 4s 自动消失</span></div>
+
+<script>
+/* ---------- 弹窗通用：Esc 关闭 + 点遮罩关闭（确认类除外）+ 焦点锁 ---------- */
+function topModal(){
+  const all=[...document.querySelectorAll('.modal')].filter(m=>m.style.display!=='none');
+  return all[all.length-1]||null;
+}
+function openModal(id){
+  const m=document.getElementById(id); if(!m) return;
+  m.style.display='flex';
+  const f=m.querySelector('[data-autofocus]')||m.querySelector('button.btn-primary,button.btn-danger-solid,input,button');
+  if(f) setTimeout(()=>f.focus(),30);
+}
+function closeModal(id){ const m=document.getElementById(id); if(m) m.style.display='none'; }
+document.addEventListener('keydown', e=>{
+  const m=topModal(); if(!m) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeModal(m.id); return; }
+  if(e.key!=='Tab') return;
+  const items=[...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+    .filter(x=>!x.disabled && x.offsetParent!==null);
+  if(!items.length) return;
+  const first=items[0], last=items[items.length-1];
+  if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+});
+document.addEventListener('click', e=>{
+  if(!e.target.classList || !e.target.classList.contains('modal')) return;
+  if(e.target.hasAttribute('data-confirm')) return;   // 确认类：点遮罩不关闭
+  closeModal(e.target.id);
+});
+
+function demoModal(){ openModal('demoModalBox'); }
+let tt=null;
+function demoToast(){ const t=document.getElementById('demoToastBox'); t.style.display='flex'; clearTimeout(tt); tt=setTimeout(()=>{ t.style.display='none'; },2600); }
+function pop(el){ el.classList.remove('star-pop'); void el.offsetWidth; el.classList.add('star-pop'); }
+function openConfirm(type){
+  const b=document.getElementById('confirmDemoBody'), ok=document.getElementById('confirmDemoOk');
+  if(type==='danger'){
+    b.innerHTML='<div class="confirm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg></div><div class="confirm-title">移出资源库？</div><div class="confirm-msg">将 <b>「素材」</b> 移出资源库。硬盘上的原文件默认<b>保留不动</b>。</div>';
+    ok.textContent='确认移除'; ok.className='btn btn-danger-solid';
+  } else if(type==='resplit'){
+    b.innerHTML='<div class="confirm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><path d="M8.2 6H20M8.2 18H20"/></svg></div><div class="confirm-title">重新拆条？</div><div class="confirm-msg">将删除 <b>「七夕大促-口播种草成片」</b> 已拆出的 <b>12 段片段</b>（含标签与片段级设置），再按新参数重新拆分。此操作不可撤销。</div>';
+    ok.textContent='重新拆条'; ok.className='btn btn-danger-solid';
+  } else {
+    b.innerHTML='<div class="confirm-icon info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 9l5-5 5 5M12 4v12"/></svg></div><div class="confirm-title">切换到其他框架？</div><div class="confirm-msg">当前框架有<b>未保存的更改</b>，切换前保存吗？（可逆操作，确认按钮用主按钮样式）</div>';
+    ok.textContent='保存并切换'; ok.className='btn btn-primary';
+  }
+  openModal('confirmDemo');
+}
+
+</script>
+</body>
+</html>

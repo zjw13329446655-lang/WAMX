@@ -1,0 +1,6 @@
+{
+  "scripts": [
+    { "file": "shot.py", "runnable": true, "needs": ["playwright"] },
+    { "file": "dom_elements.py", "runnable": true, "needs": ["playwright"] }
+  ]
+}

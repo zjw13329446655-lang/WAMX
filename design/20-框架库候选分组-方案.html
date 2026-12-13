@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 框架库候选分组 · 方案样张（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     20 · 框架库候选分组 · 方案样张（非产品界面）
+     产品决策 B1：新候选默认「未分配」；分到 a/b/c 后才参与固定组；
+     固定组某槽位无该组候选 → 跳过并记日志（不再回退第一个）。
+     本页只做对比与实现约定，不改真实应用。
+     ============================================================ */
+  :root { --doc-w: 1180px; }
+  body { margin:0; padding:32px 32px 80px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:var(--s-4); margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:var(--s-3) var(--s-4); }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  .sec { margin-top:36px; }
+  .vhead { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; flex-wrap:wrap; padding-top:18px; border-top:1px solid var(--line-1); }
+  .vhead h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .vhead .d { color:var(--text-2); font-size:var(--fs-12); }
+  .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); white-space:nowrap; }
+  .tag.rec { background:var(--text-1); color:var(--bg-1); border-color:var(--text-1); }
+  .tag.ghost { border-style:dashed; color:var(--text-2); }
+
+  .notes { margin:12px 0 0; padding:0; list-style:none; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .notes li { position:relative; margin:4px 0; padding-left:12px; }
+  .notes li::before { content:""; position:absolute; left:0; top:8px; width:5px; height:5px; border-radius:50%; background:var(--text-3); }
+  .notes b { color:var(--text-1); font-weight:600; }
+  .notes code, .inline-code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  /* ── 框架页内容区 1:1 缩尺（宽 1070，真实窗口 1366 的内容宽）── */
+  .demo-app { width:min(1070px, 100%); margin:0 auto; }
+  .demo-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; row-gap:8px; margin-bottom:10px; }
+  .dchip {
+    height:var(--chip-h); display:inline-flex; align-items:center; gap:7px; padding:0 14px;
+    border:1px solid var(--line-1); border-radius:var(--r-pill);
+    background:var(--glass-chip-bg); box-shadow:var(--sh-float-chip); color:var(--text-1);
+    font-size:var(--fs-13); white-space:nowrap;
+  }
+  .dchip.title { padding:0 16px; font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .dchip.primary { background:var(--btn-black); color:var(--on-black); border-color:transparent; }
+  .dchip.danger { border-style:dashed; }
+  .dchip.auto { gap:6px; }
+  .dchip.auto .note { font-size:var(--fs-12); }
+  .demo-sheet {
+    background:var(--paper-bg); border:1px solid var(--line-1); border-radius:var(--r-4);
+    box-shadow:var(--sh-float-block); padding:18px 20px 20px; min-height:420px;
+  }
+
+  /* 候选卡（与真实应用一致：140 宽 / 9:16 / 圆角 14） */
+  .cand-grid { display:flex; flex-wrap:wrap; gap:var(--s-4); padding:0; align-content:flex-start; }
+  .cand { width:140px; cursor:pointer; }
+  .cand .cv {
+    position:relative; aspect-ratio:9/16; background:var(--media-bg); border:1px solid var(--line-1);
+    border-radius:var(--r-3); overflow:hidden;
+    transition:border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast);
+  }
+  .cand:hover .cv { border-color:var(--line-2); transform:translateY(-2px); box-shadow:var(--sh-1); }
+  .cand.selected .cv { border-color:var(--text-1); box-shadow:0 0 0 2px var(--accent-bg); }
+  .cand-check {
+    position:absolute; left:6px; top:6px; z-index:4; width:22px; height:22px;
+    border-radius:50%; border:1.5px solid rgba(255,255,255,.85);
+    background:var(--thumb-scrim); display:grid; place-items:center; color:#fff;
+    transition:background 160ms, border-color 160ms;
+  }
+  .cand-check svg { width:13px; height:13px; opacity:0; transition:opacity 140ms; }
+  .cand.selected .cand-check { background:var(--brand-500); border-color:var(--brand-500); color:var(--brand-ink); }
+  .cand.selected .cand-check svg { opacity:1; }
+  .demo-thumb {
+    position:absolute; inset:0; display:grid; place-items:center;
+    background:var(--bg-3); color:var(--text-2); font-size:var(--fs-11); letter-spacing:.02em;
+  }
+  html[data-theme="dark"] .demo-thumb { background:var(--bg-3); }
+  .cand .cv .gletter { position:absolute; left:34px; top:6px; }
+  .cand .cv .cdur {
+    position:absolute; right:5px; bottom:5px; background:rgba(0,0,0,.65); color:#fff;
+    padding:1px 7px; border-radius:var(--r-pill); font:10px var(--font-num);
+  }
+  .cand .cv .crm {
+    position:absolute; right:5px; top:5px; width:20px; height:20px; border-radius:50%;
+    display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.65); color:#fff;
+    border:0; padding:0; cursor:pointer;
+  }
+  .cand:hover .cv .crm { display:flex; }
+  .cand .cv .crm svg { width:11px; height:11px; }
+  .cand .cname { margin-top:7px; font-size:12px; color:var(--text-2); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cand.missing .cv { border:1px dashed var(--line-3); }
+  .cand.missing .demo-thumb { color:var(--text-2); }
+  .cand.missing .cname { color:var(--text-2); }
+  .cand.missing .cv::after {
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(135deg, var(--hatch-soft) 0 7px, transparent 7px 14px);
+  }
+  .cand:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; border-radius:var(--r-3); }
+
+  /* 现状：批量条（真实应用样式） */
+  .cand-bar {
+    display:none; align-items:center; gap:12px; flex-wrap:wrap;
+    margin-top:18px; padding-top:10px; border-top:1px solid var(--line-1);
+  }
+  .cand-bar.show { display:flex; }
+  .cand-bar .t { color:var(--text-2); font-size:var(--fs-12); }
+  .cand-bar .seg button.a, .cand-bar .seg button.b, .cand-bar .seg button.c { padding:0 11px; }
+
+  /* 方案 A：内容区按组分区 */
+  .cgroup { margin-top:24px; }
+  .cgroup:first-child { margin-top:2px; }
+  .cgroup-head { display:flex; align-items:baseline; gap:8px; padding-bottom:10px; border-bottom:1px solid var(--line-1); }
+  .cgroup-head h3 { font-size:var(--fs-11); font-weight:500; letter-spacing:.04em; color:var(--text-2); }
+  .cgroup-head .gname { color:var(--text-2); font-size:var(--fs-11); letter-spacing:.04em; }
+  .cgroup-head .n { margin-left:auto; color:var(--text-2); font:var(--fs-12) var(--font-num); font-variant-numeric:tabular-nums; }
+  .cgroup-body { padding-top:16px; }
+  .cgroup.is-empty .cgroup-head { border-bottom-style:dashed; }
+  .cgroup.ungrouped .cgroup-head h3 { color:var(--text-2); }
+
+  /* 方案 B 对照：分组 tab */
+  .gtabs { display:flex; gap:2px; align-items:center; border-bottom:1px solid var(--line-1); padding-bottom:10px; flex-wrap:wrap; }
+  .gtab { height:28px; padding:0 12px; border:0; background:transparent; border-radius:var(--r-pill); color:var(--text-2); font-size:var(--fs-12); cursor:pointer; }
+  .gtab .num { margin-left:6px; font-family:var(--font-num); font-variant-numeric:tabular-nums; }
+  .gtab:hover { color:var(--text-1); background:var(--accent-bg); }
+  .gtab.on { background:var(--btn-black); color:var(--on-black); }
+  .gtab.on:hover { background:var(--btn-black); color:var(--on-black); }
+
+  .rulebox { border:1px dashed var(--line-3); border-radius:var(--r-3); padding:14px 16px; margin:12px 0 4px; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .rulebox b { color:var(--text-1); font-weight:600; }
+
+  .cmp { width:100%; margin:20px 0 8px; border-collapse:collapse; font-size:var(--fs-12); }
+  .cmp th, .cmp td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line-1); vertical-align:top; }
+  .cmp th { color:var(--text-2); font-weight:500; font-size:var(--fs-11); letter-spacing:.04em; }
+  .cmp td:first-child { font-weight:600; }
+  .cmp tr.rec td { background:var(--accent-bg); }
+  .cmp .muted { color:var(--text-2); }
+  .cmp .num { font-family:var(--font-num); font-variant-numeric:tabular-nums; }
+  .cmp code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  .foot { margin-top:30px; padding-top:14px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .foot b { color:var(--text-1); }
+  .foot code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  @media (max-width: 980px) {
+    .intro { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>框架库候选分组 · 方案样张</h1>
+    <p>设计样张 · 非产品界面 · 方案 B 已采纳（v4.47 落地；tab 动效见样张 21 的 A 案）· 对应 DESIGN.md v4.47 ↔ 设计系统 v8.6 · 2026-12-09</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>要解决的问题</b><span>候选卡左上角 a/b/c 角标与多选勾选圈挤在同一行；组只以角标存在，内容区没有结构；新候选自动按 a→b→c 轮换，用户没有「先收下、再归类」的过程。</span></div>
+    <div class="box"><b>产品决策（B1）</b><span>手动添加与自动拉取的新候选默认进「未分配」；分到 a/b/c 后才参与固定组；固定组某槽位无该组候选时跳过并记日志（不再回退第一个可用候选）。</span></div>
+    <div class="box"><b>本页范围</b><span>只做样张，不改真实应用。产品已选 <b>B 分组 Tab 筛选</b>（tab 的胶囊滑动动效见 <code>21-分组Tab-胶囊动效-方案.html</code>）；A 内容区分区视图保留为对照分析。</span></div>
+  </div>
+
+  <!-- ============================================================ 现状 -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">现状</span>
+      <h2>候选卡带组字母角标</h2>
+      <span class="d">框架 11100 · 槽位 1「新槽位」的 7 个候选（演示数据）</span>
+    </div>
+
+    <div class="demo-app">
+      <div class="demo-head">
+        <span class="dchip title">11100</span>
+        <span style="flex:1"></span>
+        <span class="dchip auto">
+          <label class="switch"><input type="checkbox" checked aria-label="自动拉取候选"><span class="track"></span><span class="knob"></span></label>
+          <span class="note">自动拉取</span>
+        </span>
+        <span class="dchip">立即拉取</span>
+        <span class="dchip">编辑规则</span>
+        <span class="dchip primary">＋ 添加候选</span>
+        <span class="dchip danger">删除</span>
+      </div>
+      <div class="demo-sheet">
+        <div class="cand-grid">
+          <div class="cand selected"><div class="cv"><div class="demo-thumb">场景 A · 钩子</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sample_source #000</div></div>
+          <div class="cand selected"><div class="cv"><div class="demo-thumb">场景 B · 卖点</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">b</span><span class="cdur">0:06</span></div><div class="cname">sample_source #001</div></div>
+          <div class="cand selected"><div class="cv"><div class="demo-thumb">场景 C · 促销</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sample_source #002</div></div>
+          <div class="cand"><div class="cv"><div class="demo-thumb">场景 A · 钩子</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sA</div></div>
+          <div class="cand"><div class="cv"><div class="demo-thumb">场景 C · 促销</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sC</div></div>
+          <div class="cand"><div class="cv"><div class="demo-thumb">场景 B · 卖点</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sample_source #001</div></div>
+          <div class="cand"><div class="cv"><div class="demo-thumb">场景 A · 钩子</div><span class="cand-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span class="gletter">a</span><span class="cdur">0:06</span></div><div class="cname">sample_source #000</div></div>
+        </div>
+        <div class="cand-bar show">
+          <span class="t">已选 <b>3</b> 个：</span>
+          <span class="t">设为组</span>
+          <span class="seg" role="group" aria-label="设为候选组">
+            <button type="button" class="a">a 组</button><button type="button" class="b">b 组</button><button type="button" class="c">c 组</button>
+          </span>
+          <span style="flex:1"></span>
+          <span class="btn btn-sm btn-ghost">移除</span>
+        </div>
+      </div>
+    </div>
+
+    <ul class="notes">
+      <li><b>角标与勾选圈同行</b>：为给 22px 勾选圈让位，组字母被右移到 34px（v4.27）；卡面左上角永远挤着两个圆。</li>
+      <li><b>组分布只能靠读字母</b>：7 张卡里 6 张是 a，要数一遍才知道 b 只有 1 张、c 没有。</li>
+      <li><b>没有「未分配」</b>：新增/规则拉取即自动 a→b→c 轮换，想统一归组只能多选后逐批设。</li>
+      <li><b>固定组回退是隐式的</b>：固定组出片在槽位没有该组候选时会静默回退第一个可用候选（`tasks.py`），用户不知道实际用了谁。</li>
+    </ul>
+  </section>
+
+  <!-- ============================================================ 方案 A -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">方案 A · 对照</span>
+      <h2>内容区按组分区（未采纳）</h2>
+      <span class="d">未分配 / a 组 / b 组 / c 组；卡片去掉组字母，可点、可改（演示数据）</span>
+    </div>
+
+    <div class="demo-app">
+      <div class="demo-head">
+        <span class="dchip title">11100</span>
+        <span style="flex:1"></span>
+        <span class="dchip auto">
+          <label class="switch"><input type="checkbox" checked aria-label="自动拉取候选"><span class="track"></span><span class="knob"></span></label>
+          <span class="note">自动拉取</span>
+        </span>
+        <span class="dchip">立即拉取</span>
+        <span class="dchip">编辑规则</span>
+        <span class="dchip primary">＋ 添加候选</span>
+        <span class="dchip danger">删除</span>
+      </div>
+      <div class="demo-sheet">
+        <div id="groups-a"></div>
+        <div class="cand-bar" id="bar-a"></div>
+      </div>
+    </div>
+
+    <ul class="notes">
+      <li><b>分区顺序</b>：未分配（有候选才显示）→ a 组 → b 组 → c 组；a/b/c 空组只保留标题行（不写空态小字）。</li>
+      <li><b>组身份由分区标题承担</b>：卡片不再显示字母；勾选圈留在左上角 6,6，与缩略图圆角对齐。</li>
+      <li><b>多选跨区</b>：勾选状态跟卡片走；批量条「设为组」在 a/b/c 旁新增「未分配」出口，选中后卡片自动换区、选择清空、滚动位置保持。</li>
+      <li><b>键盘</b>：卡片 Tab 可达、Enter/Space 切换选中；批量条按钮为原生 button。拖拽跨区改组列入后续（复用文件夹拖拽的落点线），本轮不做。</li>
+    </ul>
+  </section>
+
+  <!-- ============================================================ 方案 B -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag rec">方案 B · 已采纳</span>
+      <h2>分组 Tab 筛选</h2>
+      <span class="d">不分区，切换 tab 看一组；高度固定</span>
+    </div>
+
+    <div class="demo-app">
+      <div class="demo-head">
+        <span class="dchip title">11100</span>
+        <span style="flex:1"></span>
+        <span class="dchip auto">
+          <label class="switch"><input type="checkbox" checked aria-label="自动拉取候选"><span class="track"></span><span class="knob"></span></label>
+          <span class="note">自动拉取</span>
+        </span>
+        <span class="dchip">立即拉取</span>
+        <span class="dchip">编辑规则</span>
+        <span class="dchip primary">＋ 添加候选</span>
+        <span class="dchip danger">删除</span>
+      </div>
+      <div class="demo-sheet">
+        <div class="gtabs" role="tablist" aria-label="候选分组">
+          <button type="button" class="gtab on" data-tab="">未分配<span class="num">2</span></button>
+          <button type="button" class="gtab" data-tab="a">a 组<span class="num">3</span></button>
+          <button type="button" class="gtab" data-tab="b">b 组<span class="num">2</span></button>
+          <button type="button" class="gtab" data-tab="c">c 组<span class="num">0</span></button>
+        </div>
+        <div class="cand-grid" id="grid-b" style="padding-top:16px"></div>
+      </div>
+    </div>
+
+    <ul class="notes">
+      <li>高度固定，候选很多时不用长滚动；产品已采纳这一形态，tab 的胶囊滑动动效见样张 21。</li>
+      <li>代价：看不到组间分布，多选跨组要先切 tab；因此 tab 计数 / 空态要写清楚，避免用户误以为候选丢失。</li>
+      <li>批量选中与「设为组」同方案 A 的批量条（此处未重复画）。</li>
+    </ul>
+  </section>
+
+  <!-- ============================================================ 对比 -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">对比</span>
+      <h2>方案取舍</h2>
+      <span class="d">A 落地的信息结构 = 未分配 / a / b / c 四个分区</span>
+    </div>
+
+    <table class="cmp">
+      <thead><tr><th>方案</th><th>组分布可见</th><th>跨组多选</th><th>高度</th><th>与产品语义</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>A 分区视图</td><td class="num">4 区同时可见</td><td>直接跨区勾选</td><td>分区标题 4×40 + 网格</td><td>就是「分组」</td><td class="muted">对照（信息更全，但高度更长）</td></tr>
+        <tr class="rec"><td>B 分组 Tab</td><td class="muted">一次只看一组</td><td class="muted">需先切 tab</td><td>固定</td><td class="muted">筛选</td><td><b>已采纳</b></td></tr>
+      </tbody>
+    </table>
+
+    <table class="cmp">
+      <thead><tr><th>状态 / 规则</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td>默认（无选择）</td><td>四个 tab 始终显示（计数可为 0）；面板显示当前 tab 的候选；批量条隐藏</td></tr>
+        <tr><td>选中</td><td>卡片勾选圈品牌绿 + 墨边；批量条出现「已选 N 个 / 设为组 / 移除」</td></tr>
+        <tr><td>设为组</td><td>卡片从当前 tab 消失、目标 tab 计数 +1；当前 tab 变空则显示空态；选择清空</td></tr>
+        <tr><td>某个 tab 为空</td><td>tab 保留（计数 0，不隐藏，避免 tab 位置跳动）；面板显示「该分组暂无候选」</td></tr>
+        <tr><td>槽位无任何候选</td><td>沿用现有空态：「该槽位还没有候选…添加候选 / 自动拉取」（此时不显示 tab）</td></tr>
+        <tr><td>失效候选</td><td>四重信号不变（灰阶 + 斜纹 + 虚线 + 文字徽标）</td></tr>
+        <tr><td>1024 / 深色</td><td>卡片 140 固定宽自动换行；全部走 token，深色无需单独处理</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============================================================ B1 影响 -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">B1</span>
+      <h2>数据与引擎影响（落地清单）</h2>
+      <span class="d">新候选默认未分配，固定组不再回退</span>
+    </div>
+
+    <div class="rulebox"><b>术语</b>：候选用「<b>未分配</b>」，不复用素材库文件夹的「未分组」（同名不同对象）；侧栏槽位行只显示有候选的 a/b/c 字母，不显示「未分配」。</div>
+
+    <table class="cmp">
+      <thead><tr><th>项</th><th>现状</th><th>B1 后</th></tr></thead>
+      <tbody>
+        <tr><td><code>candidates.letter</code></td><td>NOT NULL，只能是 a/b/c</td><td>允许空串 = 未分配（DB 无需重建；API 返回空串，前端归入未分配区）</td></tr>
+        <tr><td>添加候选 / 规则拉取</td><td>按槽位顺序自动 a→b→c 轮换</td><td>默认进未分配；用户分配到 a/b/c 后才参与固定组</td></tr>
+        <tr><td>固定组出片</td><td>取 <code>letter == 组</code>；该槽位无匹配时回退第一个可用候选</td><td><b>只取匹配组</b>；无匹配 → 跳过该槽位并记日志（与现有「无可用候选跳过」同一条链路）</td></tr>
+        <tr><td>轮换 / 随机</td><td>使用全部可用候选（不看组）</td><td>建议同样使用全部候选（<b>含未分配</b>），否则未分配候选在这两种模式下不可用、用户会困惑 —— 待确认</td></tr>
+        <tr><td>批量条</td><td>设为组 a/b/c</td><td>a/b/c + 「未分配」（把候选退回未分配）</td></tr>
+        <tr><td>旧数据</td><td>已有 a/b/c</td><td>原样保留，无需迁移；出片结果可能与以前不同（固定组不再拿未分配/其他组兜底）</td></tr>
+        <tr><td>任务页</td><td>固定组选 a/b/c；当前组信息条</td><td>不变；固定组无候选的槽位在出片时跳过并写日志（任务日志里能看到）</td></tr>
+      </tbody>
+    </table>
+
+    <div class="rulebox"><b>实现约定（确认后）</b>：<code>POST /api/slots/{id}/candidates</code> 默认 <code>letter=''</code>；<code>PATCH /api/candidates/{id}</code> 允许 <code>''</code>；<code>tasks.py</code> 固定组改为严格匹配 + 跳过；前端内容区按 <code>letter</code> 分组渲染、卡片删 <code>.gletter</code>、批量条加「未分配」；侧栏 <code>fwLetters()</code> 过滤空值。回写 DESIGN v4.47（Components 框架库候选段 + 变更表）、README、design/README、work/audit。</div>
+
+    <ul class="notes">
+      <li><b>待确认</b>：轮换/随机是否包含未分配候选（建议包含）；空组是否要显示「暂无候选」一行（建议只保留标题，避免又出现说明小字）；拖拽跨区改组是否排期。</li>
+      <li><b>风险</b>：固定组出片结果会变（不再兜底其他组/未分配），需要任务页提前提示「该组在 N 个槽位无候选」或在日志里写清，避免用户以为是渲染失败。</li>
+    </ul>
+  </section>
+
+  <div class="foot">
+    <p><b>样张状态</b>：方案 B 已采纳并落地（v4.47）；tab 动效采纳样张 21 的 A 案（胶囊滑动）。本页 A 视图作为「内容分区」对照保留。</p>
+    <p>依据：产品确认 B1（新候选默认未分配 + 固定组跳过记日志）与「先出样张」；实现时按本页顺序：<code>candidates</code> 写入默认值 → 固定组规则 → 内容区分区 → DESIGN v4.47 回写。</p>
+  </div>
+
+</div>
+
+<script>
+  /* ================= 演示数据（仅样张） ================= */
+  var DEMO = [
+    { id: 1, name: 'sample_source #000', dur: '0:06', group: '', scene: '场景 A · 钩子' },
+    { id: 2, name: 'sample_source #001', dur: '0:06', group: '', scene: '场景 B · 卖点' },
+    { id: 3, name: 'sample_source #002', dur: '0:06', group: 'a', scene: '场景 C · 促销' },
+    { id: 4, name: 'sA', dur: '0:06', group: 'a', scene: '场景 A · 钩子' },
+    { id: 5, name: 'sC', dur: '0:06', group: 'a', scene: '场景 C · 促销' },
+    { id: 6, name: 'sample_source #001', dur: '0:06', group: 'b', scene: '场景 B · 卖点' },
+    { id: 7, name: 'sample_source #000', dur: '0:06', group: 'b', scene: '场景 A · 钩子' }
+  ];
+  var GROUPS = [['', '未分配'], ['a', 'a 组'], ['b', 'b 组'], ['c', 'c 组']];
+  var CHECK = '<span class="cand-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>';
+
+  function cardHtml(c, selected, withLetter) {
+    return '<div class="cand' + (selected ? ' selected' : '') + '" role="button" tabindex="0" data-id="' + c.id + '" ' +
+      'aria-pressed="' + (selected ? 'true' : 'false') + '">' +
+      '<div class="cv"><div class="demo-thumb">' + c.scene + '</div>' + CHECK +
+      (withLetter ? '<span class="gletter">' + c.group + '</span>' : '') +
+      '<span class="cdur">' + c.dur + '</span>' +
+      '<button type="button" class="crm" aria-label="移除候选" title="移除候选"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' +
+      '</div><div class="cname" title="' + c.name + '">' + c.name + '</div></div>';
+  }
+
+  /* ================= 方案 A：分区视图 ================= */
+  var itemsA = DEMO.map(function (c) { return Object.assign({}, c); });
+  var selA = { 1: true };   // 默认选中 1 张，静态展示批量条；可点其它卡切换
+
+  function renderA() {
+    var host = document.getElementById('groups-a');
+    var html = '';
+    GROUPS.forEach(function (g) {
+      var list = itemsA.filter(function (c) { return c.group === g[0]; });
+      if (g[0] === '' && !list.length) return;
+      html += '<section class="cgroup ' + (g[0] === '' ? 'ungrouped' : '') + (list.length ? '' : ' is-empty') + '" aria-labelledby="g-' + (g[0] || 'u') + '">' +
+        '<div class="cgroup-head"><h3 id="g-' + (g[0] || 'u') + '">' + g[1] + '</h3><span class="n">' + list.length + '</span></div>' +
+        (list.length ? '<div class="cgroup-body"><div class="cand-grid">' + list.map(function (c) { return cardHtml(c, !!selA[c.id], false); }).join('') + '</div></div>' : '') +
+        '</section>';
+    });
+    host.innerHTML = html;
+    var bar = document.getElementById('bar-a');
+    var n = Object.keys(selA).length;
+    bar.className = 'cand-bar' + (n ? ' show' : '');
+    bar.innerHTML = n ? (
+      '<span class="t">已选 <b>' + n + '</b> 个：</span><span class="t">设为组</span>' +
+      '<span class="seg" role="group" aria-label="设为候选组">' +
+      '<button type="button" class="a" data-set="">未分配</button>' +
+      '<button type="button" class="b" data-set="a">a 组</button>' +
+      '<button type="button" class="c" data-set="b">b 组</button>' +
+      '<button type="button" data-set="c">c 组</button>' +
+      '</span><span style="flex:1"></span><button class="btn btn-sm btn-ghost" data-remove>移除</button>'
+    ) : '';
+  }
+
+  document.getElementById('groups-a').addEventListener('click', function (e) {
+    var card = e.target.closest('.cand');
+    if (card) {
+      var id = Number(card.dataset.id);
+      if (selA[id]) delete selA[id]; else selA[id] = true;
+      renderA();
+      var again = document.querySelector('#groups-a .cand[data-id="' + id + '"]');
+      if (again) again.focus();
+    }
+  });
+  document.getElementById('groups-a').addEventListener('keydown', function (e) {
+    var card = e.target.closest('.cand');
+    if (!card) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
+  });
+  document.getElementById('bar-a').addEventListener('click', function (e) {
+    var set = e.target.closest('[data-set]');
+    if (set) {
+      var g = set.getAttribute('data-set');
+      itemsA.forEach(function (c) { if (selA[c.id]) c.group = g; });
+      selA = {};
+      renderA();
+      return;
+    }
+    if (e.target.closest('[data-remove]')) { selA = {}; renderA(); }
+  });
+
+  /* ================= 方案 B：分组 tab（只读演示，选中态静态） ================= */
+  var itemsB = DEMO.map(function (c) { return Object.assign({}, c); });
+  var activeB = '';
+  function renderB() {
+    var list = itemsB.filter(function (c) { return c.group === activeB; });
+    document.getElementById('grid-b').innerHTML = list.length
+      ? list.map(function (c) { return cardHtml(c, false, false); }).join('')
+      : '<div class="empty" style="width:100%"><div class="d">该分组暂无候选</div></div>';
+  }
+  document.querySelectorAll('.gtab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      document.querySelectorAll('.gtab').forEach(function (t) { t.classList.remove('on'); });
+      tab.classList.add('on');
+      activeB = tab.dataset.tab || '';
+      renderB();
+    });
+  });
+
+  renderA();
+  renderB();
+</script>
+</body>
+</html>

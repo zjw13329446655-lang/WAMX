@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 出片任务面板（设计样张 · v3.0）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  html, body { overflow:hidden; }
+  /* ============================================================
+     03 任务面板 · v3.0 设计样张（新壳：深色玻璃轨 + 玻璃筛选栏 + 内容区）
+     外壳（.app-shell / .rail / .side-panel / .side-item / .stats-box /
+     .content-head / .content-sub / .content-body）由 design-tokens.css
+     提供；本块只写本页内容区布局，颜色/圆角/间距一律用 token。
+     ============================================================ */
+  .ch-title { display:flex; align-items:center; gap:10px; min-width:0; }
+  .ch-title h2 { font-size:var(--fs-16); font-weight:600; white-space:nowrap; }
+  .ch-meta { color:var(--text-2); font-size:var(--fs-12); white-space:nowrap; }
+  .ch-actions { margin-left:auto; display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; row-gap:6px; }
+  a.rail-btn, a.rail-brand { text-decoration:none; }
+  .side-head .doc-tag { margin-top:6px; color:var(--text-2); font-size:var(--fs-10); line-height:1.5; }
+
+  /* tabs 用 <button>（可键盘聚焦）：补回按钮默认样式的重置（tokens .tab 按文本 tab 设计） */
+  .tabs .tab { background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; color:var(--text-2); cursor:pointer; }
+  .tabs .tab:hover { background:var(--accent-bg); color:var(--text-1); }
+  .tabs .tab.on { color:var(--text-1); border-bottom-color:var(--text-1); }
+  .content-sub b { color:var(--text-1); font-weight:500; }
+
+  /* 两栏：配置（3 面板）+ 队列/成片（日志已改为任务行入口，v4.41） */
+  .task-grid { display:grid; grid-template-columns:460px minmax(0,1fr); gap:var(--s-4); align-items:start; }
+  .config-col { display:flex; flex-direction:column; gap:var(--s-4); }
+  .task-grid .panel-body { padding:16px; }
+  .task-grid .panel-body.tight { padding-top:10px; }
+  .sum-row { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .sum-row .progress { flex:1; }
+  .sum-row .txt { font:var(--fs-11) var(--font-num); color:var(--text-2); white-space:nowrap; }
+  .sum-row .txt.over { color:var(--text-1); font-weight:600; }
+  .ratio-line { display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .ratio-line .chip { cursor:pointer; }
+  .check-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-2); }
+  .check-row + .check-row { margin-top:var(--s-2); }
+  .check-row.on { border-color:var(--accent-line); background:var(--accent-bg); }
+  .check-row .fw-main { flex:1; min-width:0; }
+  .check-row .fw-name { font-size:var(--fs-13); font-weight:500; }
+  .check-row .fw-meta { font-size:var(--fs-12); color:var(--text-2); }
+  .swap-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-3); }
+  .swap-card { padding:12px; }
+  .swap-card .sc-title { font-size:var(--fs-13); gap:6px; }
+  .swap-card .sc-title svg { width:15px; height:15px; }
+  .swap-card .sc-desc { min-height:52px; margin:6px 0 10px; }
+  .swap-card .swap-diagram { gap:4px; }
+  .swap-card .swap-box { min-width:22px; height:22px; font-size:11px; }
+  .info-strip.extra { margin-top:var(--s-3); flex-wrap:wrap; row-gap:8px; }
+  .info-strip.extra #swapExtraTxt { flex:1; min-width:180px; }
+  .info-strip.extra .seg { margin-left:auto; flex:none; }
+
+  /* 队列行：图标 + 名称/徽标/进度 + 操作（失败行另起深色日志行） */
+  .q-list { padding:4px 10px 8px; }
+  .q-row { display:flex; align-items:flex-start; gap:10px; padding:9px 10px; border-bottom:1px solid var(--line-1); }
+  .q-row:last-child { border-bottom:0; }
+  .q-row:hover { background:var(--accent-bg); border-radius:var(--r-3); }
+  .q-row.fail { background:var(--bg-3); border-left:3px dashed var(--text-1); border-radius:0 var(--r-3) var(--r-3) 0; }
+  .q-ic { width:30px; height:30px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--accent-bg); color:var(--text-1); }
+  .q-ic svg { width:17px; height:17px; }
+  .q-ic.run { background:var(--accent); color:var(--on-accent); }
+  .q-ic.err { background:var(--text-1); color:var(--bg-1); }
+  .q-main { flex:1; min-width:0; }
+  .q-name { font-size:var(--fs-13); font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .q-row.fail .q-name { font-weight:600; }
+  .q-meta { display:flex; align-items:center; gap:6px; color:var(--text-2); font-size:var(--fs-12); margin-top:2px; flex-wrap:wrap; }
+  .q-prog { display:flex; align-items:center; gap:8px; margin-top:4px; }
+  .q-prog .progress { flex:1; }
+  .q-prog .txt { font:var(--fs-11) var(--font-num); color:var(--text-2); white-space:nowrap; }
+  .q-actions { flex:none; display:flex; align-items:center; justify-content:flex-end; gap:4px; flex-wrap:wrap; max-width:190px; }
+  .q-actions .btn { padding:0 10px; }
+  .q-log { padding:0 10px 10px; }
+  .q-log .log-pane { max-height:122px; }
+  .task-tabs-panel { min-width:0; }
+  .tab-pane { padding:6px 0 0; }
+  .result-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:var(--s-3); padding:10px; }
+
+  /* 1024 最小可用宽：任务两栏堆叠（上下顺序：配置 → 队列），页头/批量行自动换行 */
+  @media (max-width:1200px) {
+    .task-grid { grid-template-columns:minmax(0,1fr); }
+    .q-actions { max-width:none; }
+    .result-grid { grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); }
+  }
+
+  /* 成片预览 */
+  .preview-body { display:flex; gap:14px; padding:14px; }
+  .video-area { position:relative; background:var(--media-bg); border-radius:var(--r-3); overflow:hidden; flex:1; min-width:0; display:flex; align-items:center; justify-content:center; }
+  .video-area img { width:100%; height:100%; max-height:52vh; object-fit:contain; display:block; }
+  .video-area .bigplay {
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:56px; height:56px; border-radius:50%;
+    background:var(--media-bg); color:var(--on-black); border:none;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:var(--sh-1); cursor:pointer;
+    transition:background var(--t-fast), transform var(--t-fast);
+  }
+  .video-area .bigplay:hover { filter:brightness(1.35); transform:translate(-50%,-50%) scale(1.06); }
+  .video-area .bigplay svg { width:22px; height:22px; margin-left:2px; }
+  .video-area .v-hint { position:absolute; left:10px; bottom:10px; font:var(--fs-11) var(--font-num); background:var(--media-bg); padding:2px 8px; border-radius:var(--r-1); color:var(--on-black); }
+  .preview-side { width:380px; flex:none; display:flex; flex-direction:column; gap:12px; overflow-y:auto; max-height:62vh; }
+  .results-note { padding:10px 10px 0; }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- ==================== 图标轨 ==================== -->
+  <nav class="rail" aria-label="主导航">
+    <a class="rail-brand" href="04-素材库.html" title="WAMX 素材库" aria-label="WAMX 素材库">
+      <img src="logo/wamx-mark-sq-64.png" alt=""/>
+    </a>
+    <div class="rail-nav">
+      <a class="rail-btn" href="04-素材库.html" aria-label="素材库" title="素材库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg>
+      </a>
+      <a class="rail-btn" href="02-框架编辑器.html" aria-label="爆款框架" title="爆款框架">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+      </a>
+      <a class="rail-btn" href="03-任务面板.html" aria-label="出片任务" title="出片任务" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
+      </a>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-sep"></div>
+    <div class="rail-foot">
+      <div class="topbar-actions">
+      <button class="rail-btn" type="button" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹" onclick="toast('提示','打开资源库文件夹（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button class="rail-btn" type="button" aria-label="标签管理" title="标签管理" onclick="toast('提示','打开标签管理（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg>
+      </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ==================== 任务 · 玻璃筛选栏 ==================== -->
+  <aside class="side-panel" aria-label="任务筛选">
+    <div class="side-head">
+      <h1>出片任务</h1>
+      <div class="meta">5 个任务 · 2 已出片 · 1 失败</div>
+      <div class="doc-tag">设计样张 · 非产品界面<br/>对齐 DESIGN.md v3.4 / tokens v7.1</div>
+    </div>
+    <div class="side-scroll">
+      <div class="side-item active" tabindex="0" role="button" aria-current="true" onclick="toast('提示','筛选：全部任务（原型演示）')">
+        <span class="txt">全部任务</span><span class="n">5</span>
+      </div>
+      <div class="side-title">任务状态</div>
+      <div class="side-item" tabindex="0" role="button" onclick="toast('提示','筛选：排队中（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg>
+        <span class="txt">排队中</span><span class="n">1</span>
+      </div>
+      <div class="side-item" tabindex="0" role="button" onclick="toast('提示','筛选：已出片（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12.2l2.3 2.3 4.7-4.7"/></svg>
+        <span class="txt">已出片</span><span class="n">2</span>
+      </div>
+      <div class="side-item" tabindex="0" role="button" onclick="toast('提示','筛选：失败（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg>
+        <span class="txt">失败</span><span class="n">1</span>
+      </div>
+
+      <div class="side-title">框架</div>
+      <div class="side-item" tabindex="0" role="button" onclick="toast('提示','筛选：M3测试框架（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+        <span class="txt">M3测试框架</span><span class="n">3</span>
+      </div>
+      <div class="side-item" tabindex="0" role="button" onclick="toast('提示','筛选：演示框架-收纳盒口播（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+        <span class="txt">演示框架-收纳盒口播</span><span class="n">2</span>
+      </div>
+    </div>
+    <div class="side-foot">
+      <div class="stats-box">
+        <div class="t">渲染队列</div>
+        <div class="nums">
+          <div class="cell"><b>2</b><span>已出片</span></div>
+          <div class="cell"><b>1</b><span>失败</span></div>
+          <div class="cell"><b>1</b><span>排队</span></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 内容区 ==================== -->
+  <div class="main-col">
+    <section class="page page-fade" aria-label="出片任务面板">
+
+      <div class="content-head">
+        <div class="ch-title">
+          <h2>新建出片任务</h2>
+          <span class="ch-meta">单任务合计 ≤ 100 条 · 渲染在本地后台队列执行</span>
+        </div>
+        <div class="ch-actions">
+          <button class="btn btn-ghost btn-sm" type="button" onclick="resetConfig()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+            清空
+          </button>
+          <button class="btn btn-primary btn-sm" type="button" onclick="startTask()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg>
+            开始出片
+          </button>
+        </div>
+      </div>
+
+      <div class="content-sub">
+        <span id="startHint">预计产出 <b class="num">20</b> 条 · <span id="cfgSummary">2 个框架 · 固定组 a · 9:16</span></span>
+        <span class="right">
+          <span id="queueHint">队列 5 个任务 · 1 个出片中</span>
+          <button class="btn btn-ghost btn-sm" type="button" onclick="toast('提示','打开输出文件夹（原型演示）')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            打开输出文件夹
+          </button>
+        </span>
+      </div>
+
+      <div class="content-body">
+        <div class="task-grid">
+
+          <!-- 左：新建任务配置 -->
+          <div class="config-col">
+
+            <!-- ① 选择框架 -->
+            <div class="panel">
+              <div class="panel-head"><span class="panel-title">① 选择框架 <small>勾选后可分配条数</small></span></div>
+              <div class="panel-body tight">
+                <div id="fwList"></div>
+                <div class="sum-row">
+                  <span class="txt" id="sumTxt">合计 0 / 100 条</span>
+                  <div class="progress"><div class="fill" id="sumBar" style="width:0%"></div></div>
+                </div>
+                <p class="note mt2" id="sumNote">每个框架将生成一个渲染任务，单任务合计不超过 100 条。</p>
+              </div>
+            </div>
+
+            <!-- ② 换片方式 -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-title">② 换片方式</span>
+                <span class="badge blue">核心设置</span>
+                <span class="panel-head-spacer"></span>
+                <span class="note">a/b/c 在框架编辑器里标注</span>
+              </div>
+              <div class="panel-body tight">
+                <div class="swap-cards">
+                  <div class="swap-card on" id="swapFixed" role="button" tabindex="0" onclick="setSwap('fixed')">
+                    <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+                    <div class="sc-title">固定组</div>
+                    <div class="sc-desc">全部槽位统一用 <b>a 组</b>，批量同款。</div>
+                    <div class="swap-diagram" id="diagFixed"></div>
+                  </div>
+                  <div class="swap-card" id="swapCycle" role="button" tabindex="0" onclick="setSwap('cycle')">
+                    <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+                    <div class="sc-title">轮换</div>
+                    <div class="sc-desc">第 1 条 <b>a</b>、2 条 <b>b</b>、3 条 <b>c</b>，循环分配。</div>
+                    <div class="swap-diagram" id="diagCycle"></div>
+                  </div>
+                  <div class="swap-card" id="swapRandom" role="button" tabindex="0" onclick="setSwap('random')">
+                    <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+                    <div class="sc-title">随机</div>
+                    <div class="sc-desc">每槽位<b>独立随机</b>，差异最大化。</div>
+                    <div class="swap-diagram" id="diagRandom"></div>
+                  </div>
+                </div>
+                <div class="info-strip extra" id="swapExtra">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                  <span id="swapExtraTxt">当前组：<b>a 组</b>。所有槽位将取各自编号为 a 的候选。</span>
+                  <span class="seg" id="grpPick" role="group" aria-label="固定组选择">
+                    <button class="on a" type="button" onclick="setFixedGroup('a')">a 组</button>
+                    <button class="b" type="button" onclick="setFixedGroup('b')">b 组</button>
+                    <button class="c" type="button" onclick="setFixedGroup('c')">c 组</button>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- ③ 出片比例 -->
+            <div class="panel">
+              <div class="panel-head"><span class="panel-title">③ 出片比例 <small>同比例片段才互拼</small></span></div>
+              <div class="panel-body tight">
+                <div class="ratio-line">
+                  <span class="chip chip-filter on" id="ratio916" role="button" tabindex="0" onclick="toggleRatio('9:16')">9:16 竖屏</span>
+                  <span class="chip chip-filter" id="ratio169" role="button" tabindex="0" onclick="toggleRatio('16:9')">16:9 横屏</span>
+                  <span class="chip chip-filter" id="ratio11" role="button" tabindex="0" onclick="toggleRatio('1:1')">1:1 方图</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- 右：队列 / 成片（日志已改为任务行入口） -->
+          <div class="panel task-tabs-panel">
+            <div class="tabs" role="tablist" aria-label="任务输出">
+              <button class="tab on" id="tabQ" type="button" role="tab" aria-selected="true" onclick="setTab('q')">队列 <span class="count">5</span></button>
+              <button class="tab" id="tabR" type="button" role="tab" aria-selected="false" onclick="setTab('r')">成片 <span class="count">12</span></button>
+            </div>
+            <div class="tab-pane" id="paneQ"><div class="q-list" id="taskList"></div></div>
+            <div class="tab-pane" id="paneR" style="display:none">
+              <p class="note results-note">演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶。</p>
+              <div class="result-grid" id="resultGrid"></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ============ 成片预览弹窗 ============ -->
+<div class="modal" id="preview" role="dialog" aria-modal="true" aria-label="成片预览" style="display:none">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h2>成片预览 · 七夕大促-口播种草 #001</h2>
+      <span class="badge green">出片完成</span>
+      <button class="btn btn-icon" type="button" aria-label="关闭" onclick="closePreview()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="preview-body">
+      <div class="video-area">
+        <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233a3a40'/%3E%3Cstop offset='1' stop-color='%23101014'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3Ccircle cx='160' cy='110' r='26' fill='rgba(255,255,255,.12)'/%3E%3C/svg%3E" alt=""/>
+        <button class="bigplay" type="button" title="播放（原型演示）" aria-label="播放" onclick="toast('提示','播放成品（原型演示）')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg></button>
+        <span class="v-hint">00:08 / 00:31</span>
+      </div>
+      <div class="preview-side">
+        <div class="dl">
+          <div><label>时长</label><span class="num">00:31</span></div>
+          <div><label>分辨率</label><span>1080×1920（9:16）</span></div>
+          <div><label>大小</label><span>28.4 MB</span></div>
+          <div><label>换片</label><span>固定组 a</span></div>
+          <div><label>路径</label><span class="path">output/七夕大促-口播种草/001.mp4</span></div>
+        </div>
+        <div class="row">
+          <span class="panel-title" style="font-size:var(--fs-13)">片段序列 <small>点击定位 · 播放时自动高亮</small></span>
+        </div>
+        <div class="seg-strip" id="segStrip"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <div class="left note">共 8 段 · 来自 8 个片段</div>
+      <button class="btn btn-ghost" type="button" onclick="toast('提示','打开所在文件夹（原型演示）')">打开所在文件夹</button>
+      <button class="btn btn-ghost" type="button" onclick="closePreview()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" style="display:none"><svg id="toastIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span id="toastMsg"></span></div>
+
+<!-- 应用内确认弹窗（取消任务等不可逆操作；替换浏览器原生 confirm） -->
+<div class="modal" id="confirmModal" data-confirm role="dialog" aria-modal="true" aria-label="确认操作" style="display:none">
+  <div class="modal-box small" style="width:min(440px,94vw)">
+    <div class="modal-body">
+      <div class="confirm-body">
+        <div class="confirm-icon warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg></div>
+        <div class="confirm-title" id="confirmTitle">取消任务？</div>
+        <div class="confirm-msg" id="confirmMsg"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" onclick="closeModal('confirmModal')">继续等待</button>
+      <button class="btn btn-danger-solid" id="confirmOk" type="button" onclick="confirmAccept()">取消任务</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------- 演示缩略图 ---------- */
+const THUMBS=[['#3a3a40','#101014'],['#4a4a52','#16161a'],['#56565e','#1a1a1f'],['#2e2e34','#0e0e12'],['#6a6a72','#222228'],['#44444c','#15151a'],['#52525a','#191920'],['#38383f','#111116']];
+function thumbW(c1,c2){return "data:image/svg+xml;utf8,"+encodeURIComponent(
+ '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">'+
+ '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+c1+'"/><stop offset="1" stop-color="'+c2+'"/></linearGradient></defs>'+
+ '<rect width="100%" height="100%" fill="url(#g)"/><circle cx="70" cy="55" r="14" fill="rgba(255,255,255,.12)"/></svg>');}
+
+/* ---------- 状态 ---------- */
+/* 日志里的正误符号统一用内联 SVG（不使用 ✔ / ✘ 文字符号） */
+const LOG_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+const LOG_ERR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+const FWS=[{id:1,name:'M3测试框架',meta:'6 槽位 · 16 候选',n:10},
+           {id:2,name:'演示框架-收纳盒口播',meta:'6 槽位 · 12 候选',n:10},
+           {id:3,name:'爆款复刻-促销逼单',meta:'7 槽位 · 18 候选',n:10}];
+let fwSel={1:true,2:true,3:false};
+let ratios={'9:16':true,'16:9':false,'1:1':false};
+let swapMode='fixed', fixedGrp='a';
+let tasks=[
+ {id:201,name:'爆款复刻-促销逼单 × 10 条 · 9:16',mode:'fixed',badgeNote:'a',total:10,done:10,status:'done',dur:'03:42'},
+ {id:204,name:'夏季清仓-促销逼单 × 6 条 · 9:16',mode:'random',badgeNote:'',total:6,done:4,status:'run',dur:''},
+ {id:203,name:'秋季上新-信任背书 × 8 条 · 16:9',mode:'cycle',badgeNote:'',total:8,done:0,status:'wait',dur:''},
+ {id:202,name:'M3测试框架 × 4 条 · 9:16',mode:'fixed',badgeNote:'b',total:4,done:4,status:'done',dur:'01:36'},
+ {id:205,name:'冒烟测试任务 × 6 条 · 9:16',mode:'fixed',badgeNote:'a',total:6,done:2,status:'fail',dur:'',showLog:true,
+  log:'<span class="t">[15:47:02]</span> 任务创建：冒烟测试任务 × 6 条（9:16 · 固定组 a）\n<span class="t">[15:47:05]</span> #003 渲染中：槽位「开场钩子」抽取候选 b → 口播-开场钩子B\n<span class="err">[15:47:06] '+LOG_ERR+' 渲染失败：候选 b（口播-开场钩子B）文件已失效，任务中止</span>\n<span class="warn">[15:47:06] 建议：回框架编辑器移除失效候选后重试</span>'},
+];
+let nextTaskId=300, running=false, queueTimer=null;
+
+/* ---------- 换片方式图示 ---------- */
+function diagBox(cls,txt){return '<div class="swap-box '+cls+'">'+txt+'</div>';}
+function renderDiagrams(){
+  document.getElementById('diagFixed').innerHTML=[1,2,3,4].map(()=>diagBox('letter-'+fixedGrp, fixedGrp)).join('');
+  document.getElementById('diagCycle').innerHTML=['a','b','c','a'].map(l=>diagBox('letter-'+l,l)).join('');
+  document.getElementById('diagRandom').innerHTML=[1,2,3,4].map(()=>diagBox('letter-any','?')).join('');
+}
+function setSwap(m){
+  swapMode=m;
+  ['fixed','cycle','random'].forEach(k=>document.getElementById('swap'+k[0].toUpperCase()+k.slice(1)).classList.toggle('on', k===m));
+  const grpPick=document.getElementById('grpPick');
+  const txt=document.getElementById('swapExtraTxt');
+  if(m==='fixed'){ grpPick.style.display=''; txt.innerHTML='当前组：<b>'+fixedGrp+' 组</b>。所有槽位将取各自编号为 '+fixedGrp+' 的候选，适合量产同款版本。'; }
+  if(m==='cycle'){ grpPick.style.display='none'; txt.innerHTML='第 1 条全槽位用 <b>a</b>、第 2 条用 <b>b</b>、第 3 条用 <b>c</b>，循环分配；条数多于候选组数时自动回到 a。'; }
+  if(m==='random'){ grpPick.style.display='none'; txt.innerHTML='每条每个槽位<b>独立随机</b>抽取且互不相同，产出差异最大化。'; }
+  updateCfgSummary();
+}
+function setFixedGroup(g){
+  fixedGrp=g;
+  document.querySelectorAll('#grpPick button').forEach(b=>b.classList.toggle('on', b.classList.contains(g)));
+  setSwap('fixed'); renderDiagrams();
+}
+
+/* ---------- 框架选择 ---------- */
+function renderFw(){
+  document.getElementById('fwList').innerHTML=FWS.map(f=>
+    '<div class="check-row'+(fwSel[f.id]?' on':'')+'" id="fw'+f.id+'">'+
+    '<label class="check"><input type="checkbox"'+(fwSel[f.id]?' checked':'')+' onchange="toggleFw('+f.id+')"/><span class="box"></span></label>'+
+    '<div class="fw-main"><div class="fw-name">'+f.name+'</div><div class="fw-meta">'+f.meta+'</div></div>'+
+    '<span class="stepper"><button type="button" aria-label="减少 1 条" onclick="step('+f.id+',-1)">−</button><input id="n'+f.id+'" value="'+f.n+'" aria-label="出片条数" onchange="setN('+f.id+',this.value)"/><button type="button" aria-label="增加 1 条" onclick="step('+f.id+',1)">＋</button></span>'+
+    '<span class="note" style="width:20px;text-align:right">条</span></div>').join('');
+  updateSum();
+}
+function toggleFw(id){ fwSel[id]=!fwSel[id]; renderFw(); }
+function step(id,d){ const f=FWS.find(x=>x.id===id); f.n=Math.min(100,Math.max(1,f.n+d)); renderFw(); }
+function setN(id,v){ const f=FWS.find(x=>x.id===id); const n=parseInt(v)||1; f.n=Math.min(100,Math.max(1,n)); renderFw(); }
+function updateSum(){
+  let sum=0; FWS.forEach(f=>{ if(fwSel[f.id]) sum+=f.n; });
+  const over=sum>100;
+  document.getElementById('sumTxt').textContent='合计 '+sum+' / 100 条';
+  document.getElementById('sumTxt').className='txt'+(over?' over':'');
+  document.getElementById('sumBar').style.width=Math.min(100,sum)+'%';
+  document.getElementById('sumBar').parentElement.className='progress'+(over?' fail':'');
+  document.getElementById('sumNote').innerHTML=over
+    ? '<span style="color:var(--text-1);font-weight:600">⚠ 已超过单任务上限 100 条，请减少分配条数或分批出片。</span>'
+    : '每个框架将生成一个渲染任务，单任务合计不超过 100 条。';
+  document.getElementById('startHint').innerHTML='预计产出 <b class="num">'+sum+'</b> 条 · <span id="cfgSummary"></span>';
+  updateCfgSummary();
+}
+function updateCfgSummary(){
+  let sum=0, cnt=0; FWS.forEach(f=>{ if(fwSel[f.id]){ sum+=f.n; cnt++; } });
+  const names={'9:16':'9:16','16:9':'16:9','1:1':'1:1'};
+  const rl=Object.keys(ratios).filter(k=>ratios[k]).map(k=>names[k]).join('/')||'未选比例';
+  const el=document.getElementById('cfgSummary');
+  if(el) el.textContent=cnt+' 个框架 · '+(swapMode==='fixed'?('固定组 '+fixedGrp):(swapMode==='cycle'?'轮换':'随机'))+' · '+rl;
+}
+function toggleRatio(r){ ratios[r]=!ratios[r]; renderRatio(); }
+function renderRatio(){
+  const map={'9:16':'ratio916','16:9':'ratio169','1:1':'ratio11'};
+  ['9:16','16:9','1:1'].forEach(r=>document.getElementById(map[r]).classList.toggle('on', ratios[r]));
+  const names={'9:16':'9:16 竖屏','16:9':'16:9 横屏','1:1':'1:1 方图'};
+  const sel=Object.keys(ratios).filter(k=>ratios[k]).map(k=>names[k]).join('、')||'（未选择）';
+  updateCfgSummary();
+}
+function resetConfig(){ fwSel={1:false,2:false,3:false}; FWS.forEach(f=>f.n=10); renderFw(); toast('提示','已清空任务配置'); }
+
+/* ---------- 任务 ---------- */
+const MODE_NAME={fixed:'固定组',cycle:'轮换',random:'随机'};
+function renderTasks(){
+  const el=document.getElementById('taskList');
+  el.innerHTML=tasks.map(t=>{
+    const st = t.status==='run' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>'
+      : t.status==='done' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 5-6"/></svg>'
+      : t.status==='wait' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>';
+    const badge = t.status==='run' ? '<span class="badge blue pulse"><span class="dot"></span>出片中</span>'
+      : t.status==='done' ? '<span class="badge green">已出片</span>'
+      : t.status==='wait' ? '<span class="badge amber"><span class="dot"></span>排队中</span>'
+      : '<span class="badge red">失败</span>';
+    const pct=Math.round(t.done/t.total*100);
+    const actions = t.status==='run' ? '<button class="btn btn-sm btn-ghost" type="button" onclick="toast(\'提示\',\'已暂停（原型演示）\')">暂停</button>'
+      : t.status==='done' ? (t.mode==='fixed' ? '<button class="btn btn-sm btn-ghost" type="button" onclick="openRegroup('+t.id+')">换组再出</button>' : '')+'<button class="btn btn-sm btn-ghost" type="button" onclick="setTab(\'r\')">查看成片</button>'
+      : t.status==='wait' ? '<button class="btn btn-sm btn-danger" type="button" onclick="cancelTask('+t.id+')">取消</button>'
+      : '<button class="btn btn-sm btn-ghost" type="button" onclick="toast(\'提示\',\'已重新入队（原型演示）\')">重试</button>';
+    const prog = t.status==='wait'
+      ? '<div class="progress"><div class="fill" style="width:0%"></div></div><span class="txt">等待前序任务完成…</span>'
+      : t.status==='fail'
+      ? '<div class="progress fail"><div class="fill" style="width:'+pct+'%"></div></div><span class="txt" style="color:var(--text-1);font-weight:600">'+t.done+'/'+t.total+'</span>'
+      : '<div class="progress '+(t.status==='done'?'done':'running')+'"><div class="fill" style="width:'+pct+'%"></div></div><span class="txt">'+t.done+'/'+t.total+(t.dur?' · '+t.dur:'')+'</span>';
+    let html='<div class="q-row'+(t.status==='fail'?' fail':'')+'"><span class="q-ic'+(t.status==='run'?' run':t.status==='fail'?' err':'')+'">'+st+'</span>'+
+      '<div class="q-main"><div class="q-name">'+t.name+'</div>'+
+      '<div class="q-meta">'+badge+'<span>换片：'+MODE_NAME[t.mode]+(t.badgeNote?' '+t.badgeNote:'')+'</span></div>'+
+      '<div class="q-prog">'+prog+'</div></div>'+
+      '<div class="q-actions">'+actions+'<button class="btn btn-icon" type="button" title="查看日志" aria-label="查看日志" onclick="toggleLog('+t.id+')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></button></div></div>';
+    if(t.showLog) html+='<div class="q-log"><div class="log-pane">'+t.log+'</div><div class="row mt2" style="justify-content:flex-end;gap:6px"><button class="btn btn-sm btn-ghost" type="button" onclick="toast(\'提示\',\'打开框架编辑器定位失效候选（原型演示）\')">去框架编辑器修复</button><button class="btn btn-sm btn-ghost" type="button" onclick="toggleLog('+t.id+')">收起日志</button></div></div>';
+    if(t.showRegroup) html+='<div class="q-log"><div class="info-strip">'+
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>'+
+      '<span>换组再出：以相同框架与条数、改用所选组再渲染 <b>'+t.total+'</b> 条（原任务不动）。</span>'+
+      '<span class="seg" style="margin-left:auto"><button class="a on" type="button" onclick="regroup('+t.id+',\'a\')">a 组</button><button class="b" type="button" onclick="regroup('+t.id+',\'b\')">b 组</button><button class="c" type="button" onclick="regroup('+t.id+',\'c\')">c 组</button></span></div></div>';
+    return html;
+  }).join('') || '<div class="empty"><div class="t">还没有任务</div><div class="d">在左侧配置框架、换片方式与比例，点「开始出片」。</div></div>';
+}
+function toggleLog(id){ const t=tasks.find(x=>x.id===id); t.showLog=!t.showLog; renderTasks(); }
+function openRegroup(id){ const t=tasks.find(x=>x.id===id); t.showRegroup=!t.showRegroup; renderTasks(); }
+function regroup(id,g){
+  const t=tasks.find(x=>x.id===id);
+  const base=t.name.split(' × ')[0];
+  tasks.unshift({id:nextTaskId++, name:base+' × '+t.total+' 条 · '+g+' 组', mode:'fixed', badgeNote:g, total:t.total, done:0, status:'wait', dur:'', showLog:false, showRegroup:false,
+    log:'<span class="t">[刚刚]</span> 任务创建（换组再出）：'+base+' × '+t.total+' 条（固定组 '+g+'）\n'});
+  t.showRegroup=false; renderTasks(); runQueue();
+  toast('ok','已按 '+g+' 组创建新任务，进入队列');
+}
+function cancelTask(id){
+  const t = tasks.find(x=>x.id===id); if(!t) return;
+  askConfirm({
+    title:'取消任务？',
+    msg:'将取消 <b>「'+t.name+'」</b> 的排队任务；已渲染完成的成品不受影响，取消后该任务不会出现在成片里。',
+    ok:'取消任务',
+    onOk(){ tasks = tasks.filter(x=>x.id!==id); renderTasks(); toast('ok','任务已取消'); }
+  });
+}
+
+/* ---------- 应用内确认弹窗 ---------- */
+let confirmCb = null;
+function askConfirm(o){
+  document.getElementById('confirmTitle').textContent = o.title || '确认操作';
+  document.getElementById('confirmMsg').innerHTML = o.msg || '';
+  const ok = document.getElementById('confirmOk');
+  ok.textContent = o.ok || '确认';
+  ok.className = 'btn ' + (o.danger === false ? 'btn-primary' : 'btn-danger-solid');
+  confirmCb = o.onOk || null;
+  openModal('confirmModal');
+}
+function confirmAccept(){
+  const cb = confirmCb; confirmCb = null;
+  closeModal('confirmModal');
+  if(cb) cb();
+}
+function topModal(){
+  const all = [...document.querySelectorAll('.modal')].filter(m=>m.style.display!=='none');
+  return all[all.length-1] || null;
+}
+function openModal(id){
+  const m = document.getElementById(id); if(!m) return;
+  m.style.display = 'flex';
+  const f = m.querySelector('[data-autofocus]') || m.querySelector('button.btn-primary,button.btn-danger-solid,input,button');
+  if(f) setTimeout(()=>f.focus(), 30);
+}
+function closeModal(id){ const m = document.getElementById(id); if(m) m.style.display='none'; }
+document.addEventListener('keydown', e=>{
+  const m = topModal(); if(!m) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeModal(m.id); return; }
+  if(e.key!=='Tab') return;
+  const items = [...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+    .filter(x=>!x.disabled && x.offsetParent!==null);
+  if(!items.length) return;
+  const first = items[0], last = items[items.length-1];
+  if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+});
+document.addEventListener('click', e=>{
+  if(!e.target.classList || !e.target.classList.contains('modal')) return;
+  if(e.target.hasAttribute('data-confirm')) return;    // 确认类：点遮罩不关闭
+  closeModal(e.target.id);
+});
+
+/* ---------- tabs ---------- */
+function setTab(k){
+  ['q','r'].forEach(x=>{
+    const tab=document.getElementById('tab'+x.toUpperCase());
+    tab.classList.toggle('on',x===k); tab.setAttribute('aria-selected', x===k ? 'true':'false');
+  });
+  document.getElementById('paneQ').style.display=k==='q'?'':'none';
+  document.getElementById('paneR').style.display=k==='r'?'':'none';
+  if(k==='r') renderResults();
+}
+function renderResults(){
+  const g=document.getElementById('resultGrid');
+  const names=['七夕大促-口播种草 #001','七夕大促-口播种草 #002','爆款复刻-促销逼单 #001','爆款复刻-促销逼单 #002','爆款复刻-促销逼单 #003','秋季上新-信任背书 #001','秋季上新-信任背书 #002','爆款复刻-促销逼单 #004','七夕大促-口播种草 #003','爆款复刻-促销逼单 #005','爆款复刻-促销逼单 #006','秋季上新-信任背书 #003'];
+  g.innerHTML=names.map((n,i)=>{
+    const [c1,c2]=THUMBS[i%THUMBS.length];
+    return '<div class="r-card" onclick="openPreview()"><div class="thumb"><img src="'+thumbW(c1,c2)+'" alt=""/><span class="dur" style="position:absolute;right:6px;bottom:6px;background:var(--media-bg);padding:1px 6px;border-radius:var(--r-1);font:var(--fs-11) var(--font-num);color:var(--on-black)">00:3'+(i%10)+'</span></div>'+
+    '<div class="r-info"><div class="r-name">'+n+'</div><div class="r-meta"><span class="dur">9:16 · '+(18+i)+' MB</span><span class="badge green">已出片</span></div></div></div>';
+  }).join('');
+}
+
+/* ---------- 开始出片（模拟） ---------- */
+function startTask(){
+  const sel=FWS.filter(f=>fwSel[f.id]); let sum=0; sel.forEach(f=>sum+=f.n);
+  if(!sel.length) return toast('错误','请先勾选至少一个框架');
+  if(sum>100) return toast('错误','合计超过 100 条，请减少分配');
+  const ratioList=Object.keys(ratios).filter(k=>ratios[k]).join('/')||'9:16';
+  sel.forEach(f=>{
+    tasks.unshift({id:nextTaskId++, name:f.name+' × '+f.n+' 条 · '+ratioList, mode:swapMode, badgeNote:swapMode==='fixed'?fixedGrp+' 组':'', total:f.n, done:0, status:'wait', dur:'', showLog:false,
+      log:'<span class="t">[刚刚]</span> 任务创建：'+f.name+' × '+f.n+' 条（'+ratioList+' · '+MODE_NAME[swapMode]+'）\n'});
+  });
+  renderTasks(); setTab('q');
+  runQueue();
+  toast('ok','已创建 '+sel.length+' 个任务，进入渲染队列');
+}
+function runQueue(){
+  const t=tasks.find(x=>x.status==='run'); if(t) return;
+  const w=tasks.find(x=>x.status==='wait'); if(!w) return;
+  w.status='run';
+  w.log+='<span class="t">[刚刚]</span> 开始渲染：'+(MODE_NAME[w.mode]+(w.badgeNote?' '+w.badgeNote:''))+'\n';
+  renderTasks();
+  clearInterval(queueTimer);
+  queueTimer=setInterval(()=>{
+    w.done++;
+    if(w.done>=w.total){
+      clearInterval(queueTimer); w.status='done'; w.dur='0'+((w.total*4)%10)+':2'+((w.total*3)%10);
+      w.log+='<span class="t">[刚刚]</span> #'+String(w.done).padStart(3,'0')+' 渲染完成，任务结束 <span class="ok">'+LOG_OK+' 共 '+w.total+' 条</span>';
+      toast('ok','任务完成：'+w.name);
+      renderTasks();
+      runQueue();
+      return;
+    }
+    renderTasks();
+  }, 1200);
+}
+
+/* ---------- 成片预览（播放自动高亮：原型以定时器模拟 timeupdate） ---------- */
+let segTimer=null, segIdx=1, SEG_COUNT=0;
+function openPreview(){
+  openModal('preview');
+  const SEGS=[['开场钩子','a','口播-开场钩子A','00:00 ~ 00:04'],['产品特写','a','特写-旋转展示A','00:04 ~ 00:09'],['信任背书','a','背书-销量截图A','00:09 ~ 00:13'],['促销信息','a','促销-价格弹窗A','00:13 ~ 00:17'],['产品特写','b','特写-功能演示B','00:17 ~ 00:21'],['信任背书','b','背书-好评截图B','00:21 ~ 00:24'],['促销信息','b','促销-限时倒计时B','00:24 ~ 00:28'],['行动号召','a','CTA-立即下单A','00:28 ~ 00:31']];
+  SEG_COUNT=SEGS.length;
+  document.getElementById('segStrip').innerHTML=SEGS.map((s,i)=>{
+    const [c1,c2]=THUMBS[i%THUMBS.length];
+    return '<div class="seg-item" onclick="seekSeg(this)">'+
+    '<span class="gletter '+s[1]+'">'+s[1]+'</span>'+
+    '<div class="si-thumb"><img src="'+thumbW(c1,c2)+'" alt=""/></div>'+
+    '<div class="si-main"><div class="t"><b>'+s[0]+'</b> · '+s[2]+'</div><div class="m">来自 素材库 · 片段</div></div>'+
+    '<span class="si-tc">'+s[3]+'</span></div>';
+  }).join('');
+  segIdx=1; applySeg();
+  clearInterval(segTimer);
+  segTimer=setInterval(()=>{ segIdx=(segIdx+1)%SEG_COUNT; applySeg(); },900);
+}
+function applySeg(){
+  const items=document.querySelectorAll('#segStrip .seg-item');
+  items.forEach((x,i)=>x.classList.toggle('on', i===segIdx));
+  const cur=items[segIdx];
+  if(cur) document.querySelector('.v-hint').textContent=cur.querySelector('.si-tc').textContent.split(' ~ ')[0]+' / 00:31';
+}
+function seekSeg(el){
+  const items=[...document.querySelectorAll('#segStrip .seg-item')];
+  segIdx=items.indexOf(el);
+  clearInterval(segTimer);
+  applySeg();
+  segTimer=setInterval(()=>{ segIdx=(segIdx+1)%SEG_COUNT; applySeg(); },900);
+}
+function closePreview(){ closeModal('preview'); clearInterval(segTimer); }
+
+/* ---------- Toast ---------- */
+let toastTimer=null;
+function toast(type,msg){
+  const t=document.getElementById('toast');
+  document.getElementById('toastMsg').textContent=msg;
+  document.getElementById('toastIcon').innerHTML = type==='ok' ? '<path d="M20 6L9 17l-5-5"/>'
+    : type==='错误' ? '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>'
+    : '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>';
+  t.className='toast '+(type==='ok'?'ok':type==='错误'?'err':'info');
+  t.style.display='flex';
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ t.style.display='none'; }, 3400);
+}
+
+renderDiagrams(); renderFw(); renderTasks(); setSwap('fixed'); renderRatio();
+</script>
+</body>
+</html>

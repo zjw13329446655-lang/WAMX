@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 分组 Tab 胶囊滑动动效 · 方案样张（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     21 · 分组 Tab 胶囊滑动动效（非产品界面）
+     方案 B（分组 Tab 筛选）已采纳；本页只对比 tab 切换的动效。
+     A 复用全站分段控件 .seg / .seg-pill（v4.3 iOS 滑块）
+     B 胶囊滑动 + 移动中拉长（任务 tab 黑条同源）
+     C 无滑动，仅填充切换（当前样张 20 的静态形态）
+     ============================================================ */
+  :root { --doc-w: 1180px; }
+  body { margin:0; padding:32px 32px 80px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:var(--s-4); margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:var(--s-3) var(--s-4); }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  .sec { margin-top:34px; }
+  .vhead { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; flex-wrap:wrap; padding-top:18px; border-top:1px solid var(--line-1); }
+  .vhead h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .vhead .d { color:var(--text-2); font-size:var(--fs-12); }
+  .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); white-space:nowrap; }
+  .tag.rec { background:var(--text-1); color:var(--bg-1); border-color:var(--text-1); }
+  .tag.ghost { border-style:dashed; color:var(--text-2); }
+
+  .notes { margin:12px 0 0; padding:0; list-style:none; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .notes li { position:relative; margin:4px 0; padding-left:12px; }
+  .notes li::before { content:""; position:absolute; left:0; top:8px; width:5px; height:5px; border-radius:50%; background:var(--text-3); }
+  .notes b { color:var(--text-1); font-weight:600; }
+  .notes code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  /* 全局控制条 */
+  .ctrl { display:flex; align-items:center; gap:12px; flex-wrap:wrap; border:1px solid var(--line-1); background:var(--bg-1); border-radius:var(--r-3); padding:10px 14px; margin:14px 0 6px; }
+  .ctrl .lbl { font-size:var(--fs-12); color:var(--text-2); }
+  .ctrl .seg button { min-width:52px; justify-content:center; }
+  .ctrl .switch { flex:none; }
+
+  /* 演示卡 */
+  .demo { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); margin:14px 0; overflow:hidden; }
+  .demo-bar { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:11px 14px; border-bottom:1px solid var(--line-1); background:var(--bg-0); }
+  .demo-bar b { font-size:var(--fs-13); font-weight:600; }
+  .demo-bar .d { color:var(--text-2); font-size:var(--fs-12); }
+  .demo-bar .sp { flex:1; }
+  .surface { background:var(--paper-bg); padding:20px; }
+
+  /* ----------------------------------------------
+     分组 tab：A/B 用分段控件胶囊；C 用填充切换
+     结构与真实应用一致：.seg > .seg-pill + buttons
+     ---------------------------------------------- */
+  .gtabs { display:inline-flex; position:relative; padding:3px; gap:3px; background:var(--accent-bg); border:1px solid var(--line-1); border-radius:var(--r-pill); }
+  .gtabs button {
+    position:relative; z-index:2; display:inline-flex; align-items:center; gap:6px;
+    height:26px; padding:0 12px; border:0; border-radius:var(--r-pill);
+    background:transparent; color:var(--text-1); font:500 var(--fs-12)/1 var(--font-ui);
+    cursor:pointer; white-space:nowrap; transition:color var(--t-fast);
+  }
+  .gtabs button:hover { background:var(--accent-bg); }
+  .gtabs button.on { background:transparent; color:var(--on-black); }
+  .gtabs button.on:hover { background:transparent; }
+  .gtabs button:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
+  .gtabs .n { font:var(--fs-11) var(--font-num); font-variant-numeric:tabular-nums; opacity:.85; }
+  .gtabs .seg-pill {
+    position:absolute; left:0; top:0; z-index:1; border-radius:var(--r-pill);
+    background:var(--btn-black); box-shadow:0 2px 8px rgba(0,0,0,.18); pointer-events:none;
+  }
+  /* C：无滑动，选中直接填充 */
+  .gtabs.plain button.on { background:var(--btn-black); color:var(--on-black); }
+  .gtabs.plain button.on:hover { background:var(--btn-black); }
+
+  .panel { margin-top:18px; min-height:292px; transition:opacity var(--t-fast); }
+  .panel.fadein { animation:panelIn var(--t-fast) var(--ease-brand); }
+  @keyframes panelIn { from { opacity:0; } to { opacity:1; } }
+  .demo.rm .panel.fadein { animation:none; }
+  .demo.rm .seg-pill { transition:none !important; }
+
+  /* 候选卡（演示用，尺寸与真实应用一致 140 / 9:16） */
+  .mgrid { display:flex; flex-wrap:wrap; gap:var(--s-4); align-content:flex-start; }
+  .mcard { width:140px; }
+  .mcard .cv { position:relative; aspect-ratio:9/16; background:var(--media-bg); border:1px solid var(--line-1); border-radius:var(--r-3); overflow:hidden; }
+  .mcard .thumb { position:absolute; inset:0; aspect-ratio:auto; display:grid; place-items:center; background:var(--bg-3); color:var(--text-2); font-size:var(--fs-11); }
+  .mcard .dur { position:absolute; right:5px; bottom:5px; background:rgba(0,0,0,.65); color:#fff; padding:1px 7px; border-radius:var(--r-pill); font:10px var(--font-num); }
+  .mcard .name { margin-top:7px; font-size:12px; color:var(--text-2); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .empty-tab { display:flex; align-items:center; justify-content:center; min-height:292px; color:var(--text-2); font-size:var(--fs-12); }
+
+  .spec-line { padding:10px 14px; border-top:1px solid var(--line-1); background:var(--bg-0); color:var(--text-2); font:var(--fs-11) var(--font-num); display:flex; gap:14px; flex-wrap:wrap; }
+  .spec-line b { color:var(--text-1); font-weight:600; }
+
+  .cmp { width:100%; margin:20px 0 8px; border-collapse:collapse; font-size:var(--fs-12); }
+  .cmp th, .cmp td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line-1); vertical-align:top; }
+  .cmp th { color:var(--text-2); font-weight:500; font-size:var(--fs-11); letter-spacing:.04em; }
+  .cmp td:first-child { font-weight:600; }
+  .cmp tr.rec td { background:var(--accent-bg); }
+  .cmp .muted { color:var(--text-2); }
+  .cmp code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  .rulebox { border:1px dashed var(--line-3); border-radius:var(--r-3); padding:14px 16px; margin:12px 0 4px; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .rulebox b { color:var(--text-1); font-weight:600; }
+
+  .foot { margin-top:30px; padding-top:14px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .foot b { color:var(--text-1); }
+  .foot code { font:var(--fs-11) var(--font-num); color:var(--text-1); background:var(--accent-bg); border-radius:4px; padding:1px 5px; }
+
+  @media (max-width: 980px) { .intro { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>分组 Tab · 胶囊滑动动效</h1>
+    <p>设计样张 · 非产品界面 · 方案 A 已采纳（v4.47 落地）· 对应 DESIGN.md v4.47 ↔ 设计系统 v8.6 · 2026-12-09</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>背景</b><span>框架库候选分组已确定走方案 B（分组 Tab 筛选：未分配 / a 组 / b 组 / c 组）。tab 切换时按钮要怎么动，产品要 iOS 那种「胶囊滑动」。</span></div>
+    <div class="box"><b>参照</b><span>全站分段控件（素材库导入类型、设置主题、换片方式、固定组）在 v4.3 起就是单条黑色胶囊滑动；组 Tab 可以直接复用，不需要新造动效。</span></div>
+    <div class="box"><b>本页范围</b><span>A iOS 胶囊滑动（推荐，复用 .seg）、B 胶囊 + 移动中拉长（任务 tab 黑条同源）、C 无滑动（当前样张静态）；可调速度、可模拟减少动效。</span></div>
+  </div>
+
+  <!-- 全局控制 -->
+  <div class="ctrl">
+    <span class="lbl">播放速度</span>
+    <span class="seg" role="group" aria-label="播放速度" id="speedSeg">
+      <button type="button" class="on" data-speed="1">×1</button>
+      <button type="button" data-speed="0.5">×0.5</button>
+      <button type="button" data-speed="0.25">×0.25</button>
+    </span>
+    <span style="flex:1"></span>
+    <label class="switch" title="模拟系统减少动效">
+      <input type="checkbox" id="rmToggle">
+      <span class="track"></span><span class="knob"></span>
+    </label>
+    <span class="lbl">模拟减少动效</span>
+  </div>
+
+  <!-- ================= A ================= -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag rec">A</span>
+      <h2>iOS 胶囊滑动（推荐）</h2>
+      <span class="d">黑色胶囊在 tab 间滑动，360ms 弹簧；点击 tab 试试</span>
+    </div>
+
+    <div class="demo" data-variant="a">
+      <div class="demo-bar"><span class="tag">A</span><b>胶囊滑动</b><span class="d">复用全站分段控件 .seg / .seg-pill</span><span class="sp"></span><button class="btn btn-sm btn-ghost" data-replay>重播</button></div>
+      <div class="surface">
+        <div class="gtabs" role="tablist" aria-label="候选分组（A 胶囊滑动）">
+          <button type="button" role="tab" class="on" aria-selected="true" data-i="0">未分配<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="1">a 组<span class="n">3</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="2">b 组<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="3">c 组<span class="n">0</span></button>
+        </div>
+        <div class="panel" role="tabpanel"></div>
+      </div>
+      <div class="spec-line"><span>时长 <b>360ms</b></span><span>曲线 <b>cubic-bezier(.34,1.56,.64,1)</b>（--ease-spring）</span><span>只动 <b>transform / width</b></span><span>文字色 <b>160ms</b></span></div>
+    </div>
+
+    <ul class="notes">
+      <li><b>手感</b>：胶囊从旧 tab 滑向新 tab，轻微过冲后回弹（iOS 分段控件的典型反馈）；不拉长、不缩放。</li>
+      <li><b>为什么推荐</b>：全站已经有这套滑动（导入类型 / 设置主题 / 换片方式 / 固定组 a-b-c），组 Tab 用同款最省、也最统一；实现上直接复用 <code>.seg</code> 与 <code>initSegs()</code>，不新增动效代码。</li>
+    </ul>
+  </section>
+
+  <!-- ================= B ================= -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">B</span>
+      <h2>胶囊滑动 + 移动中拉长</h2>
+      <span class="d">240ms，移动中横向 +8px、到位收回；任务页 tab 黑条同源</span>
+    </div>
+
+    <div class="demo" data-variant="b">
+      <div class="demo-bar"><span class="tag">B</span><b>滑 + 拉长</b><span class="d">与任务页「队列 / 成片」黑条同一套</span><span class="sp"></span><button class="btn btn-sm btn-ghost" data-replay>重播</button></div>
+      <div class="surface">
+        <div class="gtabs" role="tablist" aria-label="候选分组（B 滑动拉长）">
+          <button type="button" role="tab" class="on" aria-selected="true" data-i="0">未分配<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="1">a 组<span class="n">3</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="2">b 组<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="3">c 组<span class="n">0</span></button>
+        </div>
+        <div class="panel" role="tabpanel"></div>
+      </div>
+      <div class="spec-line"><span>时长 <b>240ms</b></span><span>曲线 <b>cubic-bezier(.34,1.2,.64,1)</b></span><span>移动中 <b>宽度 +8 / 前移 4</b></span><span>到位收回</span></div>
+    </div>
+
+    <ul class="notes">
+      <li>比 A 更「有设计感」，和任务页 tab 语言一致；但组 Tab 更接近分段控件（多次快速切换），拉长会显得略重。</li>
+    </ul>
+  </section>
+
+  <!-- ================= C ================= -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag">C</span>
+      <h2>无滑动 · 仅填充切换（对照）</h2>
+      <span class="d">当前样张 20 的静态形态：点哪个哪个变黑</span>
+    </div>
+
+    <div class="demo" data-variant="c">
+      <div class="demo-bar"><span class="tag">C</span><b>直接填充</b><span class="d">没有位移，按钮淡变 160ms</span><span class="sp"></span><button class="btn btn-sm btn-ghost" data-replay>重播</button></div>
+      <div class="surface">
+        <div class="gtabs plain" role="tablist" aria-label="候选分组（C 无滑动）">
+          <button type="button" role="tab" class="on" aria-selected="true" data-i="0">未分配<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="1">a 组<span class="n">3</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="2">b 组<span class="n">2</span></button>
+          <button type="button" role="tab" aria-selected="false" data-i="3">c 组<span class="n">0</span></button>
+        </div>
+        <div class="panel" role="tabpanel"></div>
+      </div>
+      <div class="spec-line"><span>时长 <b>160ms</b></span><span>属性 <b>背景 / 文字色</b></span><span>无位移</span></div>
+    </div>
+
+    <ul class="notes">
+      <li>最省、最不会出错，但也最「网页」；与全站已有的 iOS 滑块语言不统一。</li>
+    </ul>
+  </section>
+
+  <!-- ================= 对比 ================= -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">对比</span>
+      <h2>三案取舍</h2>
+      <span class="d">组 Tab 属于高频轻交互，建议轻、快、与全站同源</span>
+    </div>
+    <table class="cmp">
+      <thead><tr><th>方案</th><th>手感</th><th>与全站一致性</th><th>实现成本</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr class="rec"><td>A 胶囊滑动（360ms 弹簧）</td><td>iOS 分段控件手感，轻</td><td class="num">分段控件同款（v4.3）</td><td class="num">复用 .seg/.seg-pill，0 新动效</td><td><b>已采纳</b></td></tr>
+        <tr><td>B 胶囊 + 拉长（240ms）</td><td>更有存在感，略重</td><td class="muted">任务 tab 黑条同源</td><td>需两段 JS（先拉长后收回）</td><td class="muted">备选</td></tr>
+        <tr><td>C 无滑动</td><td class="muted">直接、略生硬</td><td class="muted">与全站语言不一致</td><td>无</td><td class="muted">仅对照</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ================= 规格 ================= -->
+  <section class="sec">
+    <div class="vhead">
+      <span class="tag ghost">规格</span>
+      <h2>结构、动效与实现约定</h2>
+      <span class="d">A 全部走现有 token，不新增值</span>
+    </div>
+
+    <div class="rulebox"><b>组件</b>：分组 Tab 复用分段控件形态——轨道 <code>--accent-bg</code> + 1px <code>--line-1</code>、圆角 <code>--r-pill</code>、内边距 3、按钮高 26；选中胶囊 <code>--btn-black</code>（深色主题反白）+ 文字 <code>--on-black</code>；未选中文字 <code>--text-1</code>（v4.44 对比度），计数 11px <code>tnum</code>。放在内容纸顶部、候选网格上方，不占页头工具行。</div>
+    <div class="rulebox"><b>动效（A）</b>：<code>transform</code> + <code>width</code>，360ms <code>cubic-bezier(.34,1.56,.64,1)</code>（现有 <code>--t-seg</code> / <code>--ease-spring</code>）；文字颜色 160ms 过渡；不做缩放、不做下划线。</div>
+    <div class="rulebox"><b>内容切换</b>：面板 160ms 只动透明度淡入；<b>不重播候选卡的交错入场</b>（否则每切一次 tab 都闪一下）。切 tab 后滚动位置保持。</div>
+    <div class="rulebox"><b>减少动效</b>：系统 <code>prefers-reduced-motion</code> 或设置里的「减少动效」→ 胶囊瞬时落位、面板不淡入（本页右上开关可模拟）。</div>
+    <div class="rulebox"><b>语义与键盘</b>：<code>role="tablist" / role="tab" / role="tabpanel"</code> + <code>aria-selected</code>；左右方向键与 Home/End 切换（自动激活），Tab 移出；焦点环沿用全局 2px。</div>
+    <div class="rulebox"><b>实现（最小改动）</b>：把组 Tab 写成 <code>&lt;span class="seg" role="tablist"&gt;</code> + 按钮 <code>.on</code>，应用现有的 <code>initSegs()</code> 会自动插入 <code>.seg-pill</code> 并按按钮位置定位（MutationObserver 监听 class 变化）——A 案不需要新写动效代码；内容区按当前 tab 过滤 <code>fwSlot.candidates</code> 即可。</div>
+
+    <ul class="notes">
+      <li><b>与 B1 联动</b>：四个 tab 始终显示（计数可为 0），未分配不隐藏，避免 tab 位置跳动；混入「未分配」计数。</li>
+      <li><b>空 tab</b>：面板内给一行空态文案（如「该分组暂无候选」），不新增控件。</li>
+      <li><b>不做</b>：滑过时缩放弹跳、彩色发光、下划线滑动（会和分段控件语言打架）。</li>
+    </ul>
+  </section>
+
+  <div class="foot">
+    <p><b>样张状态</b>：方案 A 已采纳（v4.47 落地真实应用）。本页可直接点 tab 看动效；上方可调 ×0.25 / ×0.5 慢放，或打开「模拟减少动效」看降级。</p>
+    <p>已与 v4.47 候选分组一起落地：<code>candidates.letter</code> 允许空串 → 内容区分组 Tab 过滤 → 复用 <code>.seg</code> 动效 → DESIGN v4.47 回写（见 <code>work/audit/v4.47-cand-group-report.md</code>）。</p>
+  </div>
+
+</div>
+
+<script>
+  var TABS = [
+    { label: '未分配', cards: [
+      { name: 'sample_source #000', scene: '场景 A · 钩子' },
+      { name: 'sample_source #001', scene: '场景 B · 卖点' }
+    ]},
+    { label: 'a 组', cards: [
+      { name: 'sample_source #002', scene: '场景 C · 促销' },
+      { name: 'sA', scene: '场景 A · 钩子' },
+      { name: 'sC', scene: '场景 C · 促销' }
+    ]},
+    { label: 'b 组', cards: [
+      { name: 'sample_source #001', scene: '场景 B · 卖点' },
+      { name: 'sample_source #000', scene: '场景 A · 钩子' }
+    ]},
+    { label: 'c 组', cards: [] }
+  ];
+
+  var SPEED = 1, RM = false;
+
+  function cardHtml(c) {
+    return '<div class="mcard"><div class="cv"><div class="thumb">' + c.scene + '</div><span class="dur">0:06</span></div>' +
+      '<div class="name" title="' + c.name + '">' + c.name + '</div></div>';
+  }
+
+  function initDemo(root) {
+    var variant = root.dataset.variant;
+    var tabs = [].slice.call(root.querySelectorAll('.gtabs button'));
+    var panel = root.querySelector('.panel');
+    var track = root.querySelector('.gtabs');
+    var pill = null;
+    var idx = 0, replayTimer = null;
+
+    if (variant !== 'c') {
+      pill = document.createElement('span');
+      pill.className = 'seg-pill';
+      track.appendChild(pill);
+    }
+
+    function renderPanel(i, animate) {
+      var cards = TABS[i].cards;
+      panel.innerHTML = cards.length
+        ? '<div class="mgrid">' + cards.map(cardHtml).join('') + '</div>'
+        : '<div class="empty-tab">该分组暂无候选</div>';
+      panel.classList.remove('fadein');
+      if (animate && !RM) {
+        void panel.offsetWidth;
+        panel.classList.add('fadein');
+      }
+    }
+
+    function place(i) {
+      if (!pill) return;
+      var b = tabs[i];
+      pill.style.transition = 'none';
+      pill.style.transform = 'translate(' + b.offsetLeft + 'px,' + b.offsetTop + 'px)';
+      pill.style.width = b.offsetWidth + 'px';
+      pill.style.height = b.offsetHeight + 'px';
+      void pill.offsetWidth;
+      pill.style.transition = '';
+    }
+
+    function select(i, animate) {
+      idx = i;
+      tabs.forEach(function (b, k) {
+        b.classList.toggle('on', k === i);
+        b.setAttribute('aria-selected', k === i ? 'true' : 'false');
+        b.tabIndex = k === i ? 0 : -1;
+      });
+      var b = tabs[i];
+      if (!pill) {
+        renderPanel(i, animate);
+        return;
+      }
+      var dur = (variant === 'b' ? 240 : 360) * SPEED;
+      if (!animate || RM) {
+        place(i);
+        renderPanel(i, false);
+        return;
+      }
+      var x = b.offsetLeft, y = b.offsetTop, w = b.offsetWidth;
+      if (variant === 'b') {
+        /* 两段：先滑到「拉长」位置（+8 / 前移 4），再回到目标宽 */
+        pill.style.transition = 'transform ' + dur + 'ms cubic-bezier(.34,1.2,.64,1), width ' + dur + 'ms cubic-bezier(.34,1.2,.64,1)';
+        pill.style.transform = 'translate(' + (x - 4) + 'px,' + y + 'px)';
+        pill.style.width = (w + 8) + 'px';
+        clearTimeout(pill._t);
+        pill._t = setTimeout(function () {
+          pill.style.transition = 'transform ' + (160 * SPEED) + 'ms ease, width ' + (160 * SPEED) + 'ms ease';
+          pill.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+          pill.style.width = w + 'px';
+        }, Math.max(60, dur * 0.62));
+      } else {
+        pill.style.transition = 'transform ' + dur + 'ms var(--ease-spring), width ' + dur + 'ms var(--ease-spring), height 160ms ease';
+        pill.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+        pill.style.width = w + 'px';
+      }
+      renderPanel(i, true);
+    }
+
+    tabs.forEach(function (b, i) {
+      b.addEventListener('click', function () { stopReplay(); select(i, true); });
+      b.addEventListener('keydown', function (e) {
+        var next = null;
+        if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = tabs.length - 1;
+        if (next === null) return;
+        e.preventDefault();
+        tabs[next].focus();
+        stopReplay();
+        select(next, true);
+      });
+    });
+
+    function stopReplay() { if (replayTimer) { clearInterval(replayTimer); replayTimer = null; } }
+    var replayBtn = root.querySelector('[data-replay]');
+    if (replayBtn) replayBtn.addEventListener('click', function () {
+      stopReplay();
+      var step = 0;
+      var base = idx;
+      replayTimer = setInterval(function () {
+        step += 1;
+        if (step > 4) { stopReplay(); return; }
+        select((base + step) % tabs.length, true);
+      }, 900);
+    });
+
+    /* 初始落位 + 首屏内容 */
+    select(0, false);
+    requestAnimationFrame(function () { place(0); });
+    if (RM) root.classList.add('rm');
+
+    return {
+      root: root,
+      setRM: function (on) { root.classList.toggle('rm', on); },
+      refresh: function () { place(idx); }
+    };
+  }
+
+  var demos = [].slice.call(document.querySelectorAll('.demo')).map(initDemo);
+
+  /* 速度 */
+  document.querySelectorAll('#speedSeg button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('#speedSeg button').forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+      SPEED = parseFloat(btn.dataset.speed) || 1;
+    });
+  });
+
+  /* 模拟减少动效 */
+  var rmToggle = document.getElementById('rmToggle');
+  rmToggle.addEventListener('change', function () {
+    RM = rmToggle.checked;
+    demos.forEach(function (d) { d.setRM(RM); });
+  });
+
+  /* 尺寸变化时重新落位（窗口缩放 / 断点） */
+  window.addEventListener('resize', function () {
+    demos.forEach(function (d) { d.refresh(); });
+  });
+</script>
+</body>
+</html>

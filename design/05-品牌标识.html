@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 品牌标识规范（设计样张 · v3.0）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     05 品牌标识 · v3.0 设计样张（文档壳，非产品界面）
+     页头采用新壳语言：深色玻璃头 + W 标（对应产品界面「W 标在图标轨顶部」）；
+     下方「产品界面示意」用真实外壳组件（.app-shell / .rail / .side-panel /
+     .stats-box）缩略展示 W 标的唯一产品界面位置。
+     品牌资产永远是浅色展示底：.stage 内重建固定浅色作用域（深色主题可读）。
+     ============================================================ */
+  /* ── 文档页头：新壳「轨」语言（深色玻璃 + W 标在左端）────────── */
+  .doc-head {
+    position:sticky; top:0; z-index:40; height:56px; flex:none;
+    display:flex; align-items:center; gap:var(--s-3); padding:0 var(--s-5);
+    background:var(--glass-rail-bg);
+    -webkit-backdrop-filter:var(--glass-blur-strong); backdrop-filter:var(--glass-blur-strong);
+    border-bottom:1px solid var(--ink-card-line);
+    box-shadow:inset 0 1px 0 var(--ink-card-line);
+    color:var(--ink-text);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .doc-head { background:var(--ink-card); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .doc-head { background:var(--ink-card); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
+  .doc-brand { width:34px; height:34px; flex:none; display:grid; place-items:center; border-radius:var(--r-3); background:transparent; }
+  .doc-brand img { width:24px; height:24px; display:block; filter:invert(1); }
+  .doc-brand:hover { background:var(--ink-card-2); }
+  .doc-title { font-size:var(--fs-14); font-weight:600; letter-spacing:-.01em; }
+  .doc-sep { width:1px; height:16px; background:var(--ink-card-line); flex:none; }
+  .doc-meta { color:var(--ink-text-2); font-size:var(--fs-12); }
+  .doc-head .topbar-actions { margin-left:auto; display:flex; align-items:center; gap:var(--s-2); }
+  .doc-head .theme-toggle { color:var(--ink-text-2); background:transparent; border-color:transparent; }
+  .doc-head .theme-toggle:hover { color:var(--ink-text); background:var(--ink-card-2); }
+  .doc-head :focus-visible { outline-color:var(--ink-text); box-shadow:0 0 0 4px var(--glow-brand); }
+
+  .wrap { max-width:1240px; margin:0 auto; padding:0 var(--s-5) 96px; }
+  .sect { margin-top:36px; }
+  .sect > h2 { font-size:var(--fs-20); font-weight:600; margin-bottom:4px; letter-spacing:-.01em; }
+  .sect > .lead { color:var(--text-2); font-size:var(--fs-13); margin-bottom:16px; line-height:1.8; max-width:920px; }
+  .sect > .lead b { color:var(--text-1); font-weight:500; }
+
+  /* ── 产品界面示意（新壳缩略：W 标在轨顶）───────────────────── */
+  .hero { margin-top:var(--s-5); }
+  .hero-head { display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin-bottom:10px; }
+  .hero-head .note { color:var(--text-2); }
+  .pui.app-shell {
+    height:340px; display:flex; position:relative; overflow:hidden;
+    border:1px solid var(--line-1); border-radius:var(--r-4);
+    background:var(--bg-0); box-shadow:var(--sh-1);
+  }
+  .pui .side-panel { width:178px; }
+  .pui .side-head { padding:12px 12px 4px; }
+  .pui .side-head h1 { font-size:var(--fs-14); }
+  .pui .side-head .meta { font-size:var(--fs-11); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pui .side-scroll { padding:4px 8px 6px; }
+  .pui .side-title { padding:8px 4px 2px; font-size:var(--fs-10); }
+  .pui .side-item { height:30px; padding:0 8px; gap:7px; font-size:var(--fs-12); }
+  .pui .side-item svg { width:14px; height:14px; }
+  .pui .side-foot { padding:6px 8px 8px; }
+  .pui .stats-box { margin:0; padding:8px 4px 6px; }
+  .pui .stats-box .cell b { font-size:var(--fs-13); }
+  .pui .stats-box .cell span { font-size:var(--fs-10); }
+  .pui .main-col { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .pui .content-head { height:44px; min-height:0; flex:none; padding:8px 14px; gap:8px; flex-wrap:nowrap; }
+  .pui .content-sub { flex:none; padding:6px 14px 4px; font-size:var(--fs-11); }
+  .pui .content-body { padding:2px 14px 14px; }
+  .pui-search { display:inline-flex; align-items:center; flex:1; min-width:0; height:28px; padding:0 10px; border:1px solid var(--line-1); border-radius:var(--r-2); background:var(--bg-input); color:var(--text-3); font-size:var(--fs-11); white-space:nowrap; overflow:hidden; }
+  .pui-chip { display:inline-flex; align-items:center; height:28px; padding:0 12px; border:1px solid var(--line-2); border-radius:var(--r-2); background:var(--bg-1); color:var(--text-1); font-size:var(--fs-11); white-space:nowrap; }
+  .pui-chip.primary { background:var(--btn-black); border-color:var(--btn-black); color:var(--on-black); }
+  .pui-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .pui-card { background:var(--bg-2); border:1px solid var(--line-1); border-radius:var(--r-3); overflow:hidden; }
+  .pui-card .ph { aspect-ratio:16/9; background:var(--media-bg); display:block; }
+  .pui-card .nm { height:9px; margin:8px 8px 9px; border-radius:var(--r-pill); background:var(--bg-3); }
+  .pui-rail-note { position:absolute; left:var(--s-4); top:var(--s-4); z-index:2; pointer-events:none; }
+  .pui-rail-note .badge { background:var(--ink-card); color:var(--ink-text); border-color:var(--ink-card-line); }
+
+  /* ── 品牌展示台（固定浅色作用域）────────────────────────── */
+  .stage {
+    --bg-0:#f5f5f7; --bg-1:#ffffff; --bg-2:#ffffff; --bg-3:#ececf0; --bg-input:#ececf0;
+    --line-1:rgba(0,0,0,.10); --line-2:rgba(0,0,0,.18); --line-3:rgba(0,0,0,.30);
+    --text-1:#1d1d1f; --text-2:#6e6e73; --text-3:#a1a1a6;
+    --accent:#1d1d1f; --accent-2:#3a3a3f; --accent-3:#000000;
+    --accent-bg:rgba(0,0,0,.06); --accent-line:rgba(0,0,0,.30);
+    --on-accent:#ffffff; --focus-ring:rgba(0,0,0,.65);
+    background:var(--bg-1); color:var(--text-1); border:1px solid var(--line-1); border-radius:var(--r-5);
+    padding:40px 32px; display:flex; flex-direction:column; align-items:center; gap:18px;
+  }
+  .stage .note { color:var(--text-2); }
+  .stage.dark { background:var(--log-bg); border-color:var(--line-1);
+    --text-1:#f5f5f7; --text-2:#a1a1a6; --text-3:#6e6e73; --line-1:rgba(255,255,255,.10); color:var(--text-1); }
+  .row-wrap { display:flex; flex-wrap:wrap; gap:20px 36px; align-items:center; }
+  .stage img.lockup { max-width:100%; }
+  .stage img.lockup.big { height:200px; }
+  .size-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:16px; }
+  .size-cell { background:var(--bg-2); border:1px solid var(--line-1); border-radius:var(--r-3); padding:20px 10px 14px; display:flex; flex-direction:column; align-items:center; gap:10px; min-height:120px; justify-content:center; }
+  .size-cell img { display:block; }
+  .size-cell span { font:var(--fs-11) var(--font-num); color:var(--text-2); text-align:center; }
+  .use-table { width:100%; border-collapse:collapse; font-size:var(--fs-13); }
+  .use-table th, .use-table td { border:1px solid var(--line-1); padding:10px 14px; text-align:left; vertical-align:top; }
+  .use-table th { background:var(--bg-2); color:var(--text-2); font-weight:500; font-size:var(--fs-12); }
+  .use-table td b { font-weight:600; }
+  .rule-list { display:flex; flex-direction:column; gap:12px; }
+  .rule-item { display:flex; gap:12px; align-items:flex-start; font-size:var(--fs-13); line-height:1.8; }
+  .rule-item .no { width:22px; height:22px; flex:none; border-radius:50%; background:var(--accent-bg); color:var(--accent); display:flex; align-items:center; justify-content:center; font:600 var(--fs-12) var(--font-num); margin-top:2px; }
+  .do-dont { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .do-dont .box { border-radius:var(--r-3); padding:20px; display:flex; flex-direction:column; gap:14px; align-items:center; }
+  .do-dont .good { background:var(--bg-1); border:1px solid var(--line-2); }
+  .do-dont .bad { background:var(--bg-0); border:1px dashed var(--line-3); }
+  .do-dont .lbl { font-size:var(--fs-12); font-weight:600; display:inline-flex; align-items:center; gap:5px; }
+  .do-dont .lbl svg { width:14px; height:14px; }
+  .do-dont .good .lbl { color:var(--text-1); }
+  .do-dont .bad .lbl { color:var(--text-2); }
+  .files-table { width:100%; border-collapse:collapse; font-size:var(--fs-13); }
+  .files-table th, .files-table td { border:1px solid var(--line-1); padding:9px 12px; text-align:left; }
+  .files-table th { background:var(--bg-2); color:var(--text-2); font-weight:500; font-size:var(--fs-12); }
+  .files-table td.num { font-family:var(--font-num); font-size:var(--fs-12); color:var(--text-2); }
+  .source-note { display:flex; gap:14px; align-items:center; background:var(--bg-1); border:1px dashed var(--line-2); border-radius:var(--r-3); padding:12px 16px; font-size:var(--fs-12); color:var(--text-2); }
+  .source-note img { width:72px; height:72px; object-fit:contain; border-radius:var(--r-1); background:#fff; border:1px solid var(--line-1); }
+  .color-row { display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end; }
+  .color-chip { width:132px; }
+  .color-chip .c { height:40px; border-radius:var(--r-2); border:1px solid var(--line-1); margin-bottom:6px; }
+  .color-chip span { font:var(--fs-11) var(--font-num); color:var(--text-2); }
+  .color-chip .brand-swatch { background:var(--brand-500); border-color:var(--brand-700); }
+  .color-chip .ink-swatch { background:var(--ink-card); border-color:var(--ink-card-line); }
+  .doc-tag { display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin-top:var(--s-4); color:var(--text-2); font-size:var(--fs-12); }
+  code { font-family:var(--font-num); font-size:var(--fs-12); background:var(--accent-bg); border-radius:var(--r-1); padding:1px 5px; }
+</style>
+</head>
+<body>
+
+<!-- ============ 文档页头：新壳「图标轨」语言 ============ -->
+<header class="doc-head">
+  <a class="doc-brand" href="05-品牌标识.html" title="WAMX"><img src="logo/wamx-mark-sq-64.png" alt="WAMX"/></a>
+  <span class="doc-title">品牌标识</span>
+  <span class="doc-sep"></span>
+  <span class="doc-meta">设计样张 · 非产品界面 · 对齐 DESIGN.md v3.4 / tokens v7.1</span>
+  <div class="topbar-actions"></div>
+</header>
+
+<div class="wrap">
+
+  <!-- ============ 产品界面示意（新壳）：W 标在图标轨顶部 ============ -->
+  <section class="hero">
+    <div class="hero-head">
+      <span class="badge gray">产品界面示意</span>
+      <span class="note">v3.0 新壳：W 标固定于 <b style="color:var(--text-1)">56px 深色玻璃图标轨顶部</b>（34×34 品牌块）；字标与纵向锁版不进入产品界面。</span>
+    </div>
+    <div class="pui app-shell" role="img" aria-label="产品界面示意：W 标位于左侧图标轨顶部，其后为筛选栏与内容区">
+      <nav class="rail" aria-hidden="true">
+        <span class="rail-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+        <div class="rail-nav">
+          <span class="rail-btn on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg></span>
+          <span class="rail-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></span>
+          <span class="rail-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg></span>
+        </div>
+        <div class="rail-spacer"></div>
+        <div class="rail-sep"></div>
+        <div class="rail-foot">
+          <span class="rail-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        </div>
+      </nav>
+      <aside class="side-panel">
+        <div class="side-head">
+          <h1>素材库</h1>
+          <div class="meta">12 个素材 · 4 成片 · 8 片段</div>
+        </div>
+        <div class="side-scroll">
+          <div class="side-item active"><span class="txt">全部素材</span><span class="n">12</span></div>
+          <div class="side-item"><span class="txt">已失效</span><span class="n">2</span></div>
+          <div class="side-title">类型</div>
+          <div class="side-item"><span class="txt">成片</span><span class="n">4</span></div>
+          <div class="side-item"><span class="txt">片段</span><span class="n">8</span></div>
+        </div>
+        <div class="side-foot">
+          <div class="stats-box">
+            <div class="t">当前素材库</div>
+            <div class="nums">
+              <div class="cell"><b>12</b><span>素材</span></div>
+              <div class="cell"><b>4</b><span>成片</span></div>
+              <div class="cell"><b>2</b><span>失效</span></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <div class="main-col">
+        <div class="content-head">
+          <span class="pui-search">搜索文件名 / 标签…</span>
+          <span class="pui-chip">扫描文件夹</span>
+          <span class="pui-chip primary">导入文件</span>
+        </div>
+        <div class="content-sub"><span>全部素材 · 共 12 个</span></div>
+        <div class="content-body">
+          <div class="pui-grid">
+            <div class="pui-card"><span class="ph"></span><span class="nm"></span></div>
+            <div class="pui-card"><span class="ph"></span><span class="nm"></span></div>
+            <div class="pui-card"><span class="ph"></span><span class="nm"></span></div>
+            <div class="pui-card"><span class="ph"></span><span class="nm"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 品牌标识 ============ -->
+  <div class="sect">
+    <h2>WAMX 品牌标识</h2>
+    <p class="lead">品牌英文名 <b>WAMX</b>。标识由 <b>故障风 W 标</b> + <b>WAMX 字标</b> 组成，纯黑白单色体系：W 标自带横向扫描线/灰阶残影的"故障感"，正好对应产品的混剪/重组属性。源图为产品负责人提供的 2048×2048 图形，本页资产均由该源图精确拆分生成。</p>
+    <div class="source-note">
+      <img src="logo/wamx-brand-source.jpg" alt="源图"/>
+      <span>源图：<b style="color:var(--text-1)">logo/wamx-brand-source.jpg</b>（2048×2048）· 拆分：按行空白带自动切分 W 标与 WAMX 字标，提取透明底黑稿后派生全部尺寸。<b style="color:var(--text-1)">旧 LIQUN 方案已作废删除</b>；本页为 WAMX 正式版。</span>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>① 锁版组合（W 标 + WAMX）</h2>
+    <p class="lead">纵向锁版（图上字下），间距 = W 标高度 15%。黑版用于浅色底，反白版用于深色启动页。</p>
+    <div class="stage">
+      <img class="lockup big" src="logo/wamx-lockup.png" alt="WAMX 锁版"/>
+      <p class="note">黑版：wamx-lockup.png（透明底 792×828）</p>
+    </div>
+    <div class="stage dark mt3">
+      <img class="lockup big" src="logo/wamx-lockup-white.png" alt="WAMX 锁版反白"/>
+      <p class="note" style="color:rgba(255,255,255,.62)">反白版：wamx-lockup-white.png —— 启动页（06 原型已使用）</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>② 拆分使用规则（怎么用、用在哪）</h2>
+    <p class="lead">v3.0 起，<b>产品界面的 W 标只在图标轨顶部</b>（见上方示意）；字标只出现在品牌展示语境。设计样张的页头属于文档壳，不是产品界面。</p>
+    <div class="stage" style="align-items:stretch">
+      <table class="use-table">
+        <tr><th style="width:120px">元素</th><th>使用位置</th><th style="width:120px">建议尺寸</th><th>规则</th></tr>
+        <tr>
+          <td><b>W 标（图标标）</b></td>
+          <td><b>产品界面：图标轨顶部品牌块</b>（唯一出现位置）· favicon/角标 · Windows 应用图标 · 库文件夹图标 · 启动页大图标</td>
+          <td class="num">16 / 24 / 34px · 96~128px</td>
+          <td>保持故障纹理完整（扫描线与灰阶残影是标识的一部分，不要"修干净"）；深色底用反白版。最小 16px。</td>
+        </tr>
+        <tr>
+          <td><b>WAMX 字标</b></td>
+          <td>启动页/关于页/品牌展示（产品界面不使用，包括图标轨）· 导出水印（可选，M3 再定）</td>
+          <td class="num">高 16 / 32~64px</td>
+          <td>保持原始字距与切角字形，不拉伸不重排；深色底用 wamx-wordmark-white.png。最小高度 12px。</td>
+        </tr>
+        <tr>
+          <td><b>纵向锁版</b></td>
+          <td>启动页开屏 · 关于页头部 · 品牌汇报物料</td>
+          <td class="num">高 96 / 160~200px</td>
+          <td>整组等比缩放，间距 15% W 标高，不可分离摆放。</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>使用边界（产品界面 / 品牌展示 / 文档样张）</h2>
+    <p class="lead"><b>产品界面 W 标在图标轨顶部</b>；<b>字标仅品牌展示 / 启动页 / 关于页</b>。前者是工具，后者是品牌露出；设计样张的页头属于文档壳，不是产品界面。</p>
+    <div class="stage" style="align-items:stretch">
+      <table class="use-table">
+        <tr><th style="width:170px">场景</th><th>可用元素</th><th>禁止</th></tr>
+        <tr>
+          <td><b>产品界面</b><br/>图标轨 / 主界面 / 弹窗</td>
+          <td>W 标：仅<b>图标轨顶部品牌块</b>（34×34）与窗口/应用图标（16–26px）</td>
+          <td>WAMX 字标、中文副标、纵向锁版；把 W 标放进内容页头或顶栏</td>
+        </tr>
+        <tr>
+          <td><b>品牌展示</b><br/>启动页 / 关于页 / 品牌页 / 导出水印</td>
+          <td>W 标、WAMX 字标、纵向锁版（浅底黑版 / 深底反白版）</td>
+          <td>改色、拉伸、去掉故障扫描线与灰阶残影</td>
+        </tr>
+        <tr>
+          <td><b>设计样张页头</b><br/>01–06 文档壳</td>
+          <td>W 标 + 文档说明（版本/非产品界面标识）</td>
+          <td>把样张页头当产品顶栏实现；在页头放字标与中文副标</td>
+        </tr>
+      </table>
+      <p class="note mt3">落地口径：产品界面 W 标只在图标轨顶部（见 02 / 03 / 04 样张）；字标与纵向锁版只出现在启动页、关于页、品牌页。</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>③ 应用内与品牌展示尺寸</h2>
+    <div class="stage" style="align-items:stretch">
+      <div class="size-grid">
+        <div class="size-cell"><img src="logo/wamx-mark-sq-16.png" width="16" height="16"/><span>16px · favicon / 角标</span></div>
+        <div class="size-cell"><img src="logo/wamx-mark-sq-24.png" width="24" height="24"/><span>24px · 弹窗 / 关于页</span></div>
+        <div class="size-cell"><img src="logo/wamx-mark-sq-64.png" width="34" height="34"/><span>34px · 图标轨品牌块</span></div>
+        <div class="size-cell"><img src="logo/wamx-mark-sq-64.png" width="32" height="32"/><span>32px · 卡片 / 应用图标内</span></div>
+        <div class="size-cell"><img src="logo/wamx-mark-sq-128.png" width="96" height="96"/><span>96px · 启动页</span></div>
+        <div class="size-cell"><img src="logo/wamx-mark-sq-256.png" width="128" height="128"/><span>128px · 关于页</span></div>
+      </div>
+      <div class="row-wrap mt3" style="justify-content:center">
+        <img src="logo/wamx-wordmark-h32.png" style="height:16px" alt="WAMX"/>
+        <img src="logo/wamx-wordmark-h96.png" style="height:32px" alt="WAMX"/>
+        <span class="note">启动页 / 品牌页字标 16–32px（h32 / h96 定高资产）；产品界面（含图标轨）不使用字标</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>④ Windows 应用图标 / 库文件夹图标</h2>
+    <div class="stage" style="align-items:stretch">
+      <div class="size-grid">
+        <div class="size-cell"><img src="logo/wamx-appicon-256.png" width="128" height="128"/><span>应用图标 256px<br/>黑底白标</span></div>
+        <div class="size-cell"><img src="logo/wamx-appicon-128.png" width="64" height="64"/><span>应用图标 128px</span></div>
+        <div class="size-cell"><img src="logo/wamx-appicon-48.png" width="48" height="48"/><span>应用图标 48px<br/>桌面/任务栏</span></div>
+        <div class="size-cell"><img src="logo/wamx-appicon-32.png" width="32" height="32"/><span>应用图标 32px</span></div>
+        <div class="size-cell"><img src="logo/wamx-appicon-16.png" width="16" height="16"/><span>应用图标 16px<br/>系统托盘</span></div>
+        <div class="size-cell"><img src="logo/wamx-folder-128.png" width="64" height="64"/><span>库文件夹 128px<br/>黑文件夹白标</span></div>
+        <div class="size-cell"><img src="logo/wamx-folder-48.png" width="48" height="48"/><span>库文件夹 48px</span></div>
+        <div class="size-cell"><img src="logo/wamx-folder-16.png" width="16" height="16"/><span>库文件夹 16px</span></div>
+      </div>
+      <p class="note mt3">应用图标：黑色圆角方块（半径 25%）+ 居中白色 W 标；与界面黑色主按钮基调一致，浅色任务栏上对比最强。已生成 ICO 多尺寸（256/128/48/32/16）。</p>
+      <p class="note">库文件夹：黑色文件夹 + 白色 W 标，用于 <b style="color:var(--text-1)">library/</b> 资源库目录。</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>⑤ 标识色彩（含 v3.0 品牌绿）</h2>
+    <div class="stage" style="align-items:stretch">
+      <div class="color-row">
+        <div class="color-chip"><div class="c" style="background:#000000"></div><span>标识黑 #000000</span></div>
+        <div class="color-chip"><div class="c" style="background:#ffffff"></div><span>反白 #ffffff</span></div>
+        <div class="color-chip"><div class="c" style="background:linear-gradient(90deg,#000,#777,#000)"></div><span>故障灰阶（透明度纹理）</span></div>
+        <div class="color-chip"><div class="c ink-swatch"></div><span>界面黑面 #101014</span></div>
+        <div class="color-chip"><div class="c brand-swatch"></div><span>品牌绿 #C9F45B</span></div>
+      </div>
+      <p class="note mt3">标识只用黑白；W 标的灰阶扫描线由源图灰阶转成 alpha 保留，是标识的一部分，<b style="color:var(--text-1)">不要重新描边、不要改色或加渐变</b>。</p>
+      <p class="note"><b style="color:var(--text-1)">品牌绿是 UI 唯一允许的彩色</b>，只用于品牌/选中/微光（品牌展示、选中态微光、黑统计卡品牌点），<b style="color:var(--text-1)">不用于标识本身、不承担状态语义</b>。荧光绿与白色对比度仅 1.27:1，<b style="color:var(--text-1)">禁止白底绿字或绿描边</b>；绿底上的字用墨黑（13.28:1）。界面黑面 #101014 属 UI 层，与标识黑 #000 不混用。</p>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>⑥ 使用规则</h2>
+    <div class="stage" style="align-items:stretch">
+      <div class="rule-list">
+        <div class="rule-item"><span class="no">1</span><span><b>留白</b>：标识四周至少保留 W 标高度 25% 的空白，不与文字/边框/其他元素重叠。</span></div>
+        <div class="rule-item"><span class="no">2</span><span><b>比例</b>：锁版整体等比缩放；W 标与字标间距 = 字标高的 0.4 倍（横向）或 W 标高 15%（纵向），不得单独拉伸。</span></div>
+        <div class="rule-item"><span class="no">3</span><span><b>纹理</b>：保留故障扫描线与灰阶残影，不描边、不投影、不改色、不套渐变；深色底用反白版。</span></div>
+        <div class="rule-item"><span class="no">4</span><span><b>背景</b>：浅色底用黑版；深色底用反白版；背景杂乱时加白色圆角衬板。图标轨玻璃面属深色底，用反白 W 标。</span></div>
+      </div>
+      <div class="do-dont mt4">
+        <div class="box good"><span class="lbl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>正确</span><img src="logo/wamx-lockup.png" style="height:140px" alt=""/><span class="note" style="text-align:center">原始比例、充足留白、保留故障纹理</span></div>
+        <div class="box bad"><span class="lbl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>错误</span><img src="logo/wamx-mark.png" style="width:120px;height:50px" alt=""/><span class="note" style="text-align:center">拉伸变形 / 去掉扫描线 / 改色加投影</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h2>⑦ 交付文件（design/logo/）</h2>
+    <div class="stage" style="align-items:stretch">
+      <table class="files-table">
+        <tr><th style="width:320px">文件</th><th>用途</th></tr>
+        <tr><td>wamx-brand-source.jpg</td><td>原始源图（2048×2048）</td></tr>
+        <tr><td>wamx-mark.png / wamx-mark-white.png</td><td>W 标透明底（黑/白）</td></tr>
+        <tr><td>wamx-mark-sq-16 ~ 1024.png</td><td>方图 W 标（带留白），UI 直接引用（图标轨顶部 34px 品牌块）</td></tr>
+        <tr><td>wamx-wordmark.png / wamx-wordmark-white.png</td><td>WAMX 字标透明底（黑/白）</td></tr>
+        <tr><td>wamx-wordmark-h32 / h48 / h64 / h96.png</td><td>字标定高资产</td></tr>
+        <tr><td>wamx-lockup.png / wamx-lockup-white.png</td><td>纵向锁版（黑/反白）</td></tr>
+        <tr><td>wamx-lockup-h.png</td><td>横向锁版（导出水印候选）</td></tr>
+        <tr><td>wamx-appicon-16 ~ 1024.png + wamx-appicon.ico</td><td>Windows 应用图标（ICO 256/128/48/32/16）</td></tr>
+        <tr><td>wamx-folder-16 ~ 1024.png + wamx-folder.ico</td><td>库文件夹图标（ICO 同规格）</td></tr>
+        <tr><td>gen_assets.py</td><td>资产生成脚本（替换源图重跑即可）</td></tr>
+      </table>
+      <p class="note mt3">重新导出：<code>python3 design/logo/gen_assets.py</code>（需 Pillow + numpy）。</p>
+    </div>
+  </div>
+
+  <p class="doc-tag">
+    <span class="badge gray">设计样张</span>
+    <span>非产品界面 · 对齐 DESIGN.md v3.4 / tokens v7.1 · 产品界面 W 标只在图标轨顶部</span>
+  </p>
+
+</div>
+</body>
+</html>

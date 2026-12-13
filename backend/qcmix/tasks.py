@@ -1,0 +1,1703 @@
+"""出片任务与混剪渲染引擎（M2c）。
+
+任务模型：一个任务 = 若干「框架条目」，每条指定框架、条数、换片方式、出片比例。
+生成规则：
+- fixed（固定组）：所有槽位取该组字母的候选（缺组时回退到第一个可用候选）；
+- cycle（轮换）：第 k 条取各槽位第 k%n 个候选，循环分配；
+- random（随机）：每条每个槽位独立随机。
+比例过滤（v4.77）：同比例候选优先；该槽位在同比例下没有可用候选时，按任务级开关
+``allow_mixed_ratio``（默认开）回退到其他比例候选，统一交给「画面填充」处理。
+渲染：优先 concat 流拷贝（快、无损），失败自动回退全量重编码（兼容混合编码）。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import queue
+import random
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from . import asr, db, naming, utils
+
+OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.PROJECT_ROOT / "output")))
+SETTING_OUTPUT_ROOT = "output_root"
+
+
+def setting_get(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    except sqlite3.Error:
+        return default
+    return (row["value"] if row and row["value"] else default)
+
+
+def default_output_root() -> Path:
+    """v4.36：默认输出根目录 = 设置里的值，否则 QCMIX_OUTPUT_DIR / <项目>/output。"""
+    try:
+        with db.connect() as conn:
+            v = setting_get(conn, SETTING_OUTPUT_ROOT, "")
+    except sqlite3.Error:
+        v = ""
+    return Path(v) if v else OUTPUT_ROOT
+
+
+def validate_output_root(raw: str) -> Path:
+    """校验用户输入的绝对路径：可创建、可写。返回规范化绝对路径。"""
+    s = (raw or "").strip()
+    if not s:
+        raise ValueError("输出目录不能为空")
+    p = Path(s).expanduser()
+    if not p.is_absolute():
+        raise ValueError("请填写绝对路径（例如 D:\\成片 或 /Users/me/成片）")
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=str(p), prefix=".wamx-write-", delete=True):
+            pass
+    except OSError as e:
+        raise ValueError("目录不可写：" + (e.strerror or str(e)))
+    return p.resolve()
+
+
+def task_output_root(task) -> Path:
+    try:
+        v = task["output_dir"]
+    except (KeyError, IndexError):
+        v = None
+    return Path(v) if v else default_output_root()
+
+# v4.57 效果强度档位：light / std / strong；旧配置 bool True 等同 std
+VARY_LEVELS = ("light", "std", "strong")
+SPEED_LEVELS = {
+    "light": [0.98, 0.99, 1.0, 1.01, 1.02],          # ±2%
+    "std": [0.96, 0.98, 1.0, 1.02, 1.04],             # ±4%（v4.55 默认）
+    "strong": [0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06],  # ±6%
+}
+ZOOM_LEVELS = {"light": 0.990, "std": 0.985, "strong": 0.970}   # 裁 1% / 1.5% / 3% 后拉回
+COLOR_LEVELS = {
+    "light": (1.0, 1.04, 1),     # 饱和 0–4%，色相 ±1°
+    "std": (1.0, 1.08, 2),       # 饱和 0–8%，色相 ±2°
+    "strong": (1.0, 1.15, 4),    # 饱和 0–15%，色相 ±4°
+}
+
+
+def _vary_level(value) -> str | None:
+    """解析效果强度：True/旧配置 → std；light/std/strong 原样；其他 → 关闭。"""
+    if value is True:
+        return "std"
+    if isinstance(value, str) and value in VARY_LEVELS:
+        return value
+    return None
+
+
+# ---- C1 基础剪辑第二批：输出规格选项（整任务一套，逐 item 写进 config）----
+FILL_MODES = ("black", "blur", "crop")
+COVER_MODES = ("first", "sec")
+LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"   # C1-2 音量归一：单遍 -14 LUFS
+BLUR_RADIUS = 20                             # C1-3 模糊背景强度；长素材慢时降到 12–15
+
+# ---- v4.77 比例过滤放宽（跨比例回退）----
+# 规则：同比例候选优先；某槽位在同比例下没有可用候选时，按 item 级开关
+# ``allow_mixed_ratio``（默认开）回退到其他比例候选，渲染层用「画面填充」处理。
+# 目标画布：有同比例候选时沿用「首个可用同比例候选」的分辨率（与旧行为一致）；
+# 一个同比例候选都没有时用目标比例的标准画布（1:1 = 1080×1080，与 9:16/16:9 同档）。
+RATIO_CANVAS = {
+    "9:16": (1080, 1920),
+    "16:9": (1920, 1080),
+    "1:1": (1080, 1080),
+}
+FILL_LABELS = {"black": "黑边", "blur": "模糊", "crop": "裁切"}
+
+
+def _allow_mixed(item: dict) -> bool:
+    """item 级「允许其他比例素材」；缺省 / None = 开（v4.77 默认开）。"""
+    value = item.get("allow_mixed_ratio", True)
+    return True if value is None else bool(value)
+
+
+def _item_options(item: dict) -> dict:
+    """把 config 里的输出选项收敛成合法值（缺省：模糊填充 / 首帧封面 / 音量关）。"""
+    fill = item.get("fill") if item.get("fill") in FILL_MODES else "blur"
+    cover_mode = item.get("cover_mode") if item.get("cover_mode") in COVER_MODES else "first"
+    try:
+        cover_sec = max(0.0, float(item.get("cover_sec") or 0))
+    except (TypeError, ValueError):
+        cover_sec = 0.0
+    tpl = item.get("name_tpl")
+    return {
+        "name_tpl": tpl.strip() if isinstance(tpl, str) and tpl.strip() else naming.DEFAULT_TPL,
+        "audio_norm": bool(item.get("audio_norm")),
+        "fill": fill,
+        "cover_mode": cover_mode,
+        "cover_sec": cover_sec,
+    }
+
+
+def _option_label(opts: dict, *, fill_applied: bool, audio_applied: bool | None = None,
+                  watermark: dict | None = None, cta: dict | None = None,
+                  bgm: str = "", cross_ratio: bool = False) -> str:
+    """日志里逐条标注真正生效的输出选项。
+
+    v4.77：``cross_ratio`` = 本条成片用到了其他比例素材（回退后），此时标注
+    「填充：模糊/黑边/裁切（跨比例）」；同比例成片沿用原来的「填充模糊 / 填充裁切」。
+    """
+    bits = []
+    audio_on = opts["audio_norm"] if audio_applied is None else audio_applied
+    if audio_on:
+        bits.append("音量归一")
+    if cross_ratio:
+        bits.append("填充：" + FILL_LABELS.get(opts["fill"], opts["fill"]) + "（跨比例）")
+    elif fill_applied:
+        bits.append("填充模糊" if opts["fill"] == "blur" else "填充裁切")
+    if opts["cover_mode"] == "sec":
+        bits.append(f"封面 {opts['cover_sec']:g}s")
+    if watermark:
+        bits.append(f"水印 {watermark['position']} 号位")
+    if cta:
+        bits.append(f"片尾 CTA {cta['seconds']:g}s")
+    if bgm:
+        bits.append(bgm)  # S5：BGM：曲名（全局/批次/单条成片/片段）
+    return " · ".join(bits)
+
+
+def _seg_trim(seg: dict) -> tuple[float | None, float | None, float]:
+    """C3：候选级裁剪 → (入点, 出点, 有效时长)；未裁剪返回 (None, None, 原时长)。"""
+    dur = float(seg.get("duration") or 0)
+    ti, to = seg.get("trim_in"), seg.get("trim_out")
+    try:
+        ti = float(ti) if ti is not None else None
+        to = float(to) if to is not None else None
+    except (TypeError, ValueError):
+        return None, None, dur
+    if ti is None or to is None or to <= ti:
+        return None, None, dur
+    return ti, to, float(to) - float(ti)
+
+
+def _fast_copy_concat(segs: list[dict], out_path: Path) -> bool:
+    """流拷贝快路径（concat demuxer + inpoint/outpoint）。
+
+    实测（FFmpeg 9.1，2026-12-10）：`-c copy` 的 inpoint 只能落在关键帧上，且成片比
+    目标多 0.09–0.15s（音视频帧边界/priming），达不到裁剪要求的 0.1s 精度。因此渲染层
+    对**带裁剪的输出默认禁用本快路径**（走重编码），这里保留 inpoint 能力 + 时长校验，
+    供以后「关键帧对齐」放开时直接启用。
+    """
+    lines: list[str] = []
+    expected = 0.0
+    trimmed = False
+    for c in segs:
+        path = Path(c["abs_path"]).resolve()
+        lines.append(f"file '{str(path).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'")
+        ti, to, eff = _seg_trim(c)
+        expected += eff
+        if ti is not None and to is not None:
+            trimmed = True
+            lines.append(f"inpoint {ti:.3f}")
+            lines.append(f"outpoint {to:.3f}")
+    list_file = out_path.with_suffix(".txt")
+    list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    cmd = [
+        utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "concat", "-safe", "0", "-i", str(list_file),
+        "-c", "copy", "-map_metadata", "-1", "-avoid_negative_ts", "make_zero",
+        str(out_path),
+    ]
+    try:
+        utils.run(cmd)
+    except RuntimeError:
+        return False  # 混合编码等场景，回退重编码
+    if trimmed and expected > 0:
+        try:
+            actual = utils.duration(out_path)
+        except Exception:
+            return False
+        if abs(actual - expected) > 0.15:
+            try:
+                out_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+    return True
+
+
+def _same_ratio(iw: int, ih: int, tw: int, th: int) -> bool:
+    """输入与目标是否同一比例（容差 0.5%）。尺寸未知按同比例处理，走老的 pad 路径。"""
+    if iw <= 0 or ih <= 0:
+        return True
+    return abs(iw * th - tw * ih) <= max(1, tw * ih) * 0.005
+
+
+def _media_dims(path: Path) -> tuple[int, int]:
+    """只给片头/片尾用：探测一次尺寸（出片时本就 probe 过音轨，成本可忽略）。"""
+    try:
+        info = utils.probe(Path(path))
+        v = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+        return int(v.get("width") or 0), int(v.get("height") or 0)
+    except Exception:
+        return 0, 0
+
+
+def _fill_applies(segs: list[dict], intro, outro, w: int, h: int, fill: str,
+                  cta: dict | None = None) -> bool:
+    """C1-3 填充是否真的会生效：仅当某个输入比例 ≠ 成片比例（含片尾 CTA 图）。"""
+    if fill == "black":
+        return False
+    for s in segs:
+        if not _same_ratio(int(s.get("width") or 0), int(s.get("height") or 0), w, h):
+            return True
+    for extra in (intro, outro, (cta or {}).get("path")):
+        if extra:
+            iw, ih = _media_dims(extra)
+            if not _same_ratio(iw, ih, w, h):
+                return True
+    return False
+
+
+def _make_cover(video: Path, result_id: int, mode: str, sec: float, duration: float) -> tuple[str, str]:
+    """C1-4 封面帧：从成片抽一帧存 library/.covers/<result_id>.jpg。
+
+    返回 (库内相对路径, 提示语)。第 N 秒越界时回退首帧并返回提示（写进任务日志）。
+    """
+    db.COVER_DIR.mkdir(parents=True, exist_ok=True)
+    out = db.COVER_DIR / f"{result_id}.jpg"
+    t, note = 0.0, ""
+    if mode == "sec":
+        if 0 <= sec < max(0.0, duration - 0.05):
+            t = sec
+        else:
+            note = f"封面第 {sec:g} 秒超出成片时长 {duration:.1f}s，已改用首帧"
+    utils.run([
+        utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{t:.3f}", "-i", str(video),
+        "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(out),
+    ])
+    rel = out.relative_to(db.LIBRARY_ROOT).as_posix()
+    return rel, note
+
+def _resolve_watermark(conn, spec) -> tuple[dict | None, str]:
+    """C2 水印：asset_id → 本地图片路径；缺失时降级跳过并返回提示（写日志）。"""
+    if not spec or not spec.get("asset_id"):
+        return None, ""
+    row = conn.execute(
+        "SELECT id, name, path FROM assets WHERE id = ?", (spec.get("asset_id"),)
+    ).fetchone()
+    if row is None:
+        return None, "水印素材已被删除，本轮已跳过水印"
+    p = db.LIBRARY_ROOT / row["path"]
+    if not p.is_file():
+        return None, f"水印图片文件不存在（{row['name']}），本轮已跳过水印"
+    try:
+        position = int(spec.get("position") or 5)
+        scale = int(spec.get("scale") or 15)
+        opacity = int(spec.get("opacity") or 80)
+    except (TypeError, ValueError):
+        position, scale, opacity = 5, 15, 80
+    return {"path": p, "position": position, "scale": scale,
+            "opacity": opacity, "name": row["name"]}, ""
+
+
+def _resolve_cta(conn, spec) -> tuple[dict | None, str]:
+    """C2 片尾 CTA：asset_id + 秒数 → 本地图片路径；缺失时降级跳过并返回提示。"""
+    if not spec or not spec.get("asset_id"):
+        return None, ""
+    row = conn.execute(
+        "SELECT id, name, path FROM assets WHERE id = ?", (spec.get("asset_id"),)
+    ).fetchone()
+    if row is None:
+        return None, "片尾 CTA 图片已被删除，本轮已跳过片尾"
+    p = db.LIBRARY_ROOT / row["path"]
+    if not p.is_file():
+        return None, f"片尾 CTA 图片文件不存在（{row['name']}），本轮已跳过片尾"
+    try:
+        seconds = float(spec.get("seconds") or 3)
+    except (TypeError, ValueError):
+        seconds = 3.0
+    seconds = min(10.0, max(1.0, seconds))
+    return {"path": p, "seconds": seconds, "name": row["name"]}, ""
+
+
+def _wm_xy(position: int, W: int, H: int, ww: int, wh: int) -> tuple[int, int]:
+    """九宫格位置 → overlay 坐标（1 左上 … 5 居中 … 9 右下），边距取画布 3%。"""
+    mx = max(8, round(W * 0.03))
+    my = max(8, round(H * 0.03))
+    pos = min(9, max(1, int(position or 5)))
+    col = (pos - 1) % 3
+    row = (pos - 1) // 3
+    x = (mx, (W - ww) // 2, W - ww - mx)[col]
+    y = (my, (H - wh) // 2, H - wh - my)[row]
+    return max(0, x), max(0, y)
+
+
+# ---- S5 音乐应用（BGM）：四层级联 + 混音 ----
+# 级联优先级：全局 < 按框架批次 < 单条成片 < 片段（越具体越优先）。
+# 层级配置只带显式覆盖字段，这里逐层合并；曲目池/音量/循环/淡入淡出/裁剪都可被覆盖。
+BGM_OVERRIDE_KEYS = ("track_ids", "volume", "loop", "fade_in", "fade_out", "trim_in", "trim_out")
+BGM_SAMPLE_RATE = 44100
+
+
+def music_merge(base: dict, override: dict) -> dict:
+    """把一层 BGM 覆盖合并到配置：只合并显式给出的键（None 是合法值，如整首不裁剪）。"""
+    out = dict(base)
+    for key in BGM_OVERRIDE_KEYS:
+        if key in override:
+            out[key] = override[key]
+    return out
+
+
+def _music_cfg_for_output(music: dict, *, framework_id: int, item_index: int, seq: int) -> tuple[dict, str]:
+    """按级联取出本条成片的 BGM 配置与曲目来源（全局/批次/单条成片）。"""
+    cfg = {
+        "mode": music.get("mode") or "fixed",
+        "track_ids": list(music.get("track_ids") or []),
+        "volume": float(music.get("volume") if music.get("volume") is not None else 0.12),
+        "loop": bool(music.get("loop", True)),
+        "fade_in": float(music.get("fade_in") or 0.0),
+        "fade_out": float(music.get("fade_out") or 0.0),
+        "trim_in": music.get("trim_in"),
+        "trim_out": music.get("trim_out"),
+    }
+    source = "全局"
+    for batch in music.get("batch") or []:
+        try:
+            match = int(batch.get("framework_id")) == int(framework_id)
+        except (TypeError, ValueError):
+            match = False
+        if match:
+            cfg = music_merge(cfg, batch)
+            source = "批次"
+    for single in music.get("singles") or []:
+        try:
+            match = (int(single.get("item_index")) == int(item_index)
+                     and int(single.get("seq")) == int(seq))
+        except (TypeError, ValueError):
+            match = False
+        if match:
+            cfg = music_merge(cfg, single)
+            source = "单条成片"
+    return cfg, source
+
+
+def _music_pick_id(cfg: dict) -> int | None:
+    """曲目池取一首：fixed 取池中第一首，random 每条输出独立随机。"""
+    pool = [int(x) for x in (cfg.get("track_ids") or []) if str(x).strip() != ""]
+    if not pool:
+        return None
+    if (cfg.get("mode") or "fixed") == "random":
+        return random.choice(pool)
+    return pool[0]
+
+
+def _music_track(conn: sqlite3.Connection, track_id: int) -> tuple[str, Path | None]:
+    """曲目 id → (显示名, 本地文件)；记录被删/文件缺失都返回 None 路径（渲染降级跳过）。"""
+    row = conn.execute("SELECT name, path FROM music WHERE id = ?", (track_id,)).fetchone()
+    if row is None:
+        return "", None
+    path = db.LIBRARY_ROOT / row["path"]
+    return row["name"], (path if path.is_file() else None)
+
+
+def _precut_music(path: Path, trim_in: float, trim_out: float, out_dir: Path) -> Path:
+    """把 BGM 预裁成临时 wav（-ss/-to 精确到 0.01s，统一 48k 立体声），渲染后清理。"""
+    tmp = out_dir / f".bgm-{uuid.uuid4().hex[:12]}.wav"
+    try:
+        utils.run([
+            utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{float(trim_in):.3f}", "-to", f"{float(trim_out):.3f}",
+            "-i", str(path), "-vn", "-ac", "2", "-ar", "48000", str(tmp),
+        ])
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return tmp
+
+
+def _bgm_level(cfg: dict, conn: sqlite3.Connection, out_dir: Path,
+               notes: list[str], temps: list[Path]) -> dict | None:
+    """取一层 BGM 的曲目 + 参数（含裁剪预裁）；缺曲/缺文件 → None 并记降级提示。"""
+    track_id = _music_pick_id(cfg)
+    if track_id is None:
+        return None
+    name, path = _music_track(conn, track_id)
+    if path is None:
+        notes.append(f"音乐文件缺失，已跳过（{name or '曲目 ' + str(track_id)}）")
+        return None
+    if cfg.get("trim_in") is not None and cfg.get("trim_out") is not None:
+        try:
+            path = _precut_music(path, cfg["trim_in"], cfg["trim_out"], out_dir)
+        except Exception as e:  # 预裁失败不拖垮出片，降级为整首
+            notes.append(f"音乐裁剪失败，已改用整首（{name}）：{e}")
+        else:
+            temps.append(path)
+    return {
+        "path": path,
+        "name": name,
+        "volume": float(cfg.get("volume") if cfg.get("volume") is not None else 0.12),
+        "loop": bool(cfg.get("loop", True)),
+        "fade_in": float(cfg.get("fade_in") or 0.0),
+        "fade_out": float(cfg.get("fade_out") or 0.0),
+    }
+
+
+def _prepare_music(conn: sqlite3.Connection, music: dict, *, framework_id: int,
+                   item_index: int, seq: int, out_dir: Path) -> tuple[dict | None, list[str], list[Path], str]:
+    """本条成片的 BGM 准备：级联配置 → 曲目/预裁 → 传 _render 的 bgm 描述。
+
+    返回 (bgm, 降级提示列表, 临时文件列表, 日志标签)。没有可用 BGM 时 bgm=None。
+    """
+    if not music or not music.get("enabled"):
+        return None, [], [], ""
+    cfg, source = _music_cfg_for_output(
+        music, framework_id=framework_id, item_index=item_index, seq=seq
+    )
+    notes: list[str] = []
+    temps: list[Path] = []
+    main = _bgm_level(cfg, conn, out_dir, notes, temps)
+    clip_map: dict[int, dict] = {}
+    for entry in music.get("clips") or []:
+        media_id = int(entry.get("media_id"))
+        clip_cfg = music_merge(cfg, entry)
+        clip = _bgm_level(clip_cfg, conn, out_dir, notes, temps)
+        if clip is not None:
+            clip_map[media_id] = {**clip, "media_id": media_id}
+    if main is None and not clip_map:
+        return None, notes, temps, ""
+    parts: list[str] = []
+    if main is not None:
+        parts.append(f"BGM：{main['name']}（{source}）")
+    clip_names: list[str] = []
+    for clip in clip_map.values():
+        if clip["name"] not in clip_names:
+            clip_names.append(clip["name"])
+    for name in clip_names:
+        parts.append(f"片段 BGM：{name}（片段）")
+    bgm = {
+        "name": main["name"] if main else "",
+        "source": source,
+        "path": main["path"] if main else None,
+        "volume": main["volume"] if main else 0.12,
+        "loop": main["loop"] if main else True,
+        "fade_in": main["fade_in"] if main else 0.0,
+        "fade_out": main["fade_out"] if main else 0.0,
+        "clips": list(clip_map.values()),
+    }
+    return bgm, notes, temps, " · ".join(parts)
+
+
+# ---- S6/S7 字幕：原片遮挡（滤镜）+ ASR 生成（任务准备 → 每条 SRT → 烧录） ----
+# 配置形态与 api._norm_subtitle 一致（任务级一份，存 tasks.subtitle JSON）：
+#   {"block": {"en": true, "style": "blur|bar|crop", "box": {"x","y","w","h"}},
+#    "gen":   {"en": false, "size": "s|m|l", "pos": "bottom|mid",
+#              "stroke": true, "bg": "none|semi"}}
+# 入库前 api._norm_subtitle 已严格校验；这里再兜一次底，保证老任务 / 手工改库 /
+# JSON 损坏时渲染不崩（非法值一律回落默认，而不是抛异常让整批出片失败）。
+# 默认遮挡「关」：subtitle 列为 NULL 的老任务重跑 = 不遮挡、不烧字幕、保留流拷贝快路径。
+SUBTITLE_BLOCK_STYLES = ("blur", "bar", "crop")
+SUBTITLE_GEN_SIZES = ("s", "m", "l")
+SUBTITLE_GEN_POS = ("bottom", "mid")
+SUBTITLE_GEN_BGS = ("none", "semi")
+SUBTITLE_DEFAULT_BOX = {"x": 0.0, "y": 74.0, "w": 100.0, "h": 15.0}
+
+# 模糊遮挡强度：半径按「画面短边 4%」缩放（720×1280 竖屏约 28px，1080p 约 43px），
+# 下限 8 保证小画面也看得出，上限 80 防止糊成一片；boxblur 第二参数 2 = 两遍。
+SUBTITLE_BLUR_SHORT_RATIO = 0.04
+SUBTITLE_BLUR_MIN, SUBTITLE_BLUR_MAX = 8, 80
+
+# 字幕样式：force_style 的字号/边距单位是 libass 的 PlayRes（SRT 没有 PlayRes 时默认 288），
+# 换算到画面像素：字号像素 ≈ FontSize × 画面高 / 288 × 0.79（2026-12-10 macOS libass 实测）。
+# 目标墨迹高 = 画布高 s/m/l ≈ 3.6% / 4.5% / 5.6%（规划 §3.4），也就是
+# FontSize = 比例 × 288 / 0.79 ≈ 13.1 / 16.4 / 20.4，取偶 = 14 / 16 / 20；
+# MarginV 同理按比例 × 288：底部 8% ≈ 24，中下 28% ≈ 80。
+SUBTITLE_FONT_RATIO = {"s": 0.036, "m": 0.045, "l": 0.056}
+SUBTITLE_FONT_UNIT = 288.0 / 0.79
+SUBTITLE_MARGIN_V = {"bottom": 0.08, "mid": 0.28}
+
+
+def _even(value: float) -> int:
+    """取偶（≥2）：libass 的数字按整数像素算更稳，避免 13.1 这种半像素抖动。"""
+    return max(2, int(round(float(value) / 2.0)) * 2)
+
+
+def _subtitle_bool(raw: dict, key: str, default: bool) -> bool:
+    value = raw.get(key)
+    return value if isinstance(value, bool) else default
+
+
+def _subtitle_cfg(raw) -> dict:
+    """tasks.subtitle JSON → 渲染用字幕配置（缺省/NULL = 遮挡关、生成关 = 旧渲染行为）。"""
+    data = raw
+    if isinstance(data, str):
+        try:
+            data = json.loads(data) if data.strip() else {}
+        except ValueError:
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    block_raw = data.get("block") if isinstance(data.get("block"), dict) else {}
+    box_raw = block_raw.get("box") if isinstance(block_raw.get("box"), dict) else {}
+    box = {}
+    for key, default in SUBTITLE_DEFAULT_BOX.items():
+        value = box_raw.get(key)
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = default
+        box[key] = min(100.0, max(0.0, value))
+    box["x"] = min(99.0, box["x"])
+    box["y"] = min(99.0, box["y"])
+    box["w"] = min(100.0 - box["x"], max(1.0, box["w"]))
+    box["h"] = min(100.0 - box["y"], max(1.0, box["h"]))
+    style = block_raw.get("style")
+    block = {
+        "en": _subtitle_bool(block_raw, "en", False),
+        "style": style if style in SUBTITLE_BLOCK_STYLES else "blur",
+        "box": box,
+    }
+    gen_raw = data.get("gen") if isinstance(data.get("gen"), dict) else {}
+    size = gen_raw.get("size")
+    pos = gen_raw.get("pos")
+    bg = gen_raw.get("bg")
+    gen = {
+        "en": _subtitle_bool(gen_raw, "en", False),
+        "size": size if size in SUBTITLE_GEN_SIZES else "m",
+        "pos": pos if pos in SUBTITLE_GEN_POS else "bottom",
+        "stroke": _subtitle_bool(gen_raw, "stroke", True),
+        "bg": bg if bg in SUBTITLE_GEN_BGS else "none",
+    }
+    return {"block": block, "gen": gen}
+
+
+def _subtitle_block(cfg: dict) -> tuple[dict | None, str]:
+    """遮挡配置 → (渲染描述, 降级提示)；关闭返回 ``(None, "")``。
+
+    crop 只有选区贴底/贴顶才裁得动（否则画面几何和填充规则说不清），不贴边时
+    按纯色条处理并给一条日志提示（规划 §3.2 要求提示「裁切模式下区域可能被裁掉」）。
+    """
+    block = cfg.get("block") or {}
+    if not block.get("en"):
+        return None, ""
+    box = dict(block.get("box") or SUBTITLE_DEFAULT_BOX)
+    style = block.get("style") or "blur"
+    if style == "crop":
+        if box["y"] + box["h"] >= 99.0:
+            return {"style": "crop", "box": box, "edge": "bottom"}, ""
+        if box["y"] <= 1.0:
+            return {"style": "crop", "box": box, "edge": "top"}, ""
+        return ({"style": "bar", "box": box},
+                "裁切遮挡需贴边（选区贴底或贴顶），已按纯色条处理")
+    return {"style": style, "box": box}, ""
+
+
+def _subtitle_gen_style(cfg: dict) -> dict | None:
+    """生成字幕样式；gen 关闭返回 None（= 不识别、不烧录，行为与旧版完全一致）。"""
+    gen = cfg.get("gen") or {}
+    if not gen.get("en"):
+        return None
+    return {
+        "size": gen.get("size") or "m",
+        "pos": gen.get("pos") or "bottom",
+        "stroke": gen.get("stroke") is not False,
+        "bg": gen.get("bg") or "none",
+    }
+
+
+def _subtitle_font() -> str:
+    """字幕字体族名：Windows 微软雅黑；macOS 优先苹方，其次冬青黑 / 黑体。
+
+    libass 靠 fontconfig 按族名匹配，系统没有该族名会静默回退 sans-serif（中文可能
+    变方框），所以 macOS 上先看字体文件在不在再选族名（启发式；都找不到时仍给
+    平台首选名，交给 libass 自己回退）。
+    """
+    if sys.platform == "win32":
+        return "Microsoft YaHei"          # Windows 系统自带，无需探测
+    if sys.platform == "darwin":
+        for path, family in (
+            ("/System/Library/Fonts/PingFang.ttc", "PingFang SC"),
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", "Hiragino Sans GB"),
+            ("/System/Library/Fonts/STHeiti Medium.ttc", "Heiti SC"),
+        ):
+            if Path(path).is_file():
+                return family
+        return "PingFang SC"
+    return "Noto Sans CJK SC"
+
+
+def _subtitle_force_style(style: dict) -> str:
+    """字幕样式串（force_style）：字体 / 字号 / 底部或中下位置 / 描边 / 背景条。"""
+    size = style.get("size") if style.get("size") in SUBTITLE_FONT_RATIO else "m"
+    pos = style.get("pos") if style.get("pos") in SUBTITLE_MARGIN_V else "bottom"
+    stroke = 2 if style.get("stroke", True) else 0
+    border = 3 if style.get("bg") == "semi" else 1   # 3 = 不透明底条（BackColour 半透明黑）
+    margin_v = _even(SUBTITLE_MARGIN_V[pos] * 288.0)
+    font_size = _even(SUBTITLE_FONT_RATIO[size] * SUBTITLE_FONT_UNIT)
+    return (
+        f"FontName={_subtitle_font()},FontSize={font_size},"
+        f"PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,"
+        f"BorderStyle={border},Outline={stroke},Shadow=1,"
+        f"Alignment=2,MarginV={margin_v}"
+    )
+
+
+def _subtitle_filter(srt: Path, style: dict, w: int, h: int) -> str:
+    """subtitles 滤镜：路径转义照 ``subtitles.burn``（Windows 盘符的冒号要转义）。
+
+    ``original_size`` 必须带（规划 §3.3）：libass 用它换算字号/边距，缺了在竖屏
+    输出上字幕会被放大到离谱。
+    """
+    path = str(srt).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    return (f"subtitles={path}:original_size={w}x{h}:"
+            f"force_style='{_subtitle_force_style(style)}'")
+
+
+# SRT 硬换行：libass 对没有空格的中文不会自动折行（WrapStyle 0–3 实测都不折），
+# 而 whisper 一条 cue 常见 20–30 字，9:16 画布上直接烧会左右裁掉文字。所以写 SRT 前
+# 按「成片宽高 + 字号档」算每行字数，手动插换行（SRT 一条 cue 的文本可以多行）。
+# 行数的上限只用来「均分」（见 _wrap_cue_text）：正常口播 cue 20–30 字，竖屏 2–4 行。
+SUBTITLE_MAX_LINES = 4
+# CJK 全角字宽 ≈ 字号像素 × 1.12（2026-12-10 实测 720×1280：s 档每字 50.6px、
+# m 档 57.8px、l 档 72.6px，换算成「比例 × 1280」的系数分别是 1.10 / 1.00 / 1.01，
+# 取 1.12 留余量防描边/标点把行撑宽），再留 5% 左右边距。
+SUBTITLE_CHAR_ADVANCE = 1.12
+SUBTITLE_LINE_WIDTH = 0.95
+
+
+def _subtitle_chars_per_line(w: int, h: int, style: dict) -> int:
+    """每行最多几个全角字：按成片宽高和字号档算（横屏宽松、竖屏约 9–14 字）。"""
+    size = style.get("size") if style.get("size") in SUBTITLE_FONT_RATIO else "m"
+    if w <= 0 or h <= 0:
+        return 12
+    advance = SUBTITLE_FONT_RATIO[size] * h * SUBTITLE_CHAR_ADVANCE
+    return max(6, int(w * SUBTITLE_LINE_WIDTH / max(1.0, advance)))
+
+
+def _wrap_cue_text(text: str, max_chars: int) -> str:
+    """按行宽硬换行：每行不超过 max_chars，优先在中文标点后断，行数尽量均分。
+
+    逐行重算「剩余字数需要几行」→ 均分宽度，避免末行只剩一两个字；
+    断点后紧跟标点时往后多吃一个字符，避免下一行以逗号/句号开头。
+    """
+    text = (text or "").strip()
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    punct = "，。、！？；：,.;!?"
+    lines: list[str] = []
+    rest = text
+    while len(rest) > max_chars:
+        left = max(1, math.ceil(len(rest) / max_chars))    # 剩余文字至少要几行
+        width = max(1, math.ceil(len(rest) / left))        # 均分后的目标行宽
+        cut = width
+        for index in range(min(len(rest), width), max(1, width - 3) - 1, -1):
+            if rest[index - 1] in punct:
+                cut = index
+                break
+        # 避免把标点推到下一行行首
+        if cut < len(rest) and rest[cut] in punct and cut < max_chars:
+            cut += 1
+        lines.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        lines.append(rest)
+    return "\n".join(lines)
+
+
+def _wrap_cues(cues: list[dict], w: int, h: int, style: dict) -> list[dict]:
+    """逐条 cue 硬换行（只改 text，不动时间轴），结果仍交给 asr.write_srt 落盘。"""
+    max_chars = _subtitle_chars_per_line(w, h, style)
+    return [
+        {**cue, "text": _wrap_cue_text(str(cue.get("text") or ""), max_chars)}
+        for cue in cues
+    ]
+
+
+def _occlusion_chains(i: int, head: str, vpre: str, block: dict, iw: int, ih: int,
+                      chains: list[str]) -> tuple[str, tuple[int, int]]:
+    """S6 原片字幕遮挡：在输入段 trim 之后、scale/填充之前盖住选区。
+
+    ``head`` 是该输入的链首（如 ``[0:v:0]``），``vpre`` 是已有的 trim 前置步骤；
+    返回 ``(新链首标签, 遮挡后的源尺寸)``：blur / bar 不改变尺寸，crop 会把源变矮。
+    选区是**源画面百分比**，按每段自己的源分辨率换算，所以同一份配置能盖住不同
+    分辨率的素材；crop 只是裁掉一块画面，底下原字幕信息仍在上游被丢掉。
+    """
+    if iw <= 0 or ih <= 0:
+        return head, (iw, ih)
+    box = block.get("box") or {}
+    x_pct = max(0.0, min(100.0, float(box.get("x", 0.0))))
+    y_pct = max(0.0, min(100.0, float(box.get("y", 0.0))))
+    w_pct = max(0.0, min(100.0 - x_pct, float(box.get("w", 100.0))))
+    h_pct = max(0.0, min(100.0 - y_pct, float(box.get("h", 15.0))))
+    pre = f"{head}{vpre}"
+    if block.get("style") == "crop":
+        keep = max(2, int(round(ih * (1.0 - h_pct / 100.0))) // 2 * 2)
+        keep = min(ih, keep)
+        if block.get("edge") == "top":
+            chains.append(f"{pre}crop=iw:{keep}:0:{max(0, ih - keep)}[oc{i}]")
+        else:
+            chains.append(f"{pre}crop=iw:{keep}:0:0[oc{i}]")
+        return f"[oc{i}]", (iw, keep)
+    # 选区像素坐标（源分辨率、偶数对齐、夹在画面内）
+    cw = min(iw, max(2, int(round(iw * w_pct / 100.0)) // 2 * 2))
+    ch = min(ih, max(2, int(round(ih * h_pct / 100.0)) // 2 * 2))
+    cx = max(0, min(iw - cw, int(round(iw * x_pct / 100.0)) // 2 * 2))
+    cy = max(0, min(ih - ch, int(round(ih * y_pct / 100.0)) // 2 * 2))
+    if block.get("style") == "bar":
+        # 纯色条：黑色 92% 不透明，盖住但不完全死黑（能看出下面有画面）
+        chains.append(
+            f"{pre}drawbox=x={cx}:y={cy}:w={cw}:h={ch}:color=black@0.92:t=fill[oc{i}]"
+        )
+        return f"[oc{i}]", (iw, ih)
+    # 模糊（默认）：split → crop 选区 → boxblur → overlay 回原位（其余画面零损失）
+    radius = max(SUBTITLE_BLUR_MIN,
+                 min(SUBTITLE_BLUR_MAX,
+                     int(round(min(iw, ih) * SUBTITLE_BLUR_SHORT_RATIO)) // 2 * 2))
+    chains.append(f"{pre}split=2[oc{i}a][oc{i}b]")
+    chains.append(f"[oc{i}b]crop={cw}:{ch}:{cx}:{cy},boxblur={radius}:2[oc{i}blur]")
+    chains.append(f"[oc{i}a][oc{i}blur]overlay={cx}:{cy}[oc{i}]")
+    return f"[oc{i}]", (iw, ih)
+
+
+def _candidate_pool(slot: dict, ratio: str | None = None) -> list[dict]:
+    """槽位里「可用候选」：letter ∈ a/b/c、media 未丢失、文件存在；ratio 给定则只要同比例。"""
+    out: list[dict] = []
+    for c in slot.get("candidates") or []:
+        if c.get("letter") not in ("a", "b", "c"):
+            continue
+        if c.get("media_status") == "missing":
+            continue
+        if ratio is not None and c.get("ratio") != ratio:
+            continue
+        path = Path(c.get("abs_path") or "")
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+        out.append(c)
+    return out
+
+
+def _collect_task_media(conn: sqlite3.Connection, config: list[dict]) -> list[Path]:
+    """S7：收集本任务会用到的唯一素材路径（ASR 识别范围）。
+
+    判定口径与 run_task 出片时的候选过滤一致：已勾选条目的框架候选里
+    ``letter ∈ a/b/c``、``ratio ∈ item.ratios``、media 未丢失、文件存在。
+    随机/轮换每次只用一部分候选，这里故意放宽到「全部可用候选」（只多识别几条、
+    多花首次识别时间，换来缓存命中率，符合规划 §3.3「收集唯一 media 集合」）。
+    v4.77：开了跨比例回退的条目，把「同比例下真的会回退到」的其他比例候选也纳入
+    识别范围（固定组只收该组字母，且只在同比例缺该组时才需要），避免跨比例段
+    因为没识别而丢字幕；同比例候选够用时不会多识别。
+    结果按路径排序，日志里的「识别 3/12」才是稳定顺序。
+    """
+    found: dict[str, Path] = {}
+    for item in config:
+        try:
+            fw = _load_framework(conn, int(item.get("framework_id")))
+        except (TypeError, ValueError, sqlite3.Error):
+            continue
+        ratios = set(item.get("ratios") or [])
+        allow_mixed = _allow_mixed(item)
+        swap = item.get("swap_mode", "fixed")
+        group = item.get("fixed_group", "a")
+        for slot in fw["slots"]:
+            pools: list[list[dict]] = []
+            for ratio in ratios:
+                same = _candidate_pool(slot, ratio)
+                pools.append(same)
+                if not allow_mixed:
+                    continue
+                need_cross = (
+                    not same if swap != "fixed"
+                    else not any(c.get("letter") == group for c in same)
+                )
+                if need_cross:
+                    pools.append([
+                        c for c in _candidate_pool(slot)
+                        if c.get("ratio") != ratio
+                        and (swap != "fixed" or c.get("letter") == group)
+                    ])
+            for pool in pools:
+                for cand in pool:
+                    path = Path(cand.get("abs_path") or "")
+                    try:
+                        key = str(path.expanduser().resolve())
+                    except OSError:
+                        continue
+                    found.setdefault(key, path)
+    return [found[key] for key in sorted(found)]
+
+
+def _prepare_transcripts(conn: sqlite3.Connection, task_id: int,
+                         config: list[dict]) -> tuple[dict[str, dict], list[str]]:
+    """S7 任务准备：逐条识别唯一素材，返回 ``({素材路径: 转写结果}, 日志行列表)``。
+
+    任何一次识别失败（ASRError / 文件读不了 / 模型缺失）都回滚成「整个任务不出
+    字幕」——只写日志、不阻断出片（规划 §3.6 失败降级）。每步都检查取消。
+    """
+    paths = _collect_task_media(conn, config)
+    if not paths:
+        return {}, ["[字幕] 没有可用素材，已跳过生成字幕"]
+    info = asr.model_info()
+    model_label = Path(info.get("path") or "").name or str(info.get("path") or "未知")
+    # 模型信息先落库，日志顺序才是「模型 → 识别 1/N → 已识别 N 条」
+    _log(conn, task_id, f"[字幕] 识别模型：{model_label}（共 {len(paths)} 条素材）")
+    conn.commit()
+    logs: list[str] = []
+    transcripts: dict[str, dict] = {}
+    for index, path in enumerate(paths, 1):
+        if _is_cancelled(conn, task_id):
+            return {}, ["[字幕] 任务已取消，停止识别"]
+        _log(conn, task_id, f"[字幕] 识别 {index}/{len(paths)}…")
+        conn.commit()
+        try:
+            transcripts[str(path)] = asr.transcribe_cached(path)
+        except Exception as exc:  # ASRError 是 ValueError 子类；其他异常也一并降级
+            return {}, [f"[字幕] 识别失败，已跳过：{exc}（本轮成片不出字幕）"]
+    logs.append(f"[字幕] 已识别 {len(transcripts)} 条素材")
+    return transcripts, logs
+
+
+def _output_subtitle_segments(segs: list[dict], intro_dur: float, outro_dur: float,
+                              cta: dict | None) -> list[dict]:
+    """S7：把本条成片的片段组装成 asr.build_output_cues 需要的 segments 列表。
+
+    顺序与 ``_render`` 的 concat 顺序一致：片头（兼容字段，静帧占时长）→ 素材段 →
+    片尾（兼容字段，静帧占时长）→ 片尾 CTA（静帧、无字幕）。片头/片尾本来就不该有
+    字幕（规划 §3.3），用 still=True 只占时长，避免它们把后面的字幕整体推偏。
+    """
+    segments: list[dict] = []
+    if intro_dur > 0:
+        segments.append({"media_path": "", "trim_in": None, "trim_out": None,
+                         "duration": round(float(intro_dur), 3), "still": True})
+    for seg in segs:
+        segments.append({
+            "media_path": seg.get("abs_path"),
+            "trim_in": seg.get("trim_in"),
+            "trim_out": seg.get("trim_out"),
+            "duration": seg.get("duration"),
+            "still": False,
+        })
+    if outro_dur > 0:
+        segments.append({"media_path": "", "trim_in": None, "trim_out": None,
+                         "duration": round(float(outro_dur), 3), "still": True})
+    if cta:
+        segments.append({"media_path": "", "trim_in": None, "trim_out": None,
+                         "duration": round(float(cta.get("seconds") or 0), 3), "still": True})
+    return segments
+
+
+_task_queue: "queue.Queue[int]" = queue.Queue()
+
+
+def _build_vary(vary: dict, seed: int, w: int, h: int) -> tuple[str, str, float]:
+    """M3 差异化包装：按变体种子生成确定性的滤镜链（视频/音频）和真实变速倍率。
+
+    返回 ``(vf_chain, af_chain, speed)``。``speed`` 语义与 ``asr.build_output_cues``
+    一致：``>1`` 播放变快（``setpts=PTS/speed`` + ``atempo=speed``），``<1`` 慢放，
+    ``1.0`` = 不变速。**调用方必须把同一个 speed 同时喂给字幕时间轴与 _render**，
+    否则烧录的字幕会和画面错位（变速档位是随机抽的，不能事后猜）。
+    """
+    rng = random.Random(seed)
+    vf: list[str] = []
+    af: list[str] = []
+    speed = 1.0
+    lv = _vary_level(vary.get("speed"))
+    if lv:
+        f = float(rng.choice(SPEED_LEVELS[lv]))
+        if f != 1.0:
+            speed = f
+            vf.append(f"setpts=PTS/{f}")
+            af.append(f"atempo={f}")
+    # v4.76：mirror 支持 "half"（随机约半数，旧值 True 兼容）/"all"（全部镜像）
+    mirror = vary.get("mirror")
+    if mirror == "all":
+        vf.append("hflip")
+    elif mirror and rng.random() < 0.5:
+        vf.append("hflip")
+    lv = _vary_level(vary.get("zoom"))
+    if lv:
+        factor = ZOOM_LEVELS[lv]
+        cw = int(w * factor) // 2 * 2
+        ch = int(h * factor) // 2 * 2
+        if cw >= 16 and ch >= 16:
+            vf.append(f"crop={cw}:{ch}:(iw-{cw})/2:(ih-{ch})/2,scale={w}:{h}")
+    lv = _vary_level(vary.get("color"))
+    if lv:
+        lo, hi, hue_max = COLOR_LEVELS[lv]
+        sat = round(rng.uniform(lo, hi), 3)
+        hue = rng.choice(range(-hue_max, hue_max + 1))
+        vf.append(f"eq=saturation={sat}")
+        if hue:
+            vf.append(f"hue=h={hue}")
+    return ",".join(vf), ",".join(af), speed
+
+
+
+def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
+    if not mid:
+        return None
+    row = conn.execute("SELECT abs_path, status FROM media WHERE id = ?", (mid,)).fetchone()
+    if row and row["status"] != "missing" and Path(row["abs_path"]).is_file():
+        return Path(row["abs_path"])
+    return None
+
+
+def enqueue(task_id: int) -> None:
+    _task_queue.put(task_id)
+
+
+def recover_interrupted() -> int:
+    """启动时把上次没跑完的任务标成「已中断」。
+
+    渲染队列只在内存里（queue.Queue + daemon 线程），应用被关掉后队列就没了；
+    如果只清队列不改库，任务会永远停在「出片中」。已产出的成片记录保留，
+    用户可以在任务行点「重跑」用同一份配置重新出一批。
+    """
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM tasks WHERE status IN ('pending', 'running')"
+        ).fetchall()
+        for r in rows:
+            _log(conn, r["id"], "[中断] 上次关闭应用时任务未完成，已停止；可重跑")
+            conn.execute(
+                "UPDATE tasks SET status='interrupted', "
+                "finished_at=datetime('now','localtime') WHERE id = ?",
+                (r["id"],),
+            )
+        conn.commit()
+    return len(rows)
+
+
+def _worker() -> None:
+    while True:
+        tid = _task_queue.get()
+        try:
+            run_task(tid)
+        except Exception as e:
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE tasks SET status='error', log = log || ? WHERE id = ?",
+                    (f"\n[错误] 任务异常终止: {e}", tid),
+                )
+                conn.commit()
+
+
+threading.Thread(target=_worker, daemon=True, name="qcmix-render").start()
+
+
+def _log(conn: sqlite3.Connection, task_id: int, msg: str) -> None:
+    conn.execute(
+        "UPDATE tasks SET log = log || ? WHERE id = ?",
+        (f"\n{time.strftime('%H:%M:%S')} {msg}", task_id),
+    )
+
+
+def _is_cancelled(conn: sqlite3.Connection, task_id: int) -> bool:
+    row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return row is None or row["status"] == "cancelled"
+
+
+def _load_framework(conn: sqlite3.Connection, fid: int) -> dict:
+    fw = conn.execute("SELECT * FROM frameworks WHERE id = ?", (fid,)).fetchone()
+    slots = []
+    for s in conn.execute(
+        "SELECT * FROM slots WHERE framework_id = ? ORDER BY position", (fid,)
+    ).fetchall():
+        cands = []
+        for c in conn.execute(
+            "SELECT c.id, c.letter, c.media_id, c.trim_in, c.trim_out, m.abs_path, m.duration, "
+            "m.ratio, m.has_audio, "
+            "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name, m.kind AS media_kind "
+            "FROM candidates c JOIN media m ON m.id = c.media_id "
+            "WHERE c.slot_id = ? ORDER BY c.position",
+            (s["id"],),
+        ).fetchall():
+            cands.append(dict(c))
+        slots.append({"id": s["id"], "name": s["name"], "candidates": cands})
+    return {"id": fid, "name": fw["name"], "slots": slots}
+
+
+def _vary_label(vary: dict) -> str:
+    bits = []
+    if _vary_level(vary.get("speed")): bits.append("变速")
+    mirror = vary.get("mirror")
+    if mirror == "all": bits.append("镜像·全部")
+    elif mirror: bits.append("镜像")
+    if _vary_level(vary.get("zoom")): bits.append("放大")
+    if _vary_level(vary.get("color")): bits.append("调色")
+    if vary.get("intro"): bits.append("片头")
+    if vary.get("outro"): bits.append("片尾")
+    return " · ".join(bits)
+
+
+def _render(
+    segs: list[dict],
+    out_path: Path,
+    vf_chain: str = "",
+    af_chain: str = "",
+    intro: Path | None = None,
+    outro: Path | None = None,
+    intro_has_audio: bool = False,
+    outro_has_audio: bool = False,
+    intro_dur: float = 0.0,
+    outro_dur: float = 0.0,
+    target: tuple[int, int, float] | None = None,
+    fill: str = "blur",
+    audio_norm: bool = False,
+    watermark: dict | None = None,
+    cta: dict | None = None,
+    bgm: dict | None = None,
+    subtitle_srt: Path | None = None,
+    subtitle_style: dict | None = None,
+    subtitle_block: dict | None = None,
+    speed: float = 1.0,
+) -> None:
+    """拼接成片（v4.55 渲染地基；C1 增画面填充 + 音量归一）。
+
+    - 输入统一归一：scale + pad 到目标尺寸、fps、SAR=1、yuv420p——混分辨率/混帧率不再失败；
+    - C1-3 画面填充：输入比例 ≠ 成片比例时按 black / blur / crop 处理（同比例不进分支）；
+    - C1-2 音量归一：loudnorm 接在 concat 与 atempo 之后（开启即走重编码）；
+    - C3 候选裁剪：带 trim_in/trim_out 的输入先 trim/atrim + setpts 归零，再归一；
+    - C2 水印：全局滤镜之后按九宫格 overlay（只按宽等比缩放 + 透明度）；
+    - C2 片尾 CTA：图片按秒数转成尾段参与 concat（无音轨补静音，总时长 +N 秒）；
+    - S5 BGM：全局 BGM 混在 concat 之后、loudnorm 之前；片段 BGM 在该段输入阶段混入，
+      全局 BGM 在片段窗口内让位（volume 表达式置零）；启用 BGM 一律走重编码；
+    - S6 遮挡：每个素材段在 trim 之后、scale/填充之前按源画面百分比盖住选区
+      （blur / 纯色条 / 裁切），片头片尾与 CTA 图不遮挡；
+    - S7 生成字幕：``subtitle_srt`` 在填充/裁切之后、水印之前用 libass 烧录；
+      **时间轴由调用方按同一条 ``speed`` 预先映射好**（``asr.build_output_cues``），
+      这里的 ``speed`` 只做一致性兜底（非法值按 1.0 处理）——SRT 与画面必须同源；
+      有字幕一律走重编码（不能流拷贝）；
+    - 片头/片尾允许不同分辨率；无音轨时用 anullsrc 补静音；
+    - 只有「无滤镜 + 无片头片尾 + 源尺寸/帧率一致」才走流拷贝快路径，其余走归一重编码；
+    - 两条路径都剥离元数据（-map_metadata -1）。
+    """
+    try:
+        speed = float(speed)
+        if speed <= 0:
+            speed = 1.0
+    except (TypeError, ValueError):
+        speed = 1.0
+    w = int(segs[0].get("width") or 0) if segs else 0
+    h = int(segs[0].get("height") or 0) if segs else 0
+    fps = float(segs[0].get("fps") or 0) if segs else 0.0
+    if target:
+        w, h, fps = target
+    if w <= 0 or h <= 0:
+        info = utils.probe(Path(segs[0]["abs_path"]))
+        v = next((x for x in info.get("streams", []) if x.get("codec_type") == "video"), {})
+        w = int(v.get("width") or 720)
+        h = int(v.get("height") or 1280)
+    fps = min(max(float(fps or 30.0), 1.0), 120.0)
+
+    srcs: list[tuple[Path, bool, float, int, int, bool, float | None, float | None]] = []
+    if intro:
+        iw, ih = _media_dims(intro)
+        srcs.append((intro, bool(intro_has_audio), float(intro_dur or 0), iw, ih, False, None, None))
+    for c in segs:
+        ti, to, eff = _seg_trim(c)
+        srcs.append((
+            Path(c["abs_path"]), bool(c.get("has_audio")), eff,
+            int(c.get("width") or 0), int(c.get("height") or 0), False, ti, to,
+        ))
+    if outro:
+        ow, oh = _media_dims(outro)
+        srcs.append((outro, bool(outro_has_audio), float(outro_dur or 0), ow, oh, False, None, None))
+    if cta:
+        cw, ch = _media_dims(cta["path"])
+        srcs.append((Path(cta["path"]), False, float(cta["seconds"]), cw, ch, True, None, None))
+    total_dur = sum(float(d or 0) for _p, _has, d, *_ in srcs) or 1.0
+    # S6 遮挡：只作用在素材段（片头/片尾/CTA 是包装素材，不该被原片字幕遮挡盖住）。
+    # srcs 顺序 = [片头?] + segs + [片尾?] + [CTA?]，所以素材段是连续的一段下标。
+    occlude_from = 1 if intro else 0
+    occlude_to = occlude_from + len(segs)
+    # ---- S5 BGM：片段窗口（成片时间轴坐标；全局 BGM 在这些区间让位）----
+    clip_seg: dict[int, dict] = {}          # srcs 下标 → 片段 BGM 描述
+    bgm_windows: list[tuple[float, float]] = []
+    if bgm:
+        clip_by_media = {int(c["media_id"]): c for c in (bgm.get("clips") or [])}
+        seg_offset = 1 if intro else 0
+        timeline = float(intro_dur or 0) if intro else 0.0
+        for j, c in enumerate(segs):
+            eff = _seg_trim(c)[2]
+            mid = c.get("media_id")
+            if mid is not None and int(mid) in clip_by_media:
+                clip_seg[seg_offset + j] = clip_by_media[int(mid)]
+                bgm_windows.append((timeline, timeline + eff))
+            timeline += eff
+    has_bgm = bool(bgm and (bgm.get("path") or clip_seg))
+    # 边界：全静音输入经 anullsrc 补齐后整条无音可归一，loudnorm 会算出 -inf/NaN 让 AAC 编码失败，
+    # 这种输出直接跳过音量归一（画面流程不受影响）；有 BGM 时混音后仍有声，不能跳过。
+    if audio_norm and not has_bgm and not any(has for _p, has, *_ in srcs):
+        audio_norm = False
+
+    # 快路径：无差异化、无片头片尾，且所有片段尺寸/帧率一致
+    uniform = True
+    for c in segs:
+        if int(c.get("width") or 0) != w or int(c.get("height") or 0) != h:
+            uniform = False
+            break
+        if c.get("fps") and abs(float(c["fps"]) - fps) > 0.01:
+            uniform = False
+            break
+    trimmed_any = any(_seg_trim(c)[0] is not None for c in segs)
+    if not (vf_chain or af_chain or audio_norm or intro or outro or watermark or cta
+            or trimmed_any or has_bgm or subtitle_srt or subtitle_block) and uniform:
+        if _fast_copy_concat(segs, out_path):
+            return
+
+    # 重编码路径：每个输入先归一（尺寸/帧率/SAR/像素格式 + 音轨补齐），再 concat，最后套全局差异化滤镜
+    inputs: list[str] = []
+    for p, _has, _dur, _iw, _ih, still, _ti, _to in srcs:
+        if still:
+            # C2：片尾 CTA 图片 → 按秒数循环成视频片段
+            inputs += ["-loop", "1", "-t", f"{max(0.1, _dur):.3f}", "-i", str(p)]
+        else:
+            inputs += ["-i", str(p)]
+    chains: list[str] = []
+    labels: list[str] = []
+    # S5 BGM 输入：全局 BGM + 各片段 BGM（loop 时 -stream_loop -1；片段级参数各自独立）
+    bgm_main_idx: int | None = None
+    bgm_clip_idx: dict[int, int] = {}
+    if has_bgm:
+        if bgm.get("path"):
+            bgm_main_idx = len(srcs)
+            if bgm.get("loop", True):
+                inputs += ["-stream_loop", "-1"]
+            inputs += ["-i", str(bgm["path"])]
+        for src_i in sorted(clip_seg):
+            clip = clip_seg[src_i]
+            bgm_clip_idx[src_i] = (len(srcs) + (1 if bgm_main_idx is not None else 0)
+                                   + len(bgm_clip_idx))
+            if clip.get("loop", True):
+                inputs += ["-stream_loop", "-1"]
+            inputs += ["-i", str(clip["path"])]
+    null_i = len(srcs) + (1 if bgm_main_idx is not None else 0) + len(bgm_clip_idx)
+    for i, (p, has_audio, dur, iw, ih, _still, ti, to) in enumerate(srcs):
+        # C3：候选裁剪 → 先 trim 到有效片段并把时间戳归零，再进归一/填充
+        vpre = (f"trim=start={ti:.3f}:end={to:.3f},setpts=PTS-STARTPTS,"
+                if ti is not None and to is not None else "")
+        vhead = f"[{i}:v:0]"
+        src_w, src_h = iw, ih
+        # S6：原片字幕遮挡（trim 之后、scale/填充之前，按源画面百分比换算像素）
+        if subtitle_block and occlude_from <= i < occlude_to:
+            vhead, (src_w, src_h) = _occlusion_chains(
+                i, vhead, vpre, subtitle_block, iw, ih, chains
+            )
+            vpre = ""
+        if _same_ratio(src_w, src_h, w, h) or fill == "black":
+            # 同比例（或用户选「黑边」）：等比放进画布，多余留黑（v4.55 原路径）
+            chains.append(
+                f"{vhead}{vpre}scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+            )
+        elif fill == "crop":
+            # 「裁切填满」：放大到铺满画布，再居中裁掉溢出部分（不露黑边）
+            chains.append(
+                f"{vhead}{vpre}scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},"
+                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+            )
+        else:
+            # 「模糊背景」（默认）：背景铺满+模糊，前景等比缩小居中叠加（主体不变形）
+            chains.append(f"{vhead}{vpre}split=2[ba{i}][fa{i}]")
+            chains.append(
+                f"[ba{i}]scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},boxblur={BLUR_RADIUS}:2[bb{i}]"
+            )
+            chains.append(
+                f"[fa{i}]scale={w}:{h}:force_original_aspect_ratio=decrease[ff{i}]"
+            )
+            chains.append(
+                f"[bb{i}][ff{i}]overlay=(W-w)/2:(H-h)/2,"
+                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+            )
+        afmt = "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"
+        clip = clip_seg.get(i)
+        a_src = f"[sa{i}]" if clip else f"[a{i}]"
+        if has_audio:
+            # C3：音频同步裁剪（与视频同一入/出点，时间戳归零）
+            apre = (f"atrim=start={ti:.3f}:end={to:.3f},asetpts=PTS-STARTPTS,"
+                    if ti is not None and to is not None else "")
+            chains.append(f"[{i}:a:0]{apre}{afmt}{a_src}")
+        else:
+            d = dur if dur > 0 else (utils.duration(p) if p.is_file() else 1.0)
+            inputs += ["-f", "lavfi", "-t", f"{max(0.1, d):.3f}", "-i", "anullsrc=r=44100:cl=stereo"]
+            chains.append(f"[{null_i}:a:0]{afmt}{a_src}")
+            null_i += 1
+        if clip:
+            # S5 片段 BGM：在该段输入阶段混入（不替换原声）；长度按段时长循环/裁断
+            seg_dur = max(0.1, float(dur or 0) or 1.0)
+            csteps = [afmt, f"volume={float(clip.get('volume') or 0.12):.3f}"]
+            cfi = float(clip.get("fade_in") or 0.0)
+            cfo = float(clip.get("fade_out") or 0.0)
+            if cfi > 0:
+                csteps.append(f"afade=t=in:st=0:d={cfi:g}")
+            csteps.append(f"atrim=0:{seg_dur:.3f}")
+            if cfo > 0:
+                csteps.append(f"afade=t=out:st={max(0.0, seg_dur - cfo):.3f}:d={cfo:g}")
+            chains.append(f"[{bgm_clip_idx[i]}:a]{','.join(csteps)}[cbgm{i}]")
+            chains.append(
+                f"[sa{i}][cbgm{i}]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[a{i}]"
+            )
+        labels.append(f"[v{i}][a{i}]")
+    n = len(srcs)
+    chains.append("".join(labels) + f"concat=n={n}:v=1:a=1[vv][aa]")
+    vmap, amap = "[vv]", "[aa]"
+    if vf_chain:
+        chains.append(f"[vv]{vf_chain}[vo]")
+        vmap = "[vo]"
+    # S7 生成字幕：差异化/填充之后、水印之前烧录（水印压在最上层）。
+    # 时间轴同源：run_task 用同一条 speed 既做 setpts/atempo（vf/af_chain 里）又生成 SRT，
+    # 所以这里不再二次变换；speed 参数保留在签名里做一致性兜底（非法值按 1.0）。
+    if subtitle_srt is not None:
+        chains.append(
+            f"{vmap}{_subtitle_filter(Path(subtitle_srt), subtitle_style or {}, w, h)}[vsub]"
+        )
+        vmap = "[vsub]"
+    # C1-2 音量归一：接在 concat 与 atempo 之后做单遍 loudnorm
+    if has_bgm:
+        # S5：原声处理（atempo）→ 与全局 BGM 混音 → loudnorm（BGM 不参与素材变速）
+        orig = "[aa]"
+        if af_chain:
+            chains.append(f"[aa]{af_chain}[aa_processed]")
+            orig = "[aa_processed]"
+        if bgm_main_idx is not None:
+            vol = float(bgm.get("volume") if bgm.get("volume") is not None else 0.12)
+            if bgm_windows:
+                # 片段 BGM 窗口内全局 BGM 让位：volume 表达式按窗口置零
+                win = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in bgm_windows)
+                vol_arg = f"volume='if(gt({win},0),0,{vol:.3f})':eval=frame"
+            else:
+                vol_arg = f"volume={vol:.3f}"
+            bsteps = [
+                f"aformat=sample_fmts=fltp:sample_rates={BGM_SAMPLE_RATE}:channel_layouts=stereo",
+                vol_arg,
+            ]
+            fade_in = float(bgm.get("fade_in") or 0.0)
+            fade_out = float(bgm.get("fade_out") or 0.0)
+            if fade_in > 0:
+                bsteps.append(f"afade=t=in:st=0:d={fade_in:g}")
+            bsteps.append(f"atrim=0:{total_dur:.3f}")
+            if fade_out > 0:
+                bsteps.append(f"afade=t=out:st={max(0.0, total_dur - fade_out):.3f}:d={fade_out:g}")
+            chains.append(f"[{bgm_main_idx}:a]{','.join(bsteps)}[bgm]")
+            chains.append(
+                f"{orig}[bgm]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[amix]"
+            )
+            orig = "[amix]"
+        if audio_norm:
+            chains.append(f"{orig}{LOUDNORM}[ao]")
+            orig = "[ao]"
+        amap = orig
+    else:
+        af_all = af_chain
+        if audio_norm:
+            af_all = ",".join(x for x in (af_chain, LOUDNORM) if x)
+        if af_all:
+            chains.append(f"[aa]{af_all}[ao]")
+            amap = "[ao]"
+    # C2 水印：last-mile overlay，九宫格定位、宽度百分比缩放、整体透明度
+    if watermark:
+        wm_w = max(16, int(w * watermark["scale"] / 100.0) // 2 * 2)
+        iw_wm, ih_wm = _media_dims(watermark["path"])
+        wm_h = (max(2, int(round(wm_w * ih_wm / iw_wm / 2.0)) * 2)
+                if iw_wm and ih_wm else wm_w)
+        wm_idx = null_i
+        # 必须给有限时长：无限 -loop 输入会让编码器永不结束（实测输出文件无限增长）；
+        # overlay 用 shortest=1 由主片收尾，水印输入留 2s 余量避免截断。
+        inputs += ["-loop", "1", "-t", f"{total_dur + 2.0:.3f}",
+                   "-i", str(watermark["path"])]
+        alpha = min(1.0, max(0.1, watermark["opacity"] / 100.0))
+        chains.append(
+            f"[{wm_idx}:v]scale={wm_w}:{wm_h},format=rgba,"
+            f"colorchannelmixer=aa={alpha:.3f}[wm]"
+        )
+        wx, wy = _wm_xy(watermark["position"], w, h, wm_w, wm_h)
+        chains.append(f"{vmap}[wm]overlay={wx}:{wy}:shortest=1:format=auto,format=yuv420p[vwm]")
+        vmap = "[vwm]"
+    cmd = [
+        utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        *inputs,
+        "-filter_complex", ";".join(chains),
+        "-map", vmap, "-map", amap,
+        "-map_metadata", "-1",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-r", f"{fps:g}",
+        "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
+        str(out_path),
+    ]
+    utils.run(cmd)
+
+
+def _pick_slot_candidate(slot: dict, ratio: str, swap: str, group: str,
+                         allow_mixed: bool, k: int) -> tuple[dict | None, bool, str]:
+    """v4.77 选材：同比例优先，必要时跨比例回退。
+
+    返回 ``(候选, 是否跨比例, 跳过原因)``；候选为 None 时第三项是写进日志的原因。
+    同比例池内仍按原逻辑（固定组严格匹配字母 / 轮换按 k / 随机）；跨比例回退
+    同样遵守组字母（固定组只回退同组候选）。
+    """
+    same = _candidate_pool(slot, ratio)
+    cross = [c for c in _candidate_pool(slot) if c.get("ratio") != ratio] if allow_mixed else []
+    pools = [(same, False)]
+    if cross:
+        pools.append((cross, True))
+    for pool, is_cross in pools:
+        if not pool:
+            continue
+        if swap == "cycle":
+            return pool[k % len(pool)], is_cross, ""
+        if swap == "random":
+            return random.choice(pool), is_cross, ""
+        pick = next((c for c in pool if c.get("letter") == group), None)
+        if pick is not None:
+            return pick, is_cross, ""
+    if not same:
+        if cross:
+            return None, False, (
+                "在 " + ratio + " 下无「" + group + "」组候选（跨比例回退后仍无）"
+            )
+        return None, False, (
+            "在 " + ratio + " 下无可用候选" + ("（跨比例回退后仍无）" if allow_mixed else "")
+        )
+    return None, False, (
+        "在 " + ratio + " 下无「" + group + "」组候选"
+        + ("（跨比例回退后仍无）" if cross else "")
+    )
+
+
+def _first_same_ratio_dims(fw: dict, ratio: str) -> tuple[int, int] | None:
+    """框架里第一份可用的同比例候选分辨率（跨比例回退时用来定目标画布）。"""
+    for slot in fw["slots"]:
+        for c in _candidate_pool(slot, ratio):
+            w = int(c.get("width") or 0)
+            h = int(c.get("height") or 0)
+            if w > 0 and h > 0:
+                return w, h
+    return None
+
+
+def _target_canvas(segs: list[dict], fw: dict, ratio: str,
+                   cross_used: bool) -> tuple[int, int]:
+    """v4.77 目标画布：未跨比例 = 首段分辨率（旧行为）；跨比例 = 同比例候选分辨率，
+    没有同比例候选时用目标比例的标准画布（1:1 = 1080×1080）。"""
+    if not cross_used:
+        return int(segs[0].get("width") or 0), int(segs[0].get("height") or 0)
+    same = _first_same_ratio_dims(fw, ratio)
+    if same:
+        return same
+    return RATIO_CANVAS.get(
+        ratio, (int(segs[0].get("width") or 0), int(segs[0].get("height") or 0))
+    )
+
+
+def run_task(task_id: int) -> None:
+    with db.connect() as conn:
+        t = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if t is None or t["status"] == "cancelled":
+            return
+        config = json.loads(t["config"])
+        try:
+            music_raw = t["music"]
+        except IndexError:  # 极旧库尚未跑 migrate（正常启动流程会先补列）
+            music_raw = None
+        try:
+            music_cfg = json.loads(music_raw) if music_raw else {}
+        except (TypeError, ValueError):
+            music_cfg = {}
+        if not isinstance(music_cfg, dict):
+            music_cfg = {}
+        # S6/S7 字幕：任务级配置（列不存在/NULL 时按默认：遮挡关、生成关 = 旧行为）
+        try:
+            subtitle_raw = t["subtitle"]
+        except IndexError:
+            subtitle_raw = None
+        subtitle_cfg = _subtitle_cfg(subtitle_raw)
+        conn.execute(
+            "UPDATE tasks SET status='running', log='' WHERE id = ?", (task_id,)
+        )
+        conn.commit()
+
+    out_dir = task_output_root(t) / f"task_{task_id}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # 上次异常中断可能残留 BGM 预裁临时 wav（正常路径每条成片渲染后即删）
+    for stale in out_dir.glob(".bgm-*.wav"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    # S7：上次中断残留的 SRT 临时目录（正常路径任务结束会清掉）
+    shutil.rmtree(out_dir / ".subs", ignore_errors=True)
+    subs_dir = out_dir / ".subs"
+    # C1-1 命名：同目录已有成片参与重名避让（大小写不敏感）
+    taken: set[str] = {p.stem.lower() for p in out_dir.glob("*.mp4")}
+
+    planned = 0
+    for it in config:
+        planned += it["count"] * len(it.get("ratios") or [])
+    processed = 0
+    produced = 0
+    bgm_missing_logged: set[str] = set()
+
+    # S6：遮挡配置 → 渲染描述（crop 不贴边时降级纯色条并记日志，整任务只记一次）
+    subtitle_block, block_note = _subtitle_block(subtitle_cfg)
+    # S7：生成字幕样式；gen.en 时先做任务准备（识别唯一素材），失败即整批不出字幕
+    subtitle_style = _subtitle_gen_style(subtitle_cfg)
+    transcripts: dict[str, dict] = {}
+    with db.connect() as conn:
+        _log(conn, task_id, f"[开始] 计划产出 {planned} 条")
+        if block_note:
+            _log(conn, task_id, f"[字幕] {block_note}")
+        conn.commit()
+        if subtitle_style:
+            transcripts, subtitle_logs = _prepare_transcripts(conn, task_id, config)
+            for line in subtitle_logs:
+                _log(conn, task_id, line)
+            conn.commit()
+    if subtitle_style and not transcripts:
+        subtitle_style = None   # 识别失败 / 无素材：整批不出字幕，但照常出片
+
+    for item_i, item in enumerate(config):
+        fid = item["framework_id"]
+        with db.connect() as conn:
+            fw = _load_framework(conn, fid)
+            vary = item.get("vary") or {}
+            intro = _resolve_media(conn, vary.get("intro"))
+            outro = _resolve_media(conn, vary.get("outro"))
+            # C2：水印 / 片尾 CTA（引用 assets；文件缺失时降级跳过并记日志）
+            wm, wm_note = _resolve_watermark(conn, item.get("watermark"))
+            cta, cta_note = _resolve_cta(conn, item.get("cta"))
+        # 片头/片尾的音频与时长只探测一次（每个输出复用），无音轨时渲染补静音
+        intro_has_audio = bool(intro and utils.has_audio(intro))
+        outro_has_audio = bool(outro and utils.has_audio(outro))
+        intro_dur = utils.duration(intro) if intro else 0.0
+        outro_dur = utils.duration(outro) if outro else 0.0
+        vary_label = _vary_label({**vary, "intro": bool(intro), "outro": bool(outro)})
+        opts = _item_options(item)
+        allow_mixed = _allow_mixed(item)
+        if wm_note or cta_note:
+            with db.connect() as conn:
+                for note in (wm_note, cta_note):
+                    if note:
+                        _log(conn, task_id, f"[包装] {note}")
+                conn.commit()
+        swap = item.get("swap_mode", "fixed")
+        group = item.get("fixed_group", "a")
+        ratios = item.get("ratios") or []
+        for ratio in ratios:
+            seq = 0   # C1-1：{序号} 按比例批内自增（001 起）
+            for k in range(item["count"]):
+                seq += 1
+                with db.connect() as conn:
+                    if _is_cancelled(conn, task_id):
+                        conn.execute(
+                            "UPDATE tasks SET status='cancelled', finished_at=datetime('now','localtime') WHERE id = ?",
+                            (task_id,),
+                        )
+                        conn.commit()
+                        shutil.rmtree(subs_dir, ignore_errors=True)
+                        return
+                segs: list[dict] = []
+                missing_slot = None
+                missing_why = ""
+                cross_used = False
+                for slot in fw["slots"]:
+                    # v4.47：未分配（letter='') 候选不参与出片——固定组严格匹配组，
+                    # 轮换/随机也只使用已分到 a/b/c 的候选；无可用候选则跳过该槽位并记日志。
+                    # v4.77：同比例优先；该槽位同比例不可用时，按开关跨比例回退（用填充处理）。
+                    c, is_cross, why = _pick_slot_candidate(
+                        slot, ratio, swap, group, allow_mixed, k
+                    )
+                    if c is None:
+                        missing_slot = slot["name"]
+                        missing_why = why
+                        break
+                    cross_used = cross_used or is_cross
+                    seg = {**c, "slot": slot["name"]}
+                    ti, to, eff = _seg_trim(seg)
+                    seg["trim_in"], seg["trim_out"] = ti, to
+                    seg["eff_duration"] = eff
+                    segs.append(seg)
+                base_stem = naming.render_stem(
+                    opts["name_tpl"], framework=fw["name"], seq=seq,
+                    ratio=ratio, item=item_i + 1,
+                )
+                if missing_slot:
+                    with db.connect() as conn:
+                        _log(conn, task_id, f"[跳过] {base_stem}: 槽位「{missing_slot}」{missing_why}")
+                        conn.commit()
+                else:
+                    name = naming.unique_stem(base_stem, out_dir, taken)
+                    out_path = out_dir / f"{name}.mp4"
+                    # S5：本条成片的 BGM（四层级联 + 预裁；曲目文件缺失时降级为不混 BGM）
+                    bgm, bgm_notes, bgm_temps, bgm_label = None, [], [], ""
+                    try:
+                        with db.connect() as conn:
+                            bgm, bgm_notes, bgm_temps, bgm_label = _prepare_music(
+                                conn, music_cfg, framework_id=fid, item_index=item_i,
+                                seq=seq, out_dir=out_dir,
+                            )
+                    except Exception as e:
+                        bgm, bgm_temps, bgm_label = None, [], ""
+                        bgm_notes = [f"BGM 准备失败，已跳过（{e}）"]
+                    for note in bgm_notes:
+                        if note in bgm_missing_logged:
+                            continue
+                        bgm_missing_logged.add(note)
+                        with db.connect() as conn:
+                            _log(conn, task_id, f"[BGM] {note}")
+                            conn.commit()
+                    subtitle_srt = None   # S7：本条成片的 SRT（渲染后即删）
+                    try:
+                        # v4.77：目标画布按目标比例定——跨比例回退时不能沿用首段分辨率，
+                        # 否则 9:16 素材出的 1:1 成片会变成 9:16 尺寸。
+                        # 放在 try 内：空槽位框架等异常保持「每条失败继续下一条」的旧行为。
+                        w, h = _target_canvas(segs, fw, ratio, cross_used)
+                        # S7：变速档位是随机的，speed 必须同时给字幕时间轴和渲染层
+                        vf_chain, af_chain, speed = _build_vary(
+                            vary, task_id * 100000 + item_i * 1000 + k, int(w or 0), int(h or 0)
+                        )
+                        target = (w, h, float(segs[0].get("fps") or 30.0))
+                        fill_used = _fill_applies(
+                            segs, intro, outro, int(w or 0), int(h or 0), opts["fill"], cta=cta
+                        )
+                        audio_any = (
+                            any(bool(x.get("has_audio")) for x in segs)
+                            or intro_has_audio or outro_has_audio
+                        )
+                        audio_norm_used = bool(opts["audio_norm"] and audio_any)
+                        # S7：本条成片的字幕时间轴（trim 偏移 → 拼接累计 → 1/speed → CTA 无字幕）
+                        subtitle_style_used = None
+                        cue_count = 0
+                        if transcripts and subtitle_style:
+                            try:
+                                segments = _output_subtitle_segments(
+                                    segs, intro_dur, outro_dur, cta
+                                )
+                                cues = asr.build_output_cues(segments, transcripts, speed)
+                                if cues:
+                                    # 中文不自动折行：先按画布宽度硬换行，再落 SRT
+                                    cues = _wrap_cues(cues, int(w or 0), int(h or 0),
+                                                      subtitle_style)
+                                    subtitle_srt = asr.write_srt(cues, subs_dir / f"{name}.srt")
+                                    subtitle_style_used = subtitle_style
+                                    cue_count = len(cues)
+                            except Exception as e:  # 时间轴/SRT 失败：降级为不烧字幕，不拖垮出片
+                                subtitle_srt, subtitle_style_used, cue_count = None, None, 0
+                                with db.connect() as conn:
+                                    _log(conn, task_id, f"[字幕] {name}: 字幕生成失败，已跳过：{e}")
+                                    conn.commit()
+                        _render(
+                            segs, out_path, vf_chain=vf_chain, af_chain=af_chain,
+                            intro=intro, outro=outro,
+                            intro_has_audio=intro_has_audio, outro_has_audio=outro_has_audio,
+                            intro_dur=intro_dur, outro_dur=outro_dur,
+                            target=target, fill=opts["fill"], audio_norm=audio_norm_used,
+                            watermark=wm, cta=cta, bgm=bgm,
+                            subtitle_srt=subtitle_srt, subtitle_style=subtitle_style_used,
+                            subtitle_block=subtitle_block, speed=speed,
+                        )
+                        dur = utils.duration(out_path)
+                        opt_label = _option_label(
+                            opts, fill_applied=fill_used, audio_applied=audio_norm_used,
+                            watermark=wm, cta=cta, bgm=bgm_label, cross_ratio=cross_used,
+                        )
+                        with db.connect() as conn:
+                            cur = conn.execute(
+                                "INSERT INTO results (task_id, index_num, name, abs_path, duration, "
+                                "width, height, ratio, framework_id, segments, status) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done')",
+                                (
+                                    task_id, produced, name, str(out_path), round(dur, 3),
+                                    int(w or 0), int(h or 0),
+                                    ratio, fid,
+                                    json.dumps(
+                                        [
+                                            {
+                                                "slot": s["slot"],
+                                                "letter": s["letter"],
+                                                "media_id": s.get("media_id"),
+                                                "name": s["media_name"],
+                                                "duration": s.get("eff_duration", s["duration"]),
+                                                **({"trim_in": s["trim_in"], "trim_out": s["trim_out"]}
+                                                   if s.get("trim_in") is not None else {}),
+                                            }
+                                            for s in segs
+                                        ],
+                                        ensure_ascii=False,
+                                    ),
+                                ),
+                            )
+                            rid = cur.lastrowid
+                            # C1-4 封面帧：出片后抽一帧入库（越界回退首帧并记日志）
+                            cover, cover_note = "", ""
+                            if rid:
+                                try:
+                                    cover, cover_note = _make_cover(
+                                        out_path, rid, opts["cover_mode"], opts["cover_sec"], dur
+                                    )
+                                except Exception as e:
+                                    cover_note = f"封面提取失败：{e}"
+                                if cover:
+                                    conn.execute(
+                                        "UPDATE results SET cover = ? WHERE id = ?", (cover, rid)
+                                    )
+                            produced += 1
+                            trim_used = any(x.get("trim_in") is not None for x in segs)
+                            sub_label = f"字幕（{cue_count} 句）" if cue_count else ""
+                            bits = " · ".join(x for x in (vary_label, opt_label,
+                                                          "裁剪" if trim_used else "",
+                                                          sub_label) if x)
+                            _log(conn, task_id, f"[完成] {name} ({dur:.1f}s)" + (f" · {bits}" if bits else ""))
+                            if cover_note:
+                                _log(conn, task_id, f"[封面] {name}: {cover_note}")
+                            if opts["audio_norm"] and not audio_any:
+                                _log(conn, task_id, f"[音量] {name}: 本条无音轨，已跳过音量归一")
+                            conn.commit()
+                    except Exception as e:
+                        with db.connect() as conn:
+                            _log(conn, task_id, f"[失败] {name}: {e}")
+                            conn.commit()
+                    finally:
+                        # 拼接清单 / BGM 预裁临时 wav / 字幕 SRT 只是给 ffmpeg 的中间文件，
+                        # 成功失败都别留在成片目录里（.subs 目录在任务结束时统一清）
+                        if subtitle_srt is not None:
+                            try:
+                                subtitle_srt.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                        for tmp in bgm_temps:
+                            try:
+                                tmp.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                        try:
+                            out_path.with_suffix(".txt").unlink()
+                        except OSError:
+                            pass
+                processed += 1
+                with db.connect() as conn:
+                    conn.execute(
+                        "UPDATE tasks SET done = ?, progress = ? WHERE id = ?",
+                        (processed, round(processed / max(planned, 1), 3), task_id),
+                    )
+                    conn.commit()
+
+    with db.connect() as conn:
+        _log(conn, task_id, f"[结束] 产出 {produced} 条，处理 {processed}/{planned}")
+        conn.execute(
+            "UPDATE tasks SET status='done', total=?, finished_at=datetime('now','localtime') WHERE id = ?",
+            (produced, task_id),
+        )
+        conn.commit()
+    # S7：字幕 SRT 全部是渲染中间产物，任务结束统一清目录（每条成片渲染后已单独删）
+    shutil.rmtree(subs_dir, ignore_errors=True)

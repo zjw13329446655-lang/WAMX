@@ -1,0 +1,24 @@
+[project]
+name = "qcmix"
+version = "0.9.1"
+description = "本地巨量千川素材自动混剪工具（M0：拆条 / 转写 / 字幕 / 拼接）"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "faster-whisper>=1.0,<2",
+    "scenedetect[opencv]>=0.6.3,<0.7",
+    "av>=13",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+]
+
+[project.scripts]
+qcmix = "qcmix.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["backend"]

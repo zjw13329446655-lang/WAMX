@@ -1,0 +1,14 @@
+{
+  "name": "wamx-shell",
+  "private": true,
+  "version": "0.1.0",
+  "description": "WAMX Tauri v2 桌面壳（本地 Python sidecar + 原生窗口）",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

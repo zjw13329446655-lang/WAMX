@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 素材库（v3.0 新导航壳 · 玻璃筛选栏 · 4 列卡片墙）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* 页面专属：只做布局，颜色/材质/圆角全部走 design-tokens.css v7.1 */
+  html, body { height: 100%; overflow: hidden; }
+
+  /* 4 列卡片墙：1366 内容宽 1070 → 4 列；1024 内容宽 728 → 3 列（minmax(200px,1fr)） */
+  .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--grid-card-min, 200px), 1fr)); gap: var(--s-4); align-content: start; }
+  .content-body .loading-grid { padding: 0; }
+  .content-body .empty { padding: 64px var(--s-5); }
+  .grid-note { margin-top: var(--s-4); padding-bottom: var(--s-2); }
+
+  /* 页头 / subbar 局部布局 */
+  .content-head .btn, .content-head .search-wrap, .content-head .seg { flex: none; }
+  .content-head .right { flex: none; }
+  .content-sub .right { min-width: 0; }
+  .gray-note { color: var(--text-2); font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+  .view-seg button { padding: 0 9px; }
+  .view-seg button svg { width: 14px; height: 14px; }
+  .view-seg button:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* 卡片上的小标签：中性灰胶囊（只做分类，不承载状态语义） */
+  .tags-mini { display: flex; gap: 4px; overflow: hidden; flex: none; max-width: 58%; }
+  .chip-mini {
+    height: 20px; padding: 0 8px; display: inline-flex; align-items: center;
+    font-size: var(--fs-10); color: var(--text-2);
+    border: 1px solid var(--line-2); border-radius: var(--r-pill); white-space: nowrap;
+  }
+
+  /* 设计样张标注（固定右下，不遮挡交互） */
+  .proto-tag {
+    position: fixed; right: 12px; bottom: 10px; z-index: 90;
+    background: var(--bg-1); color: var(--text-2); border: 1px solid var(--line-2);
+    padding: 3px 10px; border-radius: var(--r-1); font-size: var(--fs-11);
+    box-shadow: var(--sh-1); pointer-events: none;
+  }
+
+  /* 详情弹窗主体 */
+  .detail-body { display: flex; min-height: 0; }
+  .media-pane { flex: 1; min-width: 0; background: var(--media-bg); display: flex; align-items: center; justify-content: center; position: relative; }
+  .media-pane img { width: 100%; height: 100%; max-height: 76vh; object-fit: contain; display: block; }
+  .media-pane .bigplay {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 52px; height: 52px; border-radius: 50%; background: rgba(0, 0, 0, .8); color: #fff;
+    border: none; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: transform var(--t-fast), background var(--t-fast);
+  }
+  .media-pane .bigplay:hover { background: #000; transform: translate(-50%, -50%) scale(1.06); }
+  .media-pane .bigplay svg { width: 20px; height: 20px; margin-left: 2px; }
+  .info-pane { width: var(--detail-w); flex: none; padding: 20px; overflow-y: auto; max-height: 76vh; }
+  .info-pane h3 { font-size: var(--fs-16); font-weight: 600; margin-bottom: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 导入进度浮卡 */
+  .import-card {
+    position: fixed; right: 24px; bottom: 24px; z-index: 150; width: 330px;
+    background: var(--bg-1); border: 1px solid var(--line-1); border-radius: var(--r-4);
+    box-shadow: var(--sh-2); padding: 16px; display: none;
+  }
+  .import-card .t { font-size: 13px; font-weight: 500; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+  .import-card .t svg { width: 15px; height: 15px; color: var(--text-1); }
+</style>
+</head>
+<body data-page="lib">
+
+<div class="app-shell">
+
+  <!-- ==================== 56px 深色玻璃图标轨 ==================== -->
+  <nav class="rail" aria-label="主导航">
+    <a class="rail-brand" href="04-素材库.html" title="WAMX" aria-label="WAMX 素材库">
+      <img src="logo/wamx-mark-sq-64.png" alt="WAMX"/>
+    </a>
+    <div class="rail-nav">
+      <button class="rail-btn active" aria-current="page" aria-label="素材库" title="素材库" onclick="toast('提示','当前已在「素材库」（原型演示）')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg>
+      </button>
+      <button class="rail-btn" aria-label="爆款框架" title="爆款框架" onclick="demoNav('爆款框架','02-框架编辑器.html')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+      </button>
+      <button class="rail-btn" aria-label="出片任务" title="出片任务" onclick="demoNav('出片任务','03-任务面板.html')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
+      </button>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-sep"></div>
+    <div class="rail-foot">
+      <!-- theme.js 向 .topbar-actions 注入主题切换按钮（保留该容器） -->
+      <div class="topbar-actions">
+        <button class="rail-btn" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹" onclick="toast('提示','打开库文件夹（原型演示）')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+        <button class="rail-btn" aria-label="标签管理" title="标签管理" onclick="openTags()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ==================== 240px 玻璃筛选栏 ==================== -->
+  <aside class="side-panel" aria-label="素材筛选">
+    <div class="side-head">
+      <h1>素材库</h1>
+      <div class="meta">12 个素材 · 4 成片 · 8 片段</div>
+    </div>
+
+    <div class="side-scroll">
+      <div class="side-item active" data-filter="all" role="button" tabindex="0" onclick="setFilter('all', '', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg>
+        <span>全部素材</span><span class="n">12</span>
+      </div>
+      <div class="side-item" data-filter="missing" role="button" tabindex="0" onclick="setFilter('missing', '', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg>
+        <span>已失效</span><span class="n">2</span>
+      </div>
+
+      <div class="side-title">类型</div>
+      <div class="side-item" data-filter="type" data-value="video" role="button" tabindex="0" onclick="setFilter('type', 'video', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/></svg>
+        <span>成片</span><span class="n">4</span>
+      </div>
+      <div class="side-item" data-filter="type" data-value="clip" role="button" tabindex="0" onclick="setFilter('type', 'clip', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"><circle cx="12" cy="12" r="7"/></svg>
+        <span>片段</span><span class="n">8</span>
+      </div>
+
+      <div class="side-title">文件夹
+        <button class="mini" aria-label="新建文件夹" title="新建文件夹" onclick="toast('提示','新建文件夹（原型演示）')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div class="side-item" data-filter="folder" data-value="f1" role="button" tabindex="0" onclick="setFilter('folder', 'f1', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>七月拍摄</span><span class="n">4</span>
+      </div>
+      <div class="side-item" data-filter="folder" data-value="f2" role="button" tabindex="0" onclick="setFilter('folder', 'f2', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>八月拍摄</span><span class="n">4</span>
+      </div>
+      <div class="side-item" data-filter="folder" data-value="f3" role="button" tabindex="0" onclick="setFilter('folder', 'f3', this)" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>拆条片段</span><span class="n">4</span>
+      </div>
+      <div class="side-item add" role="button" tabindex="0" onclick="toast('提示','新建文件夹（原型演示）')" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>新建文件夹</span>
+      </div>
+
+      <div class="side-title">标签
+        <button class="mini" aria-label="管理标签" title="管理标签" onclick="openTags()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg></button>
+      </div>
+      <div class="side-item" data-filter="tag" data-value="口播" role="button" tabindex="0" onclick="setFilter('tag', '口播', this)" onkeydown="sideKey(event, this)">
+        <span class="dot"></span><span>口播</span><span class="n">4</span>
+      </div>
+      <div class="side-item" data-filter="tag" data-value="特写" role="button" tabindex="0" onclick="setFilter('tag', '特写', this)" onkeydown="sideKey(event, this)">
+        <span class="dot"></span><span>特写</span><span class="n">4</span>
+      </div>
+      <div class="side-item" data-filter="tag" data-value="促销" role="button" tabindex="0" onclick="setFilter('tag', '促销', this)" onkeydown="sideKey(event, this)">
+        <span class="dot"></span><span>促销</span><span class="n">3</span>
+      </div>
+      <div class="side-item" data-filter="tag" data-value="信任背书" role="button" tabindex="0" onclick="setFilter('tag', '信任背书', this)" onkeydown="sideKey(event, this)">
+        <span class="dot"></span><span>信任背书</span><span class="n">2</span>
+      </div>
+      <div class="side-item add" role="button" tabindex="0" onclick="openTags()" onkeydown="sideKey(event, this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>管理标签</span>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <div class="stats-box" aria-label="库统计">
+        <div class="t">库统计</div>
+        <div class="nums">
+          <div class="cell"><b id="statMedia" class="num">4</b><span>成片</span></div>
+          <div class="cell"><b id="statClip" class="num">8</b><span>片段</span></div>
+          <div class="cell warn"><b id="statMiss" class="num">2</b><span>失效</span></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 内容区 ==================== -->
+  <div class="main-col">
+    <section class="page" data-page="lib" aria-label="素材库">
+      <!-- 内容页头：搜索 220 + 导入类型 seg + 扫描 + 导入（primary）+ 重扫 -->
+      <div class="content-head">
+        <span class="search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
+          <input class="input" id="q" placeholder="搜索文件名 / 标签…" aria-label="搜索素材" autocomplete="off"/>
+        </span>
+        <span class="seg" id="importSeg" role="group" aria-label="导入类型">
+          <button class="on" data-k="video" onclick="setImportKind('video')">成片</button>
+          <button data-k="clip" onclick="setImportKind('clip')">片段</button>
+        </span>
+        <button class="btn btn-ghost" onclick="openModal('scanModal')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg>扫描文件夹
+        </button>
+        <button class="btn btn-primary" onclick="startImport()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3M7 9l5-5 5 5M12 4v12"/></svg><span id="importLabel">导入文件</span>
+        </button>
+        <div class="right">
+          <button class="btn btn-icon" title="演示错误态" aria-label="演示错误态" onclick="toggleError()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-sm" onclick="startRescan()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>重扫
+          </button>
+        </div>
+      </div>
+
+      <!-- subbar：当前筛选摘要 · 共 N 个 + 视图切换占位 -->
+      <div class="content-sub">
+        <span id="filterSummary" role="status">全部素材 · 共 <b>12</b> 个</span>
+        <span class="right">
+          <span class="gray-note" title="演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶">演示缩略图为灰阶占位</span>
+          <span class="seg view-seg" role="group" aria-label="视图切换（演示占位）">
+            <button class="on" aria-label="卡片视图" title="卡片视图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/></svg></button>
+            <button aria-label="列表视图（后续）" title="列表视图（后续）" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          </span>
+        </span>
+      </div>
+
+      <div class="content-body">
+        <div class="error-banner" id="errBanner" style="display:none;margin:0 0 12px" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+          <span><b>加载失败：</b>无法读取资源库（磁盘被占用 / 数据库锁定）。<a href="javascript:void(0)" onclick="toggleError()">重试</a> 或点右上角「重扫」。</span>
+        </div>
+        <div id="grid"></div>
+        <p class="note grid-note">演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶。库统计随导入 / 重扫滚动更新。</p>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ==================== 详情弹窗 ==================== -->
+<div class="modal" id="detailModal" role="dialog" aria-modal="true" aria-label="素材详情" style="display:none">
+  <div class="modal-box large">
+    <div class="modal-head">
+      <h2 id="dName">素材详情</h2>
+      <span class="badge green" id="dBadge">正常</span>
+      <button class="btn btn-icon" aria-label="关闭" onclick="closeDetail()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="detail-body">
+      <div class="media-pane" id="dMedia">
+        <img id="dThumb" alt=""/>
+        <button class="bigplay" aria-label="播放预览" onclick="toast('提示','播放预览（原型演示）')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg></button>
+      </div>
+      <div class="info-pane">
+        <h3 id="dTitle"></h3>
+        <div class="dl">
+          <div><label>类型</label><span id="dKind"></span></div>
+          <div><label>时长</label><span class="num" id="dDur"></span></div>
+          <div><label>分辨率</label><span id="dRes"></span></div>
+          <div><label>大小</label><span class="num" id="dSize"></span></div>
+          <div><label>拆条</label><span id="dSplit"></span></div>
+          <div><label>路径</label><span class="path" id="dPath"></span></div>
+          <div><label>状态</label><span id="dStatus"></span></div>
+        </div>
+        <div class="edit-row"><label>评分</label>
+          <span id="dStars" role="img" aria-label="评分"></span>
+        </div>
+        <div class="edit-row"><label>标签</label>
+          <div class="chips-edit">
+            <span class="chip chip-tag pick">口播</span>
+            <span class="chip chip-tag pick on">特写</span>
+            <span class="chip chip-tag pick">促销</span>
+            <label class="tag-add" title="输入后回车添加">
+              <span class="tag-add-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <input placeholder="新建标签" aria-label="新建标签名称，输入后回车添加"/>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div class="edit-row"><label>移动到</label>
+          <select class="select input-sm" style="min-width:160px" aria-label="移动到文件夹"><option>（根目录）</option><option>七月拍摄</option><option>八月拍摄</option><option>拆条片段</option></select>
+        </div>
+        <p class="note" style="margin-bottom:12px">演示占位图为灰阶；产品中缩略图保留素材原色（内容优先），仅失效态灰阶。</p>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <button class="btn btn-primary" id="dSplitBtn" onclick="splitMedia()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><path d="M8.2 6H20M8.2 18H20"/></svg><span id="dSplitLabel">拆条入库</span></button>
+          <button class="btn btn-danger" onclick="askRemoveMedia()">移出资源库</button>
+          <button class="btn btn-ghost" onclick="closeDetail()">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 应用内确认弹窗（替换浏览器原生 confirm；确认类点遮罩不关闭） ==================== -->
+<div class="modal" id="confirmModal" data-confirm role="dialog" aria-modal="true" aria-label="确认操作" style="display:none">
+  <div class="modal-box small" style="width:min(var(--modal-w-confirm),94vw)">
+    <div class="modal-body">
+      <div class="confirm-body">
+        <div class="confirm-icon" id="confirmIcon"></div>
+        <div class="confirm-title" id="confirmTitle">移出资源库？</div>
+        <div class="confirm-msg" id="confirmMsg"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal('confirmModal')">取消</button>
+      <button class="btn btn-danger-solid" id="confirmOk" onclick="confirmAccept()">确认移除</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 扫描弹窗 ==================== -->
+<div class="modal" id="scanModal" role="dialog" aria-modal="true" aria-label="扫描文件夹" style="display:none">
+  <div class="modal-box small">
+    <div class="modal-head"><h2>扫描文件夹</h2><button class="btn btn-icon" aria-label="关闭" onclick="closeModal('scanModal')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+    <div class="modal-body">
+      <p class="note" style="margin-bottom:12px">输入放素材的文件夹完整路径，把里面所有视频收录进库。<b>文件保持原位、不复制</b>，之后每次点「重扫」都会自动收录新增素材、并把被删除的标记为「失效」。</p>
+      <input class="input w100" aria-label="文件夹路径" value="D:\素材\9月拍摄"/>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal('scanModal')">取消</button>
+      <button class="btn btn-primary" data-autofocus onclick="doScan()">开始扫描</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 标签管理弹窗 ==================== -->
+<div class="modal" id="tagsModal" role="dialog" aria-modal="true" aria-label="标签管理" style="display:none">
+  <div class="modal-box small">
+    <div class="modal-head"><h2>标签管理</h2><button class="btn btn-icon" aria-label="关闭" onclick="closeModal('tagsModal')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+    <div class="modal-body" id="tagsBody"></div>
+    <div class="modal-foot">
+      <div class="left" style="flex:1"><label class="tag-add block" style="flex:1" title="输入后回车添加">
+        <span class="tag-add-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <input id="newTagName" placeholder="新建标签，回车添加" aria-label="新标签名，输入后回车添加" onkeyup="if(event.key==='Enter')addTag()"/>
+        </span>
+      </label><button class="btn btn-sm btn-primary" style="margin-left:8px" onclick="addTag()">添加</button></div>
+      <button class="btn btn-ghost" onclick="closeModal('tagsModal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 导入进度浮卡 ==================== -->
+<div class="import-card" id="importCard" role="status" aria-live="polite">
+  <div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3M7 9l5-5 5 5M12 4v12"/></svg><span id="importTitle">正在导入 5 个成片…</span></div>
+  <div class="progress running"><div class="fill" id="importFill" style="width:0%"></div></div>
+  <div class="row mt2"><span class="note" id="importNote">准备中…</span><span class="num note" id="importPct" style="margin-left:auto">0%</span></div>
+</div>
+
+<div class="toast" id="toast" style="display:none" role="status" aria-live="polite"><svg id="toastIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span id="toastMsg"></span></div>
+
+<div class="proto-tag">设计样张 · 非产品界面 · 对齐 DESIGN.md v3.4 / tokens v7.1</div>
+
+<script>
+/* ============================================================
+   素材库 v3.0 样张 · 演示脚本（无依赖、离线可用）
+   - 侧栏单选筛选（全部素材 / 已失效 / 类型 / 文件夹 / 标签）
+   - 搜索 / 加载骨架 / 空态 / 错误横幅 / 详情 / 确认 / 扫描 / 导入 / 标签
+   ============================================================ */
+
+/* ---------- 演示缩略图（内联 SVG，离线可用；产品中为素材原色） ---------- */
+const THUMBS = [['#3a3a40','#101014'],['#4a4a52','#16161a'],['#56565e','#1a1a1f'],['#2e2e34','#0e0e12'],['#6a6a72','#222228'],['#44444c','#15151a'],['#52525a','#191920'],['#38383f','#111116']];
+function thumbW(i){
+  const [c1,c2] = THUMBS[i % THUMBS.length];
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient></defs>' +
+    '<rect width="100%" height="100%" fill="url(#g)"/>' +
+    '<circle cx="70" cy="55" r="14" fill="rgba(255,255,255,.14)"/>' +
+    '<circle cx="230" cy="120" r="22" fill="rgba(255,255,255,.09)"/></svg>');
+}
+
+/* ---------- 演示数据（12 个素材；侧栏计数与之一致） ---------- */
+const MEDIA = [
+  {id:1, name:'七夕大促-口播种草成片', kind:'video', folder:'f1', dur:'00:37', res:'1080×1920 · 9:16', size:'48.2 MB', tags:['口播','特写'], rating:4, miss:false},
+  {id:2, name:'镜头05-特写展示', kind:'clip', folder:'f3', dur:'00:12', res:'1080×1920 · 9:16', size:'6.1 MB', tags:['特写'], rating:3, miss:false},
+  {id:3, name:'镜头02-开场钩子', kind:'clip', folder:'f3', dur:'00:09', res:'1080×1920 · 9:16', size:'4.8 MB', tags:['口播'], rating:5, miss:true},
+  {id:4, name:'促销-价格弹窗', kind:'clip', folder:'f3', dur:'00:06', res:'1080×1920 · 9:16', size:'3.2 MB', tags:['促销'], rating:4, miss:false},
+  {id:5, name:'秋季上新-信任背书成片', kind:'video', folder:'f2', dur:'01:24', res:'1920×1080 · 16:9', size:'96.5 MB', tags:['信任背书'], rating:5, miss:false},
+  {id:6, name:'工厂实拍-生产线全景', kind:'video', folder:'f2', dur:'00:52', res:'1920×1080 · 16:9', size:'61.7 MB', tags:[], rating:3, miss:false},
+  {id:7, name:'CTA-立即下单动效', kind:'clip', folder:'f1', dur:'00:05', res:'1080×1920 · 9:16', size:'2.6 MB', tags:['促销'], rating:4, miss:false},
+  {id:8, name:'背书-销量截图展示', kind:'clip', folder:'f2', dur:'00:08', res:'1080×1080 · 1:1', size:'3.9 MB', tags:['信任背书'], rating:3, miss:false},
+  {id:9, name:'旧版口播-开场白', kind:'clip', folder:'f1', dur:'00:14', res:'1080×1920 · 9:16', size:'7.3 MB', tags:['口播'], rating:2, miss:true},
+  {id:10, name:'方图-产品对比图', kind:'clip', folder:'f2', dur:'00:11', res:'1080×1080 · 1:1', size:'5.4 MB', tags:['特写'], rating:4, miss:false},
+  {id:11, name:'开箱演示-包装特写', kind:'video', folder:'f1', dur:'00:45', res:'1080×1920 · 9:16', size:'39.8 MB', tags:['特写','口播'], rating:4, miss:false},
+  {id:12, name:'限时倒计时-大字报', kind:'clip', folder:'f3', dur:'00:07', res:'1080×1920 · 9:16', size:'3.5 MB', tags:['促销'], rating:5, miss:false}
+];
+const FOLDER_NAME = {f1:'七月拍摄', f2:'八月拍摄', f3:'拆条片段'};
+const FILTER_LABEL = {
+  all:'全部素材', missing:'已失效',
+  type_video:'类型：成片', type_clip:'类型：片段',
+  folder_f1:'文件夹：七月拍摄', folder_f2:'文件夹：八月拍摄', folder_f3:'文件夹：拆条片段'
+};
+let filter = {kind:'all', value:''};
+let showErr = false, detailId = null, importKind = 'video';
+
+/* ---------- 侧栏筛选（单选：同一屏幕只有一个 .side-item.active） ---------- */
+function setFilter(kind, value, el){
+  filter = {kind, value};
+  document.querySelectorAll('.side-item[data-filter]').forEach(x => x.classList.remove('active'));
+  if (el) el.classList.add('active');
+  reload();
+}
+function sideKey(e, el){
+  if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
+}
+function matchFilter(m){
+  if (filter.kind === 'all') return true;
+  if (filter.kind === 'missing') return m.miss;
+  if (filter.kind === 'type') return m.kind === filter.value;
+  if (filter.kind === 'folder') return m.folder === filter.value;
+  if (filter.kind === 'tag') return m.tags.includes(filter.value);
+  return true;
+}
+function filterText(){
+  if (filter.kind === 'tag') return '标签：' + filter.value;
+  return FILTER_LABEL[filter.kind + (filter.kind === 'type' || filter.kind === 'folder' ? '_' + filter.value : '')] || '全部素材';
+}
+
+/* ---------- 卡片墙：搜索 / 筛选 / 加载 / 空态 ---------- */
+function searchList(){
+  const q = (document.getElementById('q').value || '').trim();
+  return MEDIA.filter(m => matchFilter(m) &&
+    (!q || m.name.includes(q) || m.tags.some(t => t.includes(q))));
+}
+function updateSummary(n){
+  const q = (document.getElementById('q').value || '').trim();
+  const extra = q ? ' · 搜索「' + q + '」' : '';
+  document.getElementById('filterSummary').innerHTML = filterText() + extra + ' · 共 <b>' + n + '</b> 个';
+}
+function reload(showSkeleton){
+  const grid = document.getElementById('grid');
+  if (showSkeleton !== false){
+    // 加载态：tokens 的 .loading-grid 骨架屏（约 480ms）
+    grid.setAttribute('aria-busy', 'true');
+    grid.innerHTML = '<div class="loading-grid">' + Array.from({length: 8}, () =>
+      '<div class="sk-card"><div class="skeleton sk-thumb"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div>').join('') + '</div>';
+    setTimeout(() => { grid.setAttribute('aria-busy', 'false'); renderGrid(); }, 480);
+  } else {
+    renderGrid();
+  }
+}
+function renderGrid(){
+  const list = searchList();
+  updateSummary(list.length);
+  const grid = document.getElementById('grid');
+  if (!list.length){
+    grid.innerHTML = '<div class="empty">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>' +
+      '<div class="t">没有找到匹配的素材</div><div class="d">换个关键词，或点左侧「全部素材」清空筛选试试。也可以点「扫描文件夹」把新目录收录进库。</div>' +
+      '<button class="btn btn-ghost btn-sm" onclick="clearFilters()">清空筛选</button></div>';
+    return;
+  }
+  grid.innerHTML = '<div class="lib-grid">' + list.map(m => {
+    const tags = m.tags.map(t => '<span class="chip-mini">' + t + '</span>').join('');
+    const stars = '<span class="stars" role="img" aria-label="' + m.rating + ' 星，共 5 星"><span class="on">' + '★'.repeat(m.rating) + '</span>' + '★'.repeat(5 - m.rating) + '</span>';
+    return '<article class="card' + (m.miss ? ' missing' : '') + '" onclick="openDetail(' + m.id + ')" tabindex="0" role="button" aria-label="' + m.name + '" onkeydown="if(event.key===\'Enter\')openDetail(' + m.id + ')">' +
+      '<div class="thumb"><img src="' + thumbW(m.id) + '" alt=""/>' +
+      '<span class="dur">' + m.dur + '</span>' +
+      '<span class="kindbadge ' + (m.kind === 'clip' ? 'clip' : 'video') + '">' + (m.kind === 'clip' ? '片段' : '成片') + '</span>' +
+      (m.miss ? '<span class="miss">⚠ 文件失效</span>' : '') + '</div>' +
+      '<div class="card-info"><div class="name" title="' + m.name + '">' + m.name + '</div>' +
+      '<div class="meta">' + m.res + ' · ' + m.size + '</div>' +
+      '<div class="row2">' + stars + '<span class="tags-mini">' + tags + '</span></div></div></article>';
+  }).join('') + '</div>';
+}
+function clearFilters(){
+  document.getElementById('q').value = '';
+  const first = document.querySelector('.side-item[data-filter]');
+  setFilter('all', '', first);
+}
+
+/* ---------- 详情弹窗 ---------- */
+const splitDone = new Set([1]);   // 演示：第 1 条成片已拆条 → 详情显示「重新拆条」
+function openDetail(id){
+  const m = MEDIA.find(x => x.id === id); if (!m) return;
+  detailId = id;
+  const isVideo = m.kind === 'video';
+  const splitted = isVideo && splitDone.has(m.id);
+  document.getElementById('dName').textContent = '素材详情';
+  document.getElementById('dTitle').textContent = m.name;
+  document.getElementById('dThumb').src = thumbW(m.id);
+  document.getElementById('dKind').textContent = m.kind === 'clip' ? '片段（拆自成片）' : '成片 / 素材';
+  document.getElementById('dDur').textContent = m.dur;
+  document.getElementById('dRes').textContent = m.res;
+  document.getElementById('dSize').textContent = m.size;
+  document.getElementById('dSplit').textContent = isVideo ? (splitted ? '已拆条 · 12 段' : '未拆条') : '不适用（片段）';
+  document.getElementById('dPath').textContent = 'D:\\素材\\' + FOLDER_NAME[m.folder] + '\\' + m.name + '.mp4';
+  document.getElementById('dStatus').innerHTML = m.miss ? '<span class="badge red">⚠ 文件已失效</span>' : '正常';
+  const b = document.getElementById('dBadge');
+  b.className = 'badge ' + (m.miss ? 'red' : 'green');
+  b.textContent = m.miss ? '已失效' : '正常';
+  document.getElementById('dSplitBtn').style.display = (isVideo && !m.miss) ? '' : 'none';
+  document.getElementById('dSplitLabel').textContent = splitted ? '重新拆条' : '拆条入库';
+  renderStars(m.rating);
+  openModal('detailModal');
+}
+function renderStars(n){
+  const stars = document.getElementById('dStars');
+  stars.setAttribute('aria-label', n + ' 星，共 5 星');
+  stars.innerHTML = Array.from({length: 5}, (_, i) =>
+    '<button class="star' + (i < n ? ' on' : '') + '" aria-label="' + (i + 1) + ' 星" onclick="rate(this,' + (i + 1) + ')">★</button>').join('');
+}
+function closeDetail(){ closeModal('detailModal'); }
+function rate(el, n){
+  el.classList.remove('star-pop'); void el.offsetWidth; el.classList.add('star-pop');
+  renderStars(n);
+  toast('ok', '评分已更新为 ' + n + ' 星');
+}
+function splitMedia(){
+  const m = MEDIA.find(x => x.id === detailId); if (!m) return;
+  if (splitDone.has(m.id)){
+    askConfirm({icon:'warn', title:'重新拆条？',
+      msg:'将删除 <b>「' + m.name + '」</b> 已有的 <b>12 段片段</b>（含片段上已打的标签与片段级设置），再按新参数重新拆分。此操作不可撤销。',
+      ok:'重新拆条', danger:true,
+      onOk(){ closeDetail(); toast('ok', '已重新拆条：12 段片段（原型演示）'); }});
+  } else {
+    splitDone.add(m.id);
+    toast('ok', '已拆条入库：12 段片段（原型演示）');
+    openDetail(m.id);
+  }
+}
+function askRemoveMedia(){
+  const m = MEDIA.find(x => x.id === detailId); if (!m) return;
+  askConfirm({icon:'del', title:'移出资源库？',
+    msg:'将 <b>「' + m.name + '」</b> 移出资源库。<br/>硬盘上的原文件默认<b>保留不动</b>，之后「重扫」不会重新收录。',
+    ok:'确认移除', danger:true,
+    onOk(){ closeDetail(); toast('ok', '已移出资源库（硬盘原文件保留）'); }});
+}
+function askDeleteFolder(name){
+  askConfirm({icon:'del', title:'删除文件夹？',
+    msg:'将删除文件夹 <b>「' + name + '」</b> 的分类；文件夹里的素材<b>不会删除</b>，会回到「全部素材」。',
+    ok:'删除文件夹', danger:true,
+    onOk(){ toast('ok', '已删除文件夹「' + name + '」（原型演示）'); }});
+}
+function askDeleteTag(name){
+  askConfirm({icon:'del', title:'删除标签？',
+    msg:'将删除标签 <b>「' + name + '」</b>；素材本身不受影响，只移除这层分类。',
+    ok:'删除标签', danger:true,
+    onOk(){ toast('ok', '已删除标签「' + name + '」（原型演示）'); }});
+}
+function openTags(){ renderTagsModal(); openModal('tagsModal'); }
+
+/* ---------- 应用内弹窗：Esc 关闭 / 点遮罩关闭（确认类除外）/ 焦点锁 ---------- */
+const ICON_CONFIRM = {
+  warn:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>',
+  del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>'
+};
+let confirmCb = null;
+function askConfirm(o){
+  document.getElementById('confirmIcon').innerHTML = ICON_CONFIRM[o.icon] || ICON_CONFIRM.warn;
+  document.getElementById('confirmTitle').textContent = o.title;
+  document.getElementById('confirmMsg').innerHTML = o.msg;
+  const ok = document.getElementById('confirmOk');
+  ok.textContent = o.ok || '确认';
+  ok.className = 'btn ' + (o.danger ? 'btn-danger-solid' : 'btn-primary');
+  confirmCb = o.onOk || null;
+  openModal('confirmModal');
+}
+function confirmAccept(){
+  const cb = confirmCb; confirmCb = null;
+  closeModal('confirmModal');
+  if (cb) cb();
+}
+function topModal(){
+  const all = [...document.querySelectorAll('.modal')].filter(m => m.style.display !== 'none');
+  return all[all.length - 1] || null;
+}
+function openModal(id){
+  const m = document.getElementById(id); if (!m) return;
+  m.style.display = 'flex';
+  const f = m.querySelector('[data-autofocus]') || m.querySelector('button.btn-primary,button.btn-danger-solid,input,button');
+  if (f) setTimeout(() => f.focus(), 30);
+}
+function closeModal(id){ const m = document.getElementById(id); if (m) m.style.display = 'none'; }
+document.addEventListener('keydown', e => {
+  const m = topModal(); if (!m) return;
+  if (e.key === 'Escape'){ e.preventDefault(); closeModal(m.id); return; }
+  if (e.key !== 'Tab') return;
+  const items = [...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+    .filter(x => !x.disabled && x.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+});
+document.addEventListener('click', e => {
+  if (!e.target.classList || !e.target.classList.contains('modal')) return;
+  if (e.target.hasAttribute('data-confirm')) return;   // 确认类：点遮罩不关闭
+  closeModal(e.target.id);
+});
+
+/* ---------- 导入类型 / 扫描 / 重扫 / 导入（进度与完成反馈） ---------- */
+function setImportKind(k){
+  importKind = k;
+  document.querySelectorAll('#importSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  document.getElementById('importLabel').textContent = k === 'clip' ? '导入片段' : '导入文件';
+}
+function doScan(){
+  closeModal('scanModal');
+  toast('提示', '正在扫描文件夹…');
+  setTimeout(() => {
+    toast('ok', '扫描完成：新增 12 个，库内共 24 个');
+    rollStats(4, 8, 8, 14, 2, 2);
+  }, 1600);
+}
+function startRescan(){
+  toast('提示', '重扫中…');
+  setTimeout(() => {
+    toast('提示', '重扫完成：新增 1 个，标记失效 1 个');
+    rollStats(4, 5, 8, 9, 2, 3);
+  }, 1800);
+}
+function startImport(){
+  const card = document.getElementById('importCard'); card.style.display = 'block';
+  document.getElementById('importTitle').textContent = '正在导入 5 个' + (importKind === 'clip' ? '片段' : '成片') + '…';
+  let p = 0;
+  const iv = setInterval(() => {
+    p += 8 + Math.random() * 12;
+    if (p >= 100){
+      p = 100; clearInterval(iv);
+      document.getElementById('importFill').style.width = '100%';
+      document.getElementById('importPct').textContent = '100%';
+      document.getElementById('importNote').textContent = '写入完成';
+      setTimeout(() => {
+        card.style.display = 'none';
+        toast('ok', '已导入 5 个文件');
+        document.getElementById('toastIcon').classList.add('popcheck');
+        if (importKind === 'clip') rollStats(4, 4, 8, 13, 2, 2);
+        else rollStats(4, 9, 8, 8, 2, 2);
+      }, 600);
+    } else {
+      document.getElementById('importFill').style.width = p + '%';
+      document.getElementById('importPct').textContent = Math.round(p) + '%';
+      document.getElementById('importNote').textContent = p < 70 ? '正在复制文件…' : '生成缩略图与元信息…';
+    }
+  }, 260);
+}
+
+/* ---------- 统计数字滚动（600ms easeOut；只更新文字，不触发布局动画） ---------- */
+function rollStats(m0, m1, c0, c1, x0, x1){
+  const t0 = performance.now(), T = 600;
+  const ease = k => 1 - Math.pow(1 - k, 3);
+  function frame(now){
+    const k = Math.min(1, (now - t0) / T), e = ease(k);
+    document.getElementById('statMedia').textContent = Math.round(m0 + (m1 - m0) * e);
+    document.getElementById('statClip').textContent = Math.round(c0 + (c1 - c0) * e);
+    document.getElementById('statMiss').textContent = Math.round(x0 + (x1 - x0) * e);
+    if (k < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 标签管理弹窗 ---------- */
+function renderTagsModal(){
+  const TAGS = [['口播', 4], ['特写', 4], ['促销', 3], ['信任背书', 2]];
+  document.getElementById('tagsBody').innerHTML = TAGS.map(([name, n]) =>
+    '<div class="row" style="padding:8px 2px;border-bottom:1px solid var(--line-1)">' +
+    '<span class="dot" style="background:var(--text-2);width:10px;height:10px;border-radius:50%"></span>' +
+    '<span style="flex:1;font-size:13px">' + name + '</span><span class="note num">' + n + ' 个素材</span>' +
+    '<button class="btn btn-icon" style="width:26px;height:26px" aria-label="删除标签" onclick="askDeleteTag(\'' + name + '\')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>').join('');
+}
+function addTag(){
+  const el = document.getElementById('newTagName');
+  const v = el.value.trim();
+  if (v){ el.value = ''; toast('ok', '已添加标签「' + v + '」'); }
+}
+
+/* ---------- 其他演示交互 ---------- */
+function toggleError(){
+  showErr = !showErr;
+  document.getElementById('errBanner').style.display = showErr ? 'flex' : 'none';
+}
+function demoNav(page, file){
+  const main = document.querySelector('.main-col');
+  main.classList.remove('page-fade'); void main.offsetWidth; main.classList.add('page-fade');
+  toast('提示', '「' + page + '」页请查看对应样张 ' + file);
+}
+let toastTimer = null;
+function toast(type, msg){
+  const t = document.getElementById('toast');
+  document.getElementById('toastMsg').textContent = msg;
+  const ic = document.getElementById('toastIcon');
+  ic.classList.remove('popcheck');
+  ic.innerHTML = type === 'ok' ? '<path d="M20 6L9 17l-5-5"/>'
+    : type === 'err' ? '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>'
+    : '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>';
+  t.className = 'toast ' + (type === 'ok' ? 'ok' : type === 'err' ? 'err' : 'info');
+  t.style.display = 'flex';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3400);
+}
+
+/* 搜索：输入即筛（不再每次打骨架屏） */
+document.getElementById('q').addEventListener('input', () => reload(false));
+
+/* 首屏：加载骨架 → 卡片墙 */
+reload(true);
+</script>
+</body>
+</html>

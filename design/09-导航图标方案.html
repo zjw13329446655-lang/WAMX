@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 导航图标方案（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     09 导航图标方案 · 设计样张（文档壳，非产品界面）
+     目的：给产品挑「爆款框架」「出片任务」两枚新图标。
+     素材库图标保留不动。所有候选均按生产约束绘制：
+     24 视框 / stroke 1.8 / currentColor / 圆头圆角 / 20px 落轨。
+     轨与图标全部复用生产 CSS（.rail / .rail-btn / .rail-brand），
+     所以这里看到的对比度、玻璃、选中态就是应用里的样子。
+     ============================================================ */
+  .doc-head {
+    position:sticky; top:0; z-index:40; height:56px; flex:none;
+    display:flex; align-items:center; gap:var(--s-3); padding:0 var(--s-5);
+    background:var(--glass-rail-bg);
+    -webkit-backdrop-filter:var(--glass-blur-strong); backdrop-filter:var(--glass-blur-strong);
+    border-bottom:1px solid var(--ink-card-line);
+    box-shadow:inset 0 1px 0 var(--ink-card-line);
+    color:var(--ink-text);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .doc-head { background:var(--ink-card); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .doc-head { background:var(--ink-card); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
+  .doc-brand { width:34px; height:34px; flex:none; display:grid; place-items:center; border-radius:var(--r-2); background:transparent; }
+  .doc-brand img { width:24px; height:24px; display:block; filter:invert(1); }
+  .doc-brand:hover { background:var(--ink-card-2); }
+  .doc-title { font-size:var(--fs-14); font-weight:600; letter-spacing:-.01em; }
+  .doc-sep { width:1px; height:16px; background:var(--ink-card-line); flex:none; }
+  .doc-meta { color:var(--ink-text-2); font-size:var(--fs-12); }
+  .doc-head .topbar-actions { margin-left:auto; display:flex; align-items:center; gap:var(--s-2); }
+  .doc-head .theme-toggle { color:var(--ink-text-2); background:transparent; border-color:transparent; }
+  .doc-head .theme-toggle:hover { color:var(--ink-text); background:var(--ink-card-2); }
+  .doc-head :focus-visible { outline-color:var(--ink-text); box-shadow:0 0 0 4px var(--glow-brand); }
+
+  .wrap { max-width:1180px; margin:0 auto; padding:0 var(--s-5) 96px; }
+  .intro { padding:44px 0 8px; }
+  .intro h1 { font-size:var(--fs-30); font-weight:600; line-height:1.25; letter-spacing:-.01em; }
+  .intro .lead { margin-top:10px; color:var(--text-2); font-size:var(--fs-14); line-height:1.85; max-width:860px; }
+  .intro .lead b { color:var(--text-1); font-weight:500; }
+  .adopted { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:18px; padding:12px 14px; border:1px solid var(--line-2); border-radius:var(--r-3); background:var(--accent-bg); font-size:var(--fs-12); }
+  .adopted b { font-weight:600; }
+  .adopted span { color:var(--text-2); }
+  .facts { display:flex; flex-wrap:wrap; gap:6px; margin-top:16px; }
+  .fact {
+    display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px;
+    border:1px solid var(--line-2); border-radius:var(--r-pill);
+    color:var(--text-2); font-size:var(--fs-11); font-family:var(--font-num);
+  }
+  .fact svg { width:13px; height:13px; flex:none; }
+
+  .sect { margin-top:40px; }
+  .sect > h2 { font-size:var(--fs-20); font-weight:600; letter-spacing:-.01em; margin-bottom:4px; }
+  .sect > .lead { color:var(--text-2); font-size:var(--fs-13); line-height:1.8; max-width:880px; margin-bottom:16px; }
+  .sect > .lead b { color:var(--text-1); font-weight:500; }
+
+  /* ── 轨预览：真实 56px 轨 + 内容骨架（玻璃与对比度即生产值）── */
+  .rail-stage {
+    display:flex; height:244px; overflow:hidden; flex:none;
+    border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1);
+    width:300px; height:320px;
+  }
+  .rail-stage .rail { height:100%; }
+  .stage-main { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--bg-1); }
+  .stage-head { display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--line-1); flex:none; }
+  .sk-search { display:inline-flex; align-items:center; gap:6px; width:132px; height:26px; padding:0 9px; border-radius:var(--r-2); background:var(--bg-input); color:var(--text-3); font-size:var(--fs-10); }
+  .sk-search svg { width:12px; height:12px; }
+  .sk-pill { height:26px; border-radius:var(--r-pill); border:1px solid var(--line-2); background:var(--bg-1); }
+  .sk-pill.p1 { width:54px; } .sk-pill.p2 { width:44px; }
+  .sk-pill.p3 { width:62px; margin-left:auto; background:var(--btn-black); border-color:var(--btn-black); }
+  .stage-sub { display:flex; align-items:center; gap:8px; padding:9px 14px 6px; flex:none; }
+  .sk-line { height:7px; border-radius:var(--r-pill); background:var(--bg-3); }
+  .sk-line.w1 { width:104px; } .sk-line.w2 { width:56px; margin-left:auto; }
+  .stage-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:2px 14px 14px; min-height:0; }
+  .stage-card { min-width:0; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-2); overflow:hidden; }
+  .sk-thumb { display:block; aspect-ratio:16/9; background:var(--bg-3); }
+  .sk-name { display:block; height:7px; width:72%; margin:8px 9px 5px; border-radius:var(--r-pill); background:var(--bg-3); }
+  .sk-meta { display:block; height:6px; width:46%; margin:0 9px 10px; border-radius:var(--r-pill); background:var(--bg-3); opacity:.7; }
+
+  /* ── 现状 / 方案 卡 ── */
+  .opt { margin-top:18px; border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); overflow:hidden; }
+  .opt-head { display:flex; align-items:center; gap:10px; padding:16px 20px 14px; border-bottom:1px solid var(--line-1); flex-wrap:wrap; }
+  .opt-k {
+    width:26px; height:26px; flex:none; display:grid; place-items:center;
+    border-radius:var(--r-1); background:var(--accent-bg); color:var(--text-1);
+    font:600 var(--fs-12)/1 var(--font-num);
+  }
+  .opt-head h3 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .opt-head .opt-desc { color:var(--text-2); font-size:var(--fs-12); }
+  .opt-head .opt-flag {
+    margin-left:auto; display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 10px;
+    border-radius:var(--r-pill); background:var(--accent-bg); color:var(--text-1);
+    font-size:var(--fs-11); font-weight:500;
+  }
+  .opt-head .opt-flag svg { width:12px; height:12px; }
+  .opt-body { display:flex; gap:20px; padding:18px 20px 20px; flex-wrap:wrap; }
+  .opt-rail { flex:none; }
+  .opt-info { flex:1; min-width:320px; display:flex; flex-direction:column; gap:14px; }
+
+  /* 图标研究区：黑面预览 + 实尺 + 状态 */
+  .pair { display:flex; gap:14px; flex-wrap:wrap; }
+  .ipair { display:flex; align-items:center; gap:11px; }
+  .plate { width:64px; height:64px; flex:none; display:grid; place-items:center; background:var(--ink-card); border-radius:var(--r-4); color:var(--ink-text); }
+  .plate svg { width:40px; height:40px; }
+  .ipair .pl-meta { display:flex; flex-direction:column; gap:3px; }
+  .ipair .pl-name { font-size:var(--fs-13); font-weight:500; }
+  .ipair .pl-sub { font-size:var(--fs-11); color:var(--text-2); }
+  .ipair .pl-20 { display:inline-flex; align-items:center; gap:6px; margin-top:2px; font-size:var(--fs-10); color:var(--text-3); font-family:var(--font-num); }
+  .ipair .pl-20 .t20 { width:24px; height:24px; display:grid; place-items:center; background:var(--ink-card); border-radius:var(--r-1); color:var(--ink-text); }
+  .ipair .pl-20 .t20 svg { width:20px; height:20px; }
+
+  .state-strip {
+    display:inline-flex; align-items:center; gap:4px; padding:6px; align-self:flex-start;
+    border:1px solid var(--ink-card-line); border-radius:var(--r-3);
+    background:var(--glass-rail-bg);
+    -webkit-backdrop-filter:var(--glass-blur-strong); backdrop-filter:var(--glass-blur-strong);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .state-strip { background:var(--ink-card); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .state-strip { background:var(--ink-card); -webkit-backdrop-filter:none; backdrop-filter:none; }
+  }
+  .state-cap { margin:6px 0 0; font-size:var(--fs-10); color:var(--text-3); }
+
+  .notes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0; padding:0; }
+  .notes > div { min-width:0; padding:11px 13px; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-0); }
+  .notes dt { color:var(--text-2); font-size:var(--fs-11); margin-bottom:5px; letter-spacing:.04em; }
+  .notes dd { margin:0; color:var(--text-1); font-size:var(--fs-12); line-height:1.75; }
+  .notes dd b { font-weight:500; }
+
+  /* ── 一眼看四套（总览：轨 + 放大对）── */
+  .quick { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  .qcard { border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .qbody { display:flex; gap:14px; min-width:0; }
+  .qrail { flex:none; width:56px; height:216px; border-radius:var(--r-3); overflow:hidden; border:1px solid var(--line-1); background:var(--bg-1); }
+  .qrail .rail { height:100%; padding:10px 0 8px; gap:3px; }
+  .qrail .rail-brand { margin-bottom:8px; }
+  .qrail .rail-nav { gap:3px; }
+  .qplates { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:12px; }
+  .qpair { display:flex; align-items:center; gap:9px; }
+  .qpair .plate { width:52px; height:52px; border-radius:var(--r-3); }
+  .qpair .plate svg { width:32px; height:32px; }
+  .qpair .qmeta { min-width:0; }
+  .qpair .qn { display:block; font-size:var(--fs-12); font-weight:500; }
+  .qpair .qs { display:block; font-size:var(--fs-10); color:var(--text-2); margin-top:1px; }
+  .qhead { display:flex; align-items:center; gap:8px; }
+  .qhead .qk { width:20px; height:20px; flex:none; display:grid; place-items:center; border-radius:var(--r-1); background:var(--accent-bg); font:600 var(--fs-10)/1 var(--font-num); color:var(--text-1); }
+  .qhead h3 { font-size:var(--fs-13); font-weight:600; }
+  @media (max-width:1100px){ .quick { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (max-width:640px){ .quick { grid-template-columns:1fr; } }
+  /* ── 现状说明 ── */
+  .now { display:flex; gap:20px; flex-wrap:wrap; }
+  .now .rail-stage { width:290px; }
+  .now-copy { flex:1; min-width:320px; display:flex; flex-direction:column; gap:10px; }
+  .now-item { display:flex; gap:10px; padding:12px 14px; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-0); }
+  .now-item .nm { width:76px; flex:none; font-size:var(--fs-12); font-weight:500; }
+  .now-item .ds { font-size:var(--fs-12); color:var(--text-2); line-height:1.75; }
+  .now-item.keep .nm { color:var(--text-1); }
+  .now-item .tag { display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); font-size:var(--fs-10); color:var(--text-2); margin-left:6px; }
+
+  /* ── 同轨横评（1:1 实尺）── */
+  .compare { display:flex; gap:22px; padding:18px 20px 14px; border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); overflow-x:auto; }
+  .cmp { display:flex; flex-direction:column; gap:8px; align-items:center; }
+  .cmp .rail-stage { width:56px; height:236px; border-radius:0; border:0; }
+  .cmp .rail-stage .rail { border-radius:0; }
+  .cmp-cap { font:var(--fs-11) var(--font-num); color:var(--text-2); }
+  .cmp-cap b { color:var(--text-1); font-weight:500; }
+
+  .picks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .picks > div { display:flex; gap:10px; align-items:flex-start; padding:13px 15px; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); }
+  .picks .pk { width:20px; height:20px; flex:none; display:grid; place-items:center; border-radius:50%; border:1px solid var(--line-3); color:var(--text-2); font:600 var(--fs-10)/1 var(--font-num); margin-top:1px; }
+  .picks b { display:block; font-size:var(--fs-13); font-weight:500; margin-bottom:2px; }
+  .picks span.tx { font-size:var(--fs-12); color:var(--text-2); line-height:1.7; }
+  @media (max-width:1024px){ .picks { grid-template-columns:1fr; } }
+  .after { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .after > div { padding:14px 16px; border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); }
+  .after .st { font-size:var(--fs-11); color:var(--text-2); margin-bottom:4px; }
+  .after .tx { font-size:var(--fs-13); line-height:1.7; }
+  .after .tx b { font-weight:500; }
+
+  @media (max-width:1024px){
+    .notes { grid-template-columns:1fr; }
+    .after { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <a class="doc-brand" href="05-品牌标识.html" title="WAMX"><img src="logo/wamx-mark-sq-64.png" alt="WAMX"/></a>
+  <span class="doc-title">导航图标方案</span>
+  <span class="doc-sep"></span>
+  <span class="doc-meta">设计样张 · 非产品界面 · 对齐 DESIGN.md v3.4 / tokens v7.1</span>
+  <div class="topbar-actions"></div>
+</header>
+
+<main class="wrap">
+
+  <section class="intro">
+    <h1>图标轨：换掉「爆款框架」「出片任务」两枚图标</h1>
+    <p class="lead">
+      <b>素材库（三层叠片）保留。</b>下面 4 套方案，每套都是「框架 + 任务」一对，
+      共用一套几何语言，避免两枚图标各说各话。所有候选都在真实 56px 轨里按 20px 落位，
+      与生产 CSS 同一套材质与对比度，可直接按屏幕上的样子判断。
+    </p>
+    <div class="facts">
+      <span class="fact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>24 视框</span>
+      <span class="fact">stroke 1.8</span>
+      <span class="fact">20px 落轨 · 40×40 命中区</span>
+      <span class="fact">currentColor · 圆头</span>
+      <span class="fact">离线内联 SVG</span>
+    </div>
+    <p class="adopted"><b>已采纳：A · 版式 / 播放队列</b><span>2026-12-06 已落地 web/index.html 轨内导航；本页「现状」保留换版前图标作对照。</span></p>
+  </section>
+
+  <section class="sect">
+    <h2>现状</h2>
+    <p class="lead">两个待换的图标各自的问题，先说清楚，再谈方案。</p>
+    <div class="now">
+      <div class="rail-stage" aria-label="现状图标轨预览">
+        <nav class="rail">
+          <span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+          <div class="rail-nav">
+            <button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button>
+            <button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="fwOld"></button>
+            <button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="taskOld"></button>
+          </div>
+          <div class="rail-spacer"></div>
+          <div class="rail-sep"></div>
+          <div class="rail-foot">
+            <button type="button" class="rail-btn" title="打开库文件夹" aria-label="打开库文件夹" data-ic="folder"></button>
+            <button type="button" class="rail-btn" title="标签管理" aria-label="标签管理" data-ic="tag"></button>
+          </div>
+        </nav>
+        <div class="stage-main">
+          <div class="stage-head">
+            <span class="sk-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>搜索素材</span>
+            <span class="sk-pill p1"></span><span class="sk-pill p2"></span><span class="sk-pill p3"></span>
+          </div>
+          <div class="stage-sub"><span class="sk-line w1"></span><span class="sk-line w2"></span></div>
+          <div class="stage-grid">
+            <div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div>
+            <div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div>
+            <div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div>
+            <div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="now-copy">
+        <div class="now-item keep">
+          <span class="nm">素材库<span class="tag">保留</span></span>
+          <span class="ds">三层叠片。线宽、体量、留白在 20px 都稳，和筛选栏的轻线条也合。</span>
+        </div>
+        <div class="now-item">
+          <span class="nm">爆款框架</span>
+          <span class="ds">四个等大的圆角方块。20px 下更像「应用启动器 / 后台表格」，读不出「模板、槽位、拼接」这层意思。</span>
+        </div>
+        <div class="now-item">
+          <span class="nm">出片任务</span>
+          <span class="ds">左侧两个方块 + 右侧四行短横线，元素太多。20px 缩成一片噪点，任务队列的「排队 / 出片」感也弱。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sect">
+    <h2>一眼看四套</h2>
+    <p class="lead">四条方案在各自轨里的真实样子（56px 轨、20px 图标），右边是两枚图标放大。素材库图标四条都一样，保留。</p>
+    <div class="quick">
+      <article class="qcard">
+        <div class="qhead"><span class="qk">A</span><h3>版式 / 播放队列</h3></div>
+        <div class="qbody">
+          <div class="qrail"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn on" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="aFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="aTask"></button></div></nav></div>
+          <div class="qplates">
+            <div class="qpair"><span class="plate" data-ic="aFw"></span><span class="qmeta"><span class="qn">爆款框架</span><span class="qs">版式</span></span></div>
+            <div class="qpair"><span class="plate" data-ic="aTask"></span><span class="qmeta"><span class="qn">出片任务</span><span class="qs">队列 + 播放</span></span></div>
+          </div>
+        </div>
+      </article>
+      <article class="qcard">
+        <div class="qhead"><span class="qk">B</span><h3>槽位 / 成片队列</h3></div>
+        <div class="qbody">
+          <div class="qrail"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn on" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="bFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="bTask"></button></div></nav></div>
+          <div class="qplates">
+            <div class="qpair"><span class="plate" data-ic="bFw"></span><span class="qmeta"><span class="qn">爆款框架</span><span class="qs">画框 + 槽位</span></span></div>
+            <div class="qpair"><span class="plate" data-ic="bTask"></span><span class="qmeta"><span class="qn">出片任务</span><span class="qs">成片 + 待处理</span></span></div>
+          </div>
+        </div>
+      </article>
+      <article class="qcard">
+        <div class="qhead"><span class="qk">C</span><h3>取景 / 播放清单</h3></div>
+        <div class="qbody">
+          <div class="qrail"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn on" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="cFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="cTask"></button></div></nav></div>
+          <div class="qplates">
+            <div class="qpair"><span class="plate" data-ic="cFw"></span><span class="qmeta"><span class="qn">爆款框架</span><span class="qs">取景 + 竖屏画框</span></span></div>
+            <div class="qpair"><span class="plate" data-ic="cTask"></span><span class="qmeta"><span class="qn">出片任务</span><span class="qs">播放清单</span></span></div>
+          </div>
+        </div>
+      </article>
+      <article class="qcard">
+        <div class="qhead"><span class="qk">D</span><h3>竖屏槽位 / 成片堆叠</h3></div>
+        <div class="qbody">
+          <div class="qrail"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn on" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="dFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="dTask"></button></div></nav></div>
+          <div class="qplates">
+            <div class="qpair"><span class="plate" data-ic="dFw"></span><span class="qmeta"><span class="qn">爆款框架</span><span class="qs">9:16 三段</span></span></div>
+            <div class="qpair"><span class="plate" data-ic="dTask"></span><span class="qmeta"><span class="qn">出片任务</span><span class="qs">成片堆叠</span></span></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="sect">
+    <h2>4 套方案</h2>
+    <p class="lead">每套只看两件事：<b>20px 落轨是否立得住</b>，<b>和素材库并排是否像一家人</b>。选中态都在同一块玻璃上给出。</p>
+
+    <!-- A -->
+    <article class="opt">
+      <div class="opt-head">
+        <span class="opt-k">A</span>
+        <h3>版式 / 播放队列</h3>
+        <span class="opt-desc">结构语言：一个方框 + 横线，最直白</span>
+        <span class="opt-flag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.6 6.1.7-4.6 4.1 1.3 6-5.4-3.1-5.4 3.1 1.3-6-4.6-4.1 6.1-.7z"/></svg>最稳</span>
+      </div>
+      <div class="opt-body">
+        <div class="opt-rail">
+          <div class="rail-stage">
+            <nav class="rail" aria-label="方案 A 图标轨">
+              <span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+              <div class="rail-nav">
+                <button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button>
+                <button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="aFw"></button>
+                <button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="aTask"></button>
+              </div>
+              <div class="rail-spacer"></div>
+              <div class="rail-sep"></div>
+              <div class="rail-foot">
+                <button type="button" class="rail-btn" title="打开库文件夹" aria-label="打开库文件夹" data-ic="folder"></button>
+                <button type="button" class="rail-btn" title="标签管理" aria-label="标签管理" data-ic="tag"></button>
+              </div>
+            </nav>
+            <div class="stage-main">
+              <div class="stage-head"><span class="sk-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>搜索素材</span><span class="sk-pill p1"></span><span class="sk-pill p2"></span><span class="sk-pill p3"></span></div>
+              <div class="stage-sub"><span class="sk-line w1"></span><span class="sk-line w2"></span></div>
+              <div class="stage-grid"><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="opt-info">
+          <div class="pair">
+            <div class="ipair">
+              <span class="plate" data-ic="aFw"></span>
+              <span class="pl-meta"><span class="pl-name">爆款框架</span><span class="pl-sub">版式：上带 + 下两格</span><span class="pl-20"><span class="t20" data-ic="aFw"></span>20px</span></span>
+            </div>
+            <div class="ipair">
+              <span class="plate" data-ic="aTask"></span>
+              <span class="pl-meta"><span class="pl-name">出片任务</span><span class="pl-sub">三行队列 + 播放</span><span class="pl-20"><span class="t20" data-ic="aTask"></span>20px</span></span>
+            </div>
+          </div>
+          <div>
+            <div class="state-strip" aria-label="方案 A 状态">
+              <button type="button" class="rail-btn" title="框架 · 默认" data-ic="aFw"></button>
+              <button type="button" class="rail-btn on" title="框架 · 选中" data-ic="aFw"></button>
+              <button type="button" class="rail-btn" title="任务 · 默认" data-ic="aTask"></button>
+              <button type="button" class="rail-btn on" title="任务 · 选中" data-ic="aTask"></button>
+            </div>
+            <p class="state-cap">左两枚＝爆款框架（默认 / 选中）　右两枚＝出片任务（默认 / 选中）</p>
+          </div>
+          <dl class="notes">
+            <div><dt>语义</dt><dd>框架＝版式结构；任务＝排队出片。两个都靠结构与线，读得直。</dd></div>
+            <div><dt>优点</dt><dd>20px 下最稳，选中/未选中都清楚，不挑背景。</dd></div>
+            <div><dt>注意</dt><dd>方框偏重，和素材库的轻线条并排略压秤；框架也容易被读成「表格 / 窗口」。</dd></div>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <!-- B -->
+    <article class="opt">
+      <div class="opt-head">
+        <span class="opt-k">B</span>
+        <h3>槽位 / 成片队列</h3>
+        <span class="opt-desc">卡片语言：画面 + 播放，产品味最重</span>
+      </div>
+      <div class="opt-body">
+        <div class="opt-rail">
+          <div class="rail-stage">
+            <nav class="rail" aria-label="方案 B 图标轨">
+              <span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+              <div class="rail-nav">
+                <button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button>
+                <button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="bFw"></button>
+                <button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="bTask"></button>
+              </div>
+              <div class="rail-spacer"></div>
+              <div class="rail-sep"></div>
+              <div class="rail-foot">
+                <button type="button" class="rail-btn" title="打开库文件夹" aria-label="打开库文件夹" data-ic="folder"></button>
+                <button type="button" class="rail-btn" title="标签管理" aria-label="标签管理" data-ic="tag"></button>
+              </div>
+            </nav>
+            <div class="stage-main">
+              <div class="stage-head"><span class="sk-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>搜索素材</span><span class="sk-pill p1"></span><span class="sk-pill p2"></span><span class="sk-pill p3"></span></div>
+              <div class="stage-sub"><span class="sk-line w1"></span><span class="sk-line w2"></span></div>
+              <div class="stage-grid"><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="opt-info">
+          <div class="pair">
+            <div class="ipair">
+              <span class="plate" data-ic="bFw"></span>
+              <span class="pl-meta"><span class="pl-name">爆款框架</span><span class="pl-sub">画框 + 右下槽位</span><span class="pl-20"><span class="t20" data-ic="bFw"></span>20px</span></span>
+            </div>
+            <div class="ipair">
+              <span class="plate" data-ic="bTask"></span>
+              <span class="pl-meta"><span class="pl-name">出片任务</span><span class="pl-sub">成片卡 + 播放 + 待处理行</span><span class="pl-20"><span class="t20" data-ic="bTask"></span>20px</span></span>
+            </div>
+          </div>
+          <div>
+            <div class="state-strip" aria-label="方案 B 状态">
+              <button type="button" class="rail-btn" title="框架 · 默认" data-ic="bFw"></button>
+              <button type="button" class="rail-btn on" title="框架 · 选中" data-ic="bFw"></button>
+              <button type="button" class="rail-btn" title="任务 · 默认" data-ic="bTask"></button>
+              <button type="button" class="rail-btn on" title="任务 · 选中" data-ic="bTask"></button>
+            </div>
+            <p class="state-cap">左两枚＝爆款框架（默认 / 选中）　右两枚＝出片任务（默认 / 选中）</p>
+          </div>
+          <dl class="notes">
+            <div><dt>语义</dt><dd>框架＝画面里嵌一个槽位；任务＝一条成片加下一条待出。</dd></div>
+            <div><dt>优点</dt><dd>两个图标都围绕「画面」，和混剪业务最近；成片 + 播放一眼懂。</dd></div>
+            <div><dt>注意</dt><dd>内嵌块在 20px 略像「画中画」；若要强调「结构」而不是「画面」，A 更直。</dd></div>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <!-- C -->
+    <article class="opt">
+      <div class="opt-head">
+        <span class="opt-k">C</span>
+        <h3>取景 / 播放清单</h3>
+        <span class="opt-desc">开放线条：最轻，和素材库最像一套</span>
+      </div>
+      <div class="opt-body">
+        <div class="opt-rail">
+          <div class="rail-stage">
+            <nav class="rail" aria-label="方案 C 图标轨">
+              <span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+              <div class="rail-nav">
+                <button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button>
+                <button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="cFw"></button>
+                <button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="cTask"></button>
+              </div>
+              <div class="rail-spacer"></div>
+              <div class="rail-sep"></div>
+              <div class="rail-foot">
+                <button type="button" class="rail-btn" title="打开库文件夹" aria-label="打开库文件夹" data-ic="folder"></button>
+                <button type="button" class="rail-btn" title="标签管理" aria-label="标签管理" data-ic="tag"></button>
+              </div>
+            </nav>
+            <div class="stage-main">
+              <div class="stage-head"><span class="sk-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>搜索素材</span><span class="sk-pill p1"></span><span class="sk-pill p2"></span><span class="sk-pill p3"></span></div>
+              <div class="stage-sub"><span class="sk-line w1"></span><span class="sk-line w2"></span></div>
+              <div class="stage-grid"><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="opt-info">
+          <div class="pair">
+            <div class="ipair">
+              <span class="plate" data-ic="cFw"></span>
+              <span class="pl-meta"><span class="pl-name">爆款框架</span><span class="pl-sub">四角取景 + 竖屏画框</span><span class="pl-20"><span class="t20" data-ic="cFw"></span>20px</span></span>
+            </div>
+            <div class="ipair">
+              <span class="plate" data-ic="cTask"></span>
+              <span class="pl-meta"><span class="pl-name">出片任务</span><span class="pl-sub">大播放 + 三行清单</span><span class="pl-20"><span class="t20" data-ic="cTask"></span>20px</span></span>
+            </div>
+          </div>
+          <div>
+            <div class="state-strip" aria-label="方案 C 状态">
+              <button type="button" class="rail-btn" title="框架 · 默认" data-ic="cFw"></button>
+              <button type="button" class="rail-btn on" title="框架 · 选中" data-ic="cFw"></button>
+              <button type="button" class="rail-btn" title="任务 · 默认" data-ic="cTask"></button>
+              <button type="button" class="rail-btn on" title="任务 · 选中" data-ic="cTask"></button>
+            </div>
+            <p class="state-cap">左两枚＝爆款框架（默认 / 选中）　右两枚＝出片任务（默认 / 选中）</p>
+          </div>
+          <dl class="notes">
+            <div><dt>语义</dt><dd>框架＝竖屏取景构图；任务＝播放清单。</dd></div>
+            <div><dt>优点</dt><dd>最轻、最透气，和素材库的开放线条是一家人；取景框有「混剪 / 构图」的气质。</dd></div>
+            <div><dt>注意</dt><dd>语义偏「取景 / 播放」，靠标签兜底；四角框在浅灰轨上比实心框更吃对比度。</dd></div>
+          </dl>
+        </div>
+      </div>
+    </article>
+
+    <!-- D -->
+    <article class="opt">
+      <div class="opt-head">
+        <span class="opt-k">D</span>
+        <h3>竖屏槽位 / 成片堆叠</h3>
+        <span class="opt-desc">竖屏语义：最贴 9:16 短剧混剪</span>
+      </div>
+      <div class="opt-body">
+        <div class="opt-rail">
+          <div class="rail-stage">
+            <nav class="rail" aria-label="方案 D 图标轨">
+              <span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+              <div class="rail-nav">
+                <button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button>
+                <button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="dFw"></button>
+                <button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="dTask"></button>
+              </div>
+              <div class="rail-spacer"></div>
+              <div class="rail-sep"></div>
+              <div class="rail-foot">
+                <button type="button" class="rail-btn" title="打开库文件夹" aria-label="打开库文件夹" data-ic="folder"></button>
+                <button type="button" class="rail-btn" title="标签管理" aria-label="标签管理" data-ic="tag"></button>
+              </div>
+            </nav>
+            <div class="stage-main">
+              <div class="stage-head"><span class="sk-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>搜索素材</span><span class="sk-pill p1"></span><span class="sk-pill p2"></span><span class="sk-pill p3"></span></div>
+              <div class="stage-sub"><span class="sk-line w1"></span><span class="sk-line w2"></span></div>
+              <div class="stage-grid"><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div><div class="stage-card"><span class="sk-thumb"></span><span class="sk-name"></span><span class="sk-meta"></span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="opt-info">
+          <div class="pair">
+            <div class="ipair">
+              <span class="plate" data-ic="dFw"></span>
+              <span class="pl-meta"><span class="pl-name">爆款框架</span><span class="pl-sub">9:16 三段槽位</span><span class="pl-20"><span class="t20" data-ic="dFw"></span>20px</span></span>
+            </div>
+            <div class="ipair">
+              <span class="plate" data-ic="dTask"></span>
+              <span class="pl-meta"><span class="pl-name">出片任务</span><span class="pl-sub">成片卡 + 播放 + 背后一张</span><span class="pl-20"><span class="t20" data-ic="dTask"></span>20px</span></span>
+            </div>
+          </div>
+          <div>
+            <div class="state-strip" aria-label="方案 D 状态">
+              <button type="button" class="rail-btn" title="框架 · 默认" data-ic="dFw"></button>
+              <button type="button" class="rail-btn on" title="框架 · 选中" data-ic="dFw"></button>
+              <button type="button" class="rail-btn" title="任务 · 默认" data-ic="dTask"></button>
+              <button type="button" class="rail-btn on" title="任务 · 选中" data-ic="dTask"></button>
+            </div>
+            <p class="state-cap">左两枚＝爆款框架（默认 / 选中）　右两枚＝出片任务（默认 / 选中）</p>
+          </div>
+          <dl class="notes">
+            <div><dt>语义</dt><dd>框架＝竖屏三段槽位；任务＝多条成片排队。</dd></div>
+            <div><dt>优点</dt><dd>竖屏（9:16）是产品主场景，形状本身就在说「短剧 / 竖版」。</dd></div>
+            <div><dt>注意</dt><dd>竖框在 20px 容易读成「手机 / 文档」；任务那枚元素偏多，缩小时最吃亏。</dd></div>
+          </dl>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <section class="sect">
+    <h2>同轨横评（1:1 实尺）</h2>
+    <p class="lead">五条轨并排，就是它们在产品里的真实关系。注意看：四条方案与素材库的<b>体量、留白、线重</b>是否在同一口气上。</p>
+    <div class="compare">
+      <div class="cmp">
+        <div class="rail-stage"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="fwOld"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="taskOld"></button></div><div class="rail-spacer"></div></nav></div>
+        <span class="cmp-cap"><b>现状</b></span>
+      </div>
+      <div class="cmp">
+        <div class="rail-stage"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="aFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="aTask"></button></div><div class="rail-spacer"></div></nav></div>
+        <span class="cmp-cap">A 版式</span>
+      </div>
+      <div class="cmp">
+        <div class="rail-stage"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="bFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="bTask"></button></div><div class="rail-spacer"></div></nav></div>
+        <span class="cmp-cap">B 槽位</span>
+      </div>
+      <div class="cmp">
+        <div class="rail-stage"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="cFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="cTask"></button></div><div class="rail-spacer"></div></nav></div>
+        <span class="cmp-cap">C 取景</span>
+      </div>
+      <div class="cmp">
+        <div class="rail-stage"><nav class="rail"><span class="rail-brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span><div class="rail-nav"><button type="button" class="rail-btn" aria-current="page" title="素材库" aria-label="素材库" data-ic="lib"></button><button type="button" class="rail-btn" title="爆款框架" aria-label="爆款框架" data-ic="dFw"></button><button type="button" class="rail-btn" title="出片任务" aria-label="出片任务" data-ic="dTask"></button></div><div class="rail-spacer"></div></nav></div>
+        <span class="cmp-cap">D 竖屏</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="sect">
+    <h2>如果让我选</h2>
+    <p class="lead">四个方向没有对错，差别只在<b>先保语义</b>还是<b>先保线条</b>。我的排序与理由：</p>
+    <div class="picks">
+      <div><span class="pk">1</span><span><b>C 取景</b><span class="tx">和素材库同一套开放线条，20px 最透气，深色主题下最有质感；语义偏「取景 / 播放」，靠标签兜底。</span></span></div>
+      <div><span class="pk">2</span><span><b>A 版式</b><span class="tx">一眼读懂、最稳；但外框偏重，容易读成「窗口 / 表格」，和素材库并排略压秤。</span></span></div>
+      <div><span class="pk">3</span><span><b>B 槽位</b><span class="tx">最贴业务（槽位 / 成片），但框架那枚在 20px 容易被读成「画中画」。</span></span></div>
+      <div><span class="pk">4</span><span><b>D 竖屏</b><span class="tx">竖屏语义最强，20px 下最像手机；任务那枚元素偏多，缩小时最吃亏。</span></span></div>
+    </div>
+    <p class="lead" style="margin-top:12px">也可以混搭：<b>框架取 C、任务取 A</b>（取景 + 队列播放）是我认为语义与线条最平衡的一版；你直接说组合即可。</p>
+  </section>
+
+  <section class="sect">
+    <h2>落地记录（2026-12-06）</h2>
+    <p class="lead">产品选定 <b>A · 版式 / 播放队列</b>，已按最小范围落地：轨内两枚图标 + 侧栏框架行与空态同步；另按规范给轨补了 `--ink-card` 实底（桌面壳透显时恢复玻璃），其余视觉语言不变。</p>
+    <div class="after">
+      <div><div class="st">改了什么</div><div class="tx"><b>web/index.html</b> 轨内两处 SVG；侧栏框架行与「还没有框架」空态同步版式；素材库未动。</div></div>
+      <div><div class="st">规范</div><div class="tx"><b>DESIGN.md</b> Iconography 已回写，变更表记 v3.2；轨补 `--ink-card` 实底（tokens 值仍 v7.1），样张 01–05/07/08 同步。</div></div>
+      <div><div class="st">自检</div><div class="tx">三页 × 浅/深 × 1366/1024 截图（<b>work/ui-shots/v32-icons/</b>），console 0 error、无横向滚动；轨对比度 11.8:1。</div></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+/* 候选图标唯一来源：改这里即可整页同步（样张用；落生产时展开为静态内联 SVG） */
+var ICONS = {
+  lib: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/>',
+  fwOld: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  taskOld: '<rect x="3" y="4" width="6" height="6" rx="1.2"/><rect x="3" y="14" width="6" height="6" rx="1.2"/><path d="M13 7h8M13 11h5M13 17h8M13 21h5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/>',
+  tag: '<path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/>',
+
+  aFw: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/>',
+  aTask: '<path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/>',
+
+  bFw: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.5"/>',
+  bTask: '<rect x="3.5" y="3.5" width="17" height="10.5" rx="2.5"/><path d="M9.8 6.7l4 2.9-4 2.9z"/><path d="M6 19h12"/>',
+
+  cFw: '<path d="M9 3.5H6A2.5 2.5 0 0 0 3.5 6v3"/><path d="M15 3.5h3A2.5 2.5 0 0 1 20.5 6v3"/><path d="M9 20.5H6A2.5 2.5 0 0 1 3.5 18v-3"/><path d="M15 20.5h3a2.5 2.5 0 0 0 2.5-2.5v-3"/><rect x="9" y="7.25" width="6" height="9.5" rx="1.5"/>',
+  cTask: '<path d="M4.5 7v10l6.8-5z"/><path d="M15.2 7.5h5.3M15.2 12h5.3M15.2 16.5h5.3"/>',
+
+  dFw: '<rect x="6.5" y="3.5" width="11" height="17" rx="2.5"/><path d="M6.5 9.5h11M6.5 14.5h11"/>',
+  dTask: '<path d="M9.5 3.5h7A3 3 0 0 1 19.5 6.5V14"/><rect x="3.5" y="7.5" width="13" height="13" rx="2.5"/><path d="M9.2 11.1l4 2.9-4 2.9z"/>'
+};
+(function () {
+  var SVG = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+  document.querySelectorAll('[data-ic]').forEach(function (el) {
+    var k = el.getAttribute('data-ic');
+    if (!ICONS[k]) return;
+    el.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" ' + SVG + '>' + ICONS[k] + '</svg>');
+  });
+})();
+</script>
+</body>
+</html>

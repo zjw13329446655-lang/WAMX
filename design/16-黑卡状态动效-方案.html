@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 黑卡状态动效（灵动岛式）· 设计样张 · 非产品界面</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     16 · 筛选栏底部黑卡 · 状态动效（非产品界面）
+     把 v4.29 样张 15 的 C 方案（状态优先）做成状态机：
+       紧凑（数字）⇄ 展开（状态 + 进度 + 入口）⇄ 回执（一行结果，4s 回落）
+     动效对标 iOS 灵动岛：高度弹簧 + 内容交叉淡入 + 数字滚动；
+     只动高度与透明度/位移，不联动内容区，reduced-motion 瞬时。
+     ============================================================ */
+  body { margin:0; padding:32px 32px 72px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:1120px; margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+
+  .doc-body { max-width:1120px; margin:0 auto; }
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; margin:20px 0 26px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:12px 14px; }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  /* ── 演示区：左侧侧栏 + 右侧控制台 ── */
+  .stage { display:grid; grid-template-columns:280px minmax(0,1fr); gap:32px; align-items:start; margin:10px 0 26px; }
+  .sx { width:240px; height:460px; display:flex; flex-direction:column; overflow:hidden; border-radius:var(--r-4); border:1px solid var(--line-1); background:var(--glass-panel-bg); -webkit-backdrop-filter:var(--glass-float-blur); backdrop-filter:var(--glass-float-blur); box-shadow:var(--sh-float-block); }
+  .sx-head { flex:none; padding:16px 14px 6px; }
+  .sx-head h3 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .sx-head .m { margin-top:3px; color:var(--text-2); font-size:var(--fs-12); }
+  .sx-list { flex:1; min-height:0; padding:6px 10px 8px; overflow-y:auto; }
+  .sx-item { display:flex; align-items:center; gap:9px; height:36px; padding:0 10px; border-radius:var(--r-2); color:var(--text-2); font-size:var(--fs-13); }
+  .sx-item.on { background:var(--accent-bg); color:var(--text-1); }
+  .sx-item svg { width:17px; height:17px; flex:none; }
+  .sx-item .n { margin-left:auto; flex:none; color:var(--text-2); font:var(--fs-12) var(--font-num); }
+  .sx-title { padding:12px 8px 5px; color:var(--text-2); font-size:var(--fs-11); font-weight:500; letter-spacing:.04em; }
+  .sx-foot { flex:none; padding:10px 12px 14px; }
+  .sx-foot .stats-box { margin:0; }
+
+  /* ── 黑卡：状态机 ── */
+  .bc { overflow:hidden; will-change:height; }
+  .bc .bc-rows { position:relative; }
+  .bc .nums { margin-top:8px; }
+  .bc .nums-sm { margin-top:8px; }
+  .nums-sm .cell b { font-size:var(--fs-13); }
+  .nums-sm .cell span { font-size:var(--fs-10); }
+  .kstate { display:flex; align-items:center; gap:7px; padding:4px 6px 0; color:var(--ink-text); font-size:var(--fs-13); font-weight:600; line-height:1.5; }
+  .ksub { padding:1px 6px 0; color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.55; }
+  .kbar { height:5px; margin:9px 6px 0; border-radius:var(--r-pill); background:rgba(255,255,255,.12); overflow:hidden; }
+  .kbar i { display:block; height:100%; border-radius:inherit; background:var(--aurora-grad-h); transition:width 240ms var(--ease-soft); }
+  .kfoot { display:flex; align-items:center; gap:8px; margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); font-size:var(--fs-11); line-height:1.5; color:var(--ink-text-2); }
+  .kfoot .txt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .klink { display:inline-flex; align-items:center; gap:2px; flex:none; padding:0; border:0; background:none; color:var(--ink-text); font:inherit; font-size:var(--fs-11); text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+  .klink svg { width:11px; height:11px; display:block; }
+  .kreceipt { display:flex; align-items:center; gap:6px; margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.5; }
+  .kreceipt svg { width:13px; height:13px; flex:none; color:var(--ink-text); }
+  .kreceipt .txt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .kreceipt .txt b { color:var(--ink-text); font-weight:500; }
+
+  /* ── 控制台 ── */
+  .panel { border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); padding:16px 18px; }
+  .panel h2 { font-size:var(--fs-14); font-weight:600; margin:0 0 4px; }
+  .panel .hint { color:var(--text-2); font-size:var(--fs-12); margin-bottom:12px; }
+  .prow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 0; border-top:1px solid var(--line-1); }
+  .prow:first-of-type { border-top:0; }
+  .prow .lab { width:64px; flex:none; color:var(--text-2); font-size:var(--fs-12); }
+  .seg { display:inline-flex; padding:3px; gap:3px; background:var(--accent-bg); border:1px solid var(--line-1); border-radius:var(--r-pill); }
+  .seg button { height:26px; padding:0 12px; background:transparent; border:none; border-radius:var(--r-pill); color:var(--text-2); font-size:var(--fs-12); cursor:pointer; transition:background var(--t-fast), color var(--t-fast); }
+  .seg button:hover { color:var(--text-1); }
+  .seg button.on { background:var(--btn-black); color:var(--on-black); font-weight:500; }
+  .chk { display:inline-flex; align-items:center; gap:6px; color:var(--text-2); font-size:var(--fs-12); cursor:pointer; user-select:none; }
+  .chk input { accent-color:var(--btn-black); }
+  .readout { margin-top:10px; padding:10px 12px; border:1px dashed var(--line-2); border-radius:var(--r-3); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .readout b { color:var(--text-1); font-family:var(--font-num); font-variant-numeric:tabular-nums; }
+
+  /* ── 表格 ── */
+  .tbl { margin:26px 0 0; border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); overflow:hidden; }
+  .tbl .hd, .tbl .tr { display:grid; grid-template-columns:150px 1fr 1fr 120px; }
+  .tbl .hd { background:var(--bg-3); color:var(--text-2); font-size:var(--fs-11); font-weight:500; }
+  .tbl .hd > div, .tbl .tr > div { padding:10px 14px; border-bottom:1px solid var(--line-1); border-right:1px solid var(--line-1); min-width:0; }
+  .tbl .hd > div:last-child, .tbl .tr > div:last-child { border-right:0; }
+  .tbl .tr:last-child > div { border-bottom:0; }
+  .tbl .tr > div { color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+  .tbl .tr .name { color:var(--text-1); font-weight:600; font-size:var(--fs-13); }
+  .tbl .tr .num { color:var(--text-1); font-family:var(--font-num); font-variant-numeric:tabular-nums; }
+
+  .notes-title { margin:26px 0 8px; font-size:var(--fs-14); font-weight:600; }
+  .notes { color:var(--text-2); font-size:var(--fs-12); line-height:1.9; max-width:900px; }
+  .notes b { color:var(--text-1); font-weight:500; }
+  .notes code { font-family:var(--font-num); font-size:var(--fs-11); background:var(--bg-3); border:1px solid var(--line-1); border-radius:var(--r-1); padding:0 5px; }
+  .doc-foot { margin:28px 0 0; padding-top:16px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .doc-foot b { color:var(--text-1); font-weight:500; }
+  @media (prefers-reduced-motion: reduce) {
+    .kbar i { transition:none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>黑卡状态动效 · 灵动岛式</h1>
+    <p>设计样张 · 非产品界面 · v4.30 已落地（示例数据）· 对应 DESIGN.md v4.30 ↔ 设计系统 v8.6 · 2026-12-07</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>① 状态机，不是三套卡</b><span>紧凑（只有数字）⇄ 展开（状态 + 进度/说明 + 一个文字入口）⇄ 回执（一行结果，4 秒后自动回落）。C 方案本身已吸收 A 的异常行与 B 的回执行。</span></div>
+    <div class="box"><b>② 灵动岛式形变</b><span>高度 380ms 弹簧（<code>cubic-bezier(.34,1.4,.64,1)</code>），内容交叉淡入 220ms / 上移 4px，数字 600ms 滚动，进度条 240ms 填充；只在状态切换时播一次。</span></div>
+    <div class="box"><b>③ 边界与降级</b><span>只动黑卡自身高度（不联动内容区）；<code>prefers-reduced-motion</code> 与「减少动效」下瞬时；状态文案 <code>aria-live="polite"</code>；不做常驻呼吸/循环动画。</span></div>
+  </div>
+
+  <div class="stage">
+    <div>
+      <div class="sx">
+        <div class="sx-head"><h3 id="demoTitle">任务后台</h3><div class="m" id="demoMeta">13 个任务 · 本地后台队列</div></div>
+        <div class="sx-list" id="demoList"></div>
+        <div class="sx-foot">
+          <div class="stats-box bc" id="bc" aria-live="polite">
+            <div class="bc-rows" id="bcRows"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>演示控制台</h2>
+      <div class="hint">切换页面与状态，观察黑卡的高度形变与内容交叉淡入；可开慢放与自动循环。</div>
+      <div class="prow"><span class="lab">页面</span>
+        <span class="seg" id="pageSeg" role="group" aria-label="演示页面">
+          <button type="button" data-page="task" class="on">任务后台</button>
+          <button type="button" data-page="fw">框架库</button>
+          <button type="button" data-page="lib">素材库</button>
+        </span>
+      </div>
+      <div class="prow"><span class="lab">状态</span><span class="seg" id="stateSeg" role="group" aria-label="演示状态"></span></div>
+      <div class="prow"><span class="lab">选项</span>
+        <label class="chk"><input type="checkbox" id="slow"/> 慢放 0.4×</label>
+        <label class="chk"><input type="checkbox" id="reduce"/> 模拟减少动效</label>
+        <label class="chk"><input type="checkbox" id="auto"/> 自动循环</label>
+      </div>
+      <div class="prow"><span class="lab">动作</span>
+        <button type="button" class="btn btn-sm btn-ghost" id="btnReceipt">回执 → 4s 后回落</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btnPulse">只刷新数字（高度不变）</button>
+      </div>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+
+  <!-- 状态矩阵 -->
+  <div class="tbl" aria-label="状态矩阵">
+    <div class="hd"><div>页面</div><div>紧凑态（高度最小）</div><div>展开态（有异常 / 进行中）</div><div>回执态（4s 回落）</div></div>
+    <div class="tr">
+      <div class="name">任务后台</div>
+      <div>任务统计 + 三格数字（出片中 / 排队 / 已出片）</div>
+      <div>「正在出片 3/10」+ 极光进度条 + 预计时间 + 查看队列 + 小数字</div>
+      <div>「「M3 测试 03」出片完成 · 10 条」一行</div>
+    </div>
+    <div class="tr">
+      <div class="name">框架库</div>
+      <div>当前框架 + 三格数字（槽位 / 候选 / 规则）</div>
+      <div>「2 个槽位还没有候选」+ 当前槽位上下文 + 去补候选 + 小数字</div>
+      <div>「新增 6 条候选到「啊啊啊啊」」一行</div>
+    </div>
+    <div class="tr">
+      <div class="name">素材库</div>
+      <div>库统计 + 三格数字（成片 / 片段 / 失效）</div>
+      <div>「2 条素材失效待处理」+ 最近扫描 + 查看失效 + 小数字</div>
+      <div>「扫描完成 · 新增 3 条素材」一行</div>
+    </div>
+  </div>
+
+  <!-- 动效规格 -->
+  <div class="tbl" aria-label="动效规格">
+    <div class="hd"><div>对象</div><div>属性与曲线</div><div>时长 / 延迟</div><div>说明</div></div>
+    <div class="tr">
+      <div class="name">黑卡容器</div>
+      <div><code>height</code>（px→px，弹簧）<code>cubic-bezier(.34,1.4,.64,1)</code></div>
+      <div class="num">380ms</div>
+      <div>只动黑卡自身高度；侧栏为 flex 列、卡片吸底，内容区不受影响。收起同理。</div>
+    </div>
+    <div class="tr">
+      <div class="name">内容行</div>
+      <div><code>opacity</code> + <code>transform:translateY(4px)</code>（只动合成层）</div>
+      <div class="num">旧 120ms / 新 220ms · 延迟 80ms</div>
+      <div>新内容在高度开始后 80ms 淡入上移，避免与容器形变抢注意力。</div>
+    </div>
+    <div class="tr">
+      <div class="name">数字</div>
+      <div>数字滚动（等宽数字，逐帧取整）</div>
+      <div class="num">600ms</div>
+      <div>沿用 DESIGN 现有「统计数字滚动 600ms」；仅数值刷新时播，不引起高度变化。</div>
+    </div>
+    <div class="tr">
+      <div class="name">进度条</div>
+      <div><code>width</code>（局部绘制，已登记进度条例外）</div>
+      <div class="num">240ms</div>
+      <div>极光绿渐变；running 态可保留现有的流光，但黑卡内建议只填充、不流光。</div>
+    </div>
+    <div class="tr">
+      <div class="name">回执</div>
+      <div>停留后自动回落（与展开同一套形变，反向）</div>
+      <div class="num">停留 4000ms · 回落 380ms</div>
+      <div>与 Toast 4s 对齐；同一时间只留一条回执，新的覆盖旧的。</div>
+    </div>
+  </div>
+
+  <h2 class="notes-title">实现要点（落应用前要做的）</h2>
+  <div class="notes">
+    <div>• <b>高度动画实现</b>：状态切换时先量当前 <code>offsetHeight</code>，替换内容后量目标高度，用 <code>Element.animate</code> 从旧高到新高，结束后写回 <code>height:auto</code>；不建议用 <code>max-height</code> 猜值（会拖慢观感）。</div>
+    <div>• <b>动效例外登记</b>：DESIGN.md 目前只允许 opacity/transform 关键帧（进度条、指示条、骨架、开屏、筛选栏收起为登记例外）。黑卡高度形变需要作为「局部高度过渡例外」补进 DESIGN.md，并注明不联动内容区、有 reduced-motion 降级。</div>
+    <div>• <b>数据来源</b>：任务 progress / total / created_at / finished_at 已存在，预计时间可在前端按已用时间与进度推算；失效数、失败数现成；「未打标签」「最近扫描时间」需要后端补统计端点（可先只做不需要后端的状态，随后再补）。</div>
+    <div>• <b>轮询去抖</b>：任务进度轮询只更新数字与进度条宽度，不触发高度形变；只有「状态种类」变化（紧凑 / 展开 / 回执）才播形变，避免每 2 秒抖一次。</div>
+    <div>• <b>无障碍</b>：状态区 <code>aria-live="polite"</code>，回执只播报一次；文字与数字保持现有对比度（ink-text 17.4:1 / ink-text-2 6.43:1）；不做闪烁与循环。</div>
+    <div>• <b>性能</b>：只对黑卡做 <code>will-change:height</code> 并在动画结束后移除；不做宽度形变（会带动筛选栏重排）；高度变化期间侧栏其余元素不动。</div>
+    <div>• <b>视觉检查清单</b>：1366 / 1024、浅色 / 深色、内容长度最长（失败原因 / 长框架名）时单行截断不撑高；回执态 4s 后必须回落；切页时直接落到目标状态、不播形变。</div>
+  </div>
+
+  <p class="doc-foot"><b>下一步</b>：确认这个动效方向后，先在任务后台接入（数据全在前端），再补素材库/框架库的统计端点；tokens 需新增黑卡形变时长与曲线（或复用 <code>--ease-soft</code> / <code>--t-card</code>），并回写 DESIGN.md 的动效例外与 v4.x 变更表。本页仅演示，未改动应用。</p>
+</div>
+
+<script>
+/* ============================================================
+   演示状态机（样张本地脚本，不进入产品）
+   数据为示例值。动效：高度弹簧 + 内容淡入 + 数字滚动。
+   ============================================================ */
+const svgChevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const svgCheck = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+
+const PAGES = {
+  task: {
+    title: '任务后台', meta: '13 个任务 · 本地后台队列',
+    list: ['任务状态', [['全部', '13'], ['出片', '1'], ['失败', '1']]],
+    states: {
+      idle: {
+        label: '空闲（紧凑）',
+        rows: [{ type: 'nums', items: [['1','出片中'],['0','排队'],['12','已出片']] }]
+      },
+      running: {
+        label: '出片中（展开）',
+        rows: [
+          { type: 'state', text: '正在出片 3/10' },
+          { type: 'bar', pct: 30 },
+          { type: 'sub', text: '「M3 测试 03」· 9:16 · 预计 02:10' },
+          { type: 'nums', compact: true, items: [['1','出片中'],['0','排队'],['12','已出片']] },
+          { type: 'foot', text: '', link: '查看队列' }
+        ]
+      },
+      receipt: {
+        label: '出片回执',
+        rows: [
+          { type: 'nums', items: [['0','出片中'],['0','排队'],['13','已出片']] },
+          { type: 'receipt', text: '「M3 测试 03」出片完成 · 10 条' }
+        ]
+      },
+      fail: {
+        label: '有失败（展开）',
+        rows: [
+          { type: 'state', text: '1 个任务失败' },
+          { type: 'sub', text: '编码器超时 · 18:02' },
+          { type: 'nums', compact: true, items: [['0','出片中'],['0','排队'],['12','已出片']] },
+          { type: 'foot', text: '', link: '查看失败' }
+        ]
+      }
+    }
+  },
+  fw: {
+    title: '框架库', meta: '6 槽位 · 33 候选',
+    list: ['框架', [['M3 测试框架', '6'], ['演示框架-收纳盒口播', '6'], ['新建框架', '']]],
+    states: {
+      idle: {
+        label: '就绪（紧凑）',
+        rows: [{ type: 'nums', items: [['6','槽位'],['33','候选'],['3','规则']] }]
+      },
+      gap: {
+        label: '有空槽位（展开）',
+        rows: [
+          { type: 'state', text: '2 个槽位还没有候选' },
+          { type: 'sub', text: '当前槽位「啊啊啊啊」· 8 候选 · 规则拉取' },
+          { type: 'nums', compact: true, items: [['6','槽位'],['33','候选'],['3','规则']] },
+          { type: 'foot', text: '', link: '去补候选' }
+        ]
+      },
+      receipt: {
+        label: '拉取回执',
+        rows: [
+          { type: 'nums', items: [['6','槽位'],['33','候选'],['3','规则']] },
+          { type: 'receipt', text: '新增 6 条候选到「啊啊啊啊」' }
+        ]
+      }
+    }
+  },
+  lib: {
+    title: '素材库', meta: '16 个素材 · 7 成片 · 9 片段',
+    list: ['素材', [['全部素材', '16'], ['已失效', '2']]],
+    states: {
+      idle: {
+        label: '正常（紧凑）',
+        rows: [{ type: 'nums', items: [['7','成片'],['7','片段'],['0','失效']] }]
+      },
+      warn: {
+        label: '有失效（展开）',
+        rows: [
+          { type: 'state', text: '2 条素材失效待处理' },
+          { type: 'sub', text: '最近扫描 18:20 · 共 16 条素材' },
+          { type: 'nums', compact: true, items: [['7','成片'],['7','片段'],['2','失效']] },
+          { type: 'foot', text: '', link: '查看失效' }
+        ]
+      },
+      receipt: {
+        label: '扫描回执',
+        rows: [
+          { type: 'nums', items: [['7','成片'],['9','片段'],['0','失效']] },
+          { type: 'receipt', text: '扫描完成 · 新增 3 条素材' }
+        ]
+      }
+    }
+  }
+};
+
+const TITLES = { task: '任务统计', fw: '当前框架', lib: '库统计' };
+const $ = (sel, root = document) => root.querySelector(sel);
+const bc = $('#bc');
+const bcRows = $('#bcRows');
+const stateSeg = $('#stateSeg');
+const pageSeg = $('#pageSeg');
+const readout = $('#readout');
+const slow = $('#slow'), reduce = $('#reduce'), auto = $('#auto');
+let page = 'task', state = 'idle', anim = null, receiptTimer = null, autoTimer = null, cycleIdx = 0;
+
+function rowsHTML(rows) {
+  return rows.map(r => {
+    if (r.type === 'nums') {
+      const cls = r.compact ? 'nums nums-sm' : 'nums';
+      return '<div class="' + cls + '">' + r.items.map(it =>
+        '<div class="cell"><b data-v="' + it[0] + '">' + it[0] + '</b><span>' + it[1] + '</span></div>').join('') + '</div>';
+    }
+    if (r.type === 'state') return '<div class="kstate">' + r.text + '</div>';
+    if (r.type === 'sub') return '<div class="ksub">' + r.text + '</div>';
+    if (r.type === 'bar') return '<div class="kbar"><i style="width:' + r.pct + '%"></i></div>';
+    if (r.type === 'foot') return '<div class="kfoot"><span class="txt">' + (r.text || '') + '</span><button type="button" class="klink">' + r.link + svgChevron + '</button></div>';
+    if (r.type === 'receipt') return '<div class="kreceipt">' + svgCheck + '<span class="txt">' + r.text + '</span></div>';
+    return '';
+  }).join('');
+}
+
+function render(pageKey) {
+  const p = PAGES[pageKey];
+  $('#demoTitle').textContent = p.title;
+  $('#demoMeta').textContent = p.meta;
+  const list = p.list;
+  let html = '<div class="sx-title">' + list[0] + '</div>';
+  const icons = pageKey === 'task'
+    ? ['<path d="M4 6h16M4 12h16M4 18h16"/>',
+       '<circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+       '<circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/>']
+    : pageKey === 'fw'
+      ? ['<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/>',
+         '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/>',
+         '<path d="M12 5v14M5 12h14"/>']
+      : ['<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+         '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4M12 15.5h.01"/>'];
+  list[1].forEach((it, i) => {
+    const name = it[0], n = it[1];
+    html += '<div class="sx-item' + (i === 0 ? ' on' : '') + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (icons[i] || '') + '</svg><span>' + name + '</span>' + (n ? '<span class="n">' + n + '</span>' : '') + '</div>';
+  });
+  $('#demoList').innerHTML = html;
+  stateSeg.innerHTML = Object.keys(p.states).map(k =>
+    '<button type="button" data-state="' + k + '"' + (k === 'idle' ? ' class="on"' : '') + '>' + p.states[k].label + '</button>').join('');
+  state = 'idle';
+  morphTo('idle', { instant: true });
+}
+
+function morphTo(nextState, opts = {}) {
+  const p = PAGES[page];
+  const cfg = p.states[nextState];
+  if (!cfg) return;
+  const instant = opts.instant || reduce.checked || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const dur = instant ? 0 : (slow.checked ? 380 / 0.4 : 380);
+  // 1) 先取当前视觉高度（正在播放的动画也算），再取消动画，避免 fill 覆盖测量
+  const oldH = bc.getBoundingClientRect().height;
+  if (anim) { anim.cancel(); anim = null; }
+  bc.style.height = oldH + 'px';
+  const oldNums = [...bcRows.querySelectorAll('.cell b')].map(b => b.textContent);
+  state = nextState;
+  [...stateSeg.children].forEach(b => b.classList.toggle('on', b.dataset.state === nextState));
+
+  // 2) 内容替换 → 量目标高度
+  bcRows.innerHTML = '<div class="t">' + TITLES[page] + '</div>' + rowsHTML(cfg.rows);
+  bcRows.style.opacity = instant ? 1 : 0;
+  bcRows.style.transform = instant ? 'none' : 'translateY(4px)';
+  bc.style.height = 'auto';
+  const newH = bc.offsetHeight;
+  bc.style.height = oldH + 'px';
+
+  if (!instant) {
+    anim = bc.animate([{ height: oldH + 'px' }, { height: newH + 'px' }],
+      { duration: dur, easing: 'cubic-bezier(.34,1.4,.64,1)', fill: 'both' });
+    const commit = () => { bc.style.height = newH + 'px'; if (anim) { anim.cancel(); anim = null; } bc.style.height = 'auto'; };
+    anim.onfinish = commit;
+    anim.oncancel = commit;
+    requestAnimationFrame(() => {
+      bcRows.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 220, delay: 80, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' });
+    });
+  } else {
+    bc.style.height = 'auto';
+    bcRows.style.opacity = 1; bcRows.style.transform = 'none';
+  }
+
+  // 数字滚动（只做数字，不动高度）
+  bcRows.querySelectorAll('.cell b').forEach((b, i) => {
+    const from = parseInt(oldNums[i] || '0', 10), to = parseInt(b.dataset.v || b.textContent, 10);
+    b.textContent = to;
+    if (instant || from === to) return;
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 600);
+      b.textContent = Math.round(from + (to - from) * k);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+
+  updateReadout(oldH, newH, nextState);
+}
+
+function updateReadout(oldH, newH, st) {
+  const h = Math.round(newH);
+  readout.innerHTML = '当前页面 <b>' + PAGES[page].title + '</b> · 状态 <b>' + PAGES[page].states[st].label + '</b><br/>' +
+    '黑卡高度 <b>' + h + 'px</b>（上一状态 ' + Math.round(oldH) + 'px，变化 ' + (h - Math.round(oldH) >= 0 ? '+' : '') + (h - Math.round(oldH)) + 'px）<br/>' +
+    '动效：高度弹簧 380ms · 内容淡入 220ms / 延迟 80ms · 数字滚动 600ms' + (reduce.checked ? ' · <b>已模拟减少动效（瞬时）</b>' : '');
+}
+
+/* 控件 */
+pageSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-page]');
+  if (!b) return;
+  page = b.dataset.page;
+  [...pageSeg.children].forEach(x => x.classList.toggle('on', x === b));
+  clearTimeout(receiptTimer);
+  render(page);
+});
+stateSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-state]');
+  if (!b) return;
+  clearTimeout(receiptTimer);
+  morphTo(b.dataset.state);
+});
+$('#btnReceipt').addEventListener('click', () => {
+  clearTimeout(receiptTimer);
+  morphTo('receipt');
+  receiptTimer = setTimeout(() => morphTo('idle'), 4000);
+});
+$('#btnPulse').addEventListener('click', () => {
+  // 只更新数字：模拟轮询，不触发高度形变
+  bcRows.querySelectorAll('.cell b').forEach((b) => {
+    const v = Math.max(0, parseInt(b.textContent, 10) + (Math.random() < .5 ? 0 : 1));
+    b.textContent = v;
+  });
+  updateReadout(bc.offsetHeight, bc.offsetHeight, state);
+});
+reduce.addEventListener('change', () => updateReadout(bc.offsetHeight, bc.offsetHeight, state));
+slow.addEventListener('change', () => updateReadout(bc.offsetHeight, bc.offsetHeight, state));
+auto.addEventListener('change', () => {
+  clearInterval(autoTimer); autoTimer = null;
+  if (!auto.checked) return;
+  const seq = { task: ['idle', 'running', 'receipt', 'idle', 'fail', 'idle'], fw: ['idle', 'gap', 'receipt', 'idle'], lib: ['idle', 'warn', 'receipt', 'idle'] };
+  cycleIdx = 0;
+  autoTimer = setInterval(() => {
+    const list = seq[page];
+    const st = list[cycleIdx % list.length]; cycleIdx++;
+    morphTo(st);
+    if (st === 'receipt') {
+      clearTimeout(receiptTimer);
+      receiptTimer = setTimeout(() => morphTo('idle'), 4000);
+    }
+  }, 2200);
+});
+
+/* 初始 */
+render('task');
+</script>
+
+</body>
+</html>

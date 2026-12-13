@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 框架库副栏 · 方案对比（设计样张 · 非产品界面）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     17 · 框架库副栏（内容纸顶部那行）· 方案对比（非产品界面）
+     前提（产品确认）：不保留「当前槽位」标签，也不保留内容区的槽位重命名输入；
+     筛选栏已经有槽位列表与名称。本页只对比「删掉这行后，剩余信息放哪」：
+       A 纯删除：上下文靠侧栏高亮 + 黑卡展开态；规则描述只在「编辑规则」弹窗。
+       B 删除 + 信息进黑卡：黑卡展开态补一行规则描述（推荐）。
+       C B + 页头标题带当前槽位：侧栏收起时也有上下文（可选）。
+     样张只做对比，未改动应用与 tokens。
+     ============================================================ */
+  :root { --doc-w: 1180px; }
+  body { margin:0; padding:32px 32px 72px; background:var(--bg-0); color:var(--text-1); font:14px/1.6 var(--font-ui); -webkit-font-smoothing:antialiased; }
+  .doc-head { max-width:var(--doc-w); margin:0 auto; display:flex; align-items:center; gap:14px; padding-bottom:20px; border-bottom:1px solid var(--line-1); }
+  .doc-brand { width:34px; height:34px; flex:none; border-radius:var(--r-2); background:var(--ink-card); display:grid; place-items:center; }
+  .doc-brand img { width:21px; height:21px; display:block; filter:invert(1); }
+  html[data-theme="dark"] .doc-brand { background:transparent; }
+  .doc-title h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .doc-title p { margin-top:2px; color:var(--text-2); font-size:var(--fs-12); }
+  .doc-actions { margin-left:auto; }
+  .doc-body { max-width:var(--doc-w); margin:0 auto; }
+
+  .intro { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; margin:20px 0 8px; }
+  .intro .box { border:1px solid var(--line-1); border-radius:var(--r-3); background:var(--bg-1); padding:12px 14px; }
+  .intro .box b { display:block; font-size:var(--fs-13); font-weight:600; margin-bottom:3px; }
+  .intro .box span { display:block; color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+
+  /* 现状：被删掉的那一行 */
+  .now { margin:24px 0 6px; padding:14px 16px; border:1px dashed var(--line-3); border-radius:var(--r-3); background:var(--bg-1); }
+  .now .lab { display:inline-flex; align-items:center; gap:6px; color:var(--text-2); font-size:var(--fs-11); margin-bottom:8px; }
+  .now .lab b { color:var(--text-1); font-weight:600; font-size:var(--fs-12); }
+  .now .row { display:flex; align-items:center; gap:12px; color:var(--text-2); font-size:var(--fs-12); flex-wrap:wrap; }
+  .now .row .name { display:inline-flex; align-items:center; height:26px; padding:0 10px; border:1px solid var(--line-2); border-radius:var(--r-1); color:var(--text-1); background:var(--bg-3); font-weight:600; }
+  .now .row .hint { margin-left:auto; color:var(--text-3); }
+
+  /* 方案 */
+  .variant { margin:26px 0 10px; }
+  .vhead { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  .vhead .tag { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:18px; padding:0 7px; border-radius:var(--r-pill); border:1px solid var(--line-2); color:var(--text-1); font:600 var(--fs-10)/1 var(--font-num); }
+  .vhead .tag.rec { background:var(--text-1); color:var(--bg-1); border-color:var(--text-1); }
+  .vhead h2 { font-size:var(--fs-16); font-weight:600; letter-spacing:-.01em; }
+  .vhead .d { color:var(--text-2); font-size:var(--fs-12); }
+
+  .stage { display:grid; grid-template-columns:240px minmax(0, 1fr); gap:12px; align-items:stretch; }
+  /* 侧栏片段 */
+  .sx { width:240px; display:flex; flex-direction:column; overflow:hidden; border-radius:var(--r-4); border:1px solid var(--line-1); background:var(--glass-panel-bg); -webkit-backdrop-filter:var(--glass-float-blur); backdrop-filter:var(--glass-float-blur); box-shadow:var(--sh-float-block); min-height:430px; }
+  .sx-head { flex:none; padding:16px 14px 6px; }
+  .sx-head h3 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; }
+  .sx-head .m { margin-top:3px; color:var(--text-2); font-size:var(--fs-12); }
+  .sx-list { flex:1; min-height:0; padding:6px 10px 8px; }
+  .sx-item { display:flex; align-items:center; gap:9px; height:36px; padding:0 10px; border-radius:var(--r-2); color:var(--text-2); font-size:var(--fs-13); }
+  .sx-item.on { background:var(--accent-bg); color:var(--text-1); }
+  .sx-item svg { width:17px; height:17px; flex:none; }
+  .sx-item .n { margin-left:auto; flex:none; color:var(--text-2); font:var(--fs-12) var(--font-num); }
+  .sx-item .num { width:13px; flex:none; color:var(--text-2); font:var(--fs-11) var(--font-num); text-align:center; }
+  .sx-title { display:flex; align-items:center; gap:6px; padding:12px 8px 5px; color:var(--text-2); font-size:var(--fs-11); font-weight:500; letter-spacing:.04em; }
+  .mini-q { width:18px; height:18px; border-radius:50%; border:1px solid var(--line-2); background:transparent; color:var(--text-2); display:inline-flex; align-items:center; justify-content:center; font:600 var(--fs-10)/1 var(--font-num); }
+  .pencil { width:22px; height:22px; flex:none; display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r-1); color:var(--text-2); background:var(--bg-3); }
+  .pencil svg { width:12px; height:12px; }
+  .sx-foot { flex:none; padding:10px 12px 14px; }
+  .sx-foot .stats-box { margin:0; }
+  /* 黑卡内容行（与 v4.30 一致） */
+  .stats-box .bc-t { display:flex; align-items:center; gap:6px; padding:0 6px; margin-bottom:8px; color:var(--ink-text-2); font-size:var(--fs-11); font-weight:500; letter-spacing:.04em; }
+  .stats-box .bc-t::before { content:""; width:6px; height:6px; flex:none; border-radius:50%; background:var(--brand-500); box-shadow:0 0 10px var(--glow-brand); }
+  .bc-state { padding:2px 6px 0; color:var(--ink-text); font-size:var(--fs-13); font-weight:600; line-height:1.5; }
+  .bc-sub { padding:1px 6px 0; color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.55; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bc-rule { padding:3px 6px 0; color:var(--ink-text-2); font-size:var(--fs-11); line-height:1.55; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bc-rule b { color:var(--ink-text); font-weight:500; }
+  .bc-nums { display:flex; gap:0; margin-top:10px; }
+  .bc-nums .cell { flex:1; min-width:0; text-align:center; }
+  .bc-nums .cell b { display:block; font:600 var(--fs-13) var(--font-num); color:var(--ink-text); font-variant-numeric:tabular-nums; }
+  .bc-nums .cell span { display:block; color:var(--ink-text-2); font-size:var(--fs-10); }
+  .bc-foot { display:flex; align-items:center; margin-top:10px; padding:9px 6px 0; border-top:1px solid var(--ink-card-line); font-size:var(--fs-11); }
+  .bc-foot .link { margin-left:auto; display:inline-flex; align-items:center; gap:2px; color:var(--ink-text); text-decoration:underline; text-underline-offset:2px; }
+  .bc-foot .link svg { width:11px; height:11px; }
+
+  /* 内容区片段 */
+  .canon { display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .chead { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .chip { display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px; border-radius:var(--r-pill); border:1px solid var(--line-1); background:var(--glass-chip-bg); box-shadow:var(--sh-float-chip); color:var(--text-1); font-size:var(--fs-13); }
+  .chip.title { padding:0 16px; font-weight:600; font-size:var(--fs-16); }
+  .chip.title .slot { color:var(--text-2); font-weight:400; font-size:var(--fs-13); }
+  .chip.title .sep { color:var(--text-3); }
+  .chip .sw { position:relative; width:38px; height:22px; border-radius:var(--r-pill); background:var(--btn-black); border:1px solid var(--btn-black); }
+  .chip .sw::after { content:""; position:absolute; right:2px; top:2px; width:16px; height:16px; border-radius:50%; background:var(--on-black); }
+  .chip .muted { color:var(--text-2); }
+  .chip.btn-primary { background:var(--btn-black); color:var(--on-black); border-color:transparent; }
+  .chip.danger { border-style:dashed; color:var(--text-1); }
+  .spacer { flex:1; }
+  .paper { flex:1; min-height:280px; border-radius:var(--r-4); border:1px solid var(--line-1); background:var(--paper-bg); border:1px solid var(--line-1); box-shadow:var(--sh-float-block); display:flex; align-items:center; justify-content:center; padding:20px; }
+  .empty { text-align:center; color:var(--text-3); }
+  .empty svg { width:46px; height:46px; opacity:.5; }
+  .empty .t { color:var(--text-1); font-size:var(--fs-14); font-weight:500; margin-top:10px; }
+  .empty .d { color:var(--text-2); font-size:var(--fs-12); line-height:1.8; margin-top:6px; }
+
+  .vnote { margin:8px 0 0; color:var(--text-2); font-size:var(--fs-12); line-height:1.8; max-width:1040px; }
+  .vnote b { color:var(--text-1); font-weight:500; }
+
+  /* 说明表 */
+  .tbl { margin:28px 0 0; border:1px solid var(--line-1); border-radius:var(--r-4); background:var(--bg-1); overflow:hidden; }
+  .tbl .hd, .tbl .tr { display:grid; grid-template-columns:150px 1fr 1fr 150px; }
+  .tbl .hd { background:var(--bg-3); color:var(--text-2); font-size:var(--fs-11); font-weight:500; }
+  .tbl .hd > div, .tbl .tr > div { padding:10px 14px; border-bottom:1px solid var(--line-1); border-right:1px solid var(--line-1); min-width:0; }
+  .tbl .hd > div:last-child, .tbl .tr > div:last-child { border-right:0; }
+  .tbl .tr:last-child > div { border-bottom:0; }
+  .tbl .tr > div { color:var(--text-2); font-size:var(--fs-12); line-height:1.7; }
+  .tbl .tr .name { color:var(--text-1); font-weight:600; font-size:var(--fs-13); }
+  .tbl .tr .stage-cell { color:var(--text-1); font-weight:500; }
+
+  .notes-title { margin:28px 0 8px; font-size:var(--fs-14); font-weight:600; }
+  .notes { color:var(--text-2); font-size:var(--fs-12); line-height:1.9; max-width:1000px; }
+  .notes b { color:var(--text-1); font-weight:500; }
+  .doc-foot { margin:28px 0 0; padding-top:16px; border-top:1px solid var(--line-1); color:var(--text-2); font-size:var(--fs-12); line-height:1.8; }
+  .doc-foot b { color:var(--text-1); font-weight:500; }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <span class="doc-brand"><img src="logo/wamx-mark-sq-64.png" alt=""/></span>
+  <div class="doc-title">
+    <h1>框架库副栏 · 方案对比</h1>
+    <p>设计样张 · 非产品界面 · B 已采纳（v4.32 落地）· 对应 DESIGN.md v4.32 ↔ 设计系统 v8.6 · 2026-12-08</p>
+  </div>
+  <div class="doc-actions"><div class="topbar-actions"></div></div>
+</header>
+
+<div class="doc-body">
+
+  <div class="intro">
+    <div class="box"><b>前提（产品已确认）</b><span>删除内容纸顶部这行；「当前槽位」标签与内容区槽位重命名输入都不保留——筛选栏已有槽位列表、名称与改名能力，重复信息不留在内容区。</span></div>
+    <div class="box"><b>要解决的只剩两件事</b><span>① 被删掉的信息（候选数 / 手动或规则拉取 / 规则描述）放哪；② 改名与「拖拽排序 · 双击重命名」的提示放哪。</span></div>
+    <div class="box"><b>不变的部分</b><span>页头工具行（自动拉取 / 立即拉取 / 编辑规则 / 添加候选 / 删除）、候选空态文案、黑卡的三态形变；三页仍保持各自状态逻辑。</span></div>
+  </div>
+
+  <div class="now">
+    <div class="lab"><b>现状</b>被删除的这一行（内容纸顶部）</div>
+    <div class="row">
+      <span>当前槽位</span>
+      <span class="name">新槽位</span>
+      <span>· 0 候选 · 手动选材</span>
+      <span class="hint">拖拽槽位排序 · 双击重命名</span>
+    </div>
+  </div>
+
+  <!-- ============ 方案 A ============ -->
+  <section class="variant">
+    <div class="vhead"><span class="tag">A</span><h2>纯删除</h2><span class="d">内容区不再有任何槽位文字；上下文靠左侧栏高亮 + 黑卡展开态；规则描述只在「编辑规则」弹窗里看。</span></div>
+    <div class="stage">
+      <div class="sx">
+        <div class="sx-head"><h3>框架库</h3><div class="m">5 槽位 · 0 候选</div></div>
+        <div class="sx-list">
+          <div class="sx-title">框架</div>
+          <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11100</span><span class="n">5</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11111111</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+          <div class="sx-title">槽位 <span class="mini-q" title="提示：拖拽排序 · 双击重命名">?</span></div>
+          <div class="sx-item on"><span class="num">1</span><span>新槽位</span><span class="n">0</span><span class="pencil" title="重命名（悬停显示）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span></div>
+          <div class="sx-item"><span class="num">2</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><span class="num">3</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>添加槽位</span></div>
+        </div>
+        <div class="sx-foot">
+          <div class="stats-box">
+            <div class="bc-t">当前框架</div>
+            <div class="bc-state">5 个槽位还没有候选</div>
+            <div class="bc-sub">当前槽位「新槽位」· 0 候选 · 手动选材</div>
+            <div class="bc-nums">
+              <div class="cell"><b>5</b><span>槽位</span></div>
+              <div class="cell"><b>0</b><span>候选</span></div>
+              <div class="cell"><b>0</b><span>规则</span></div>
+            </div>
+            <div class="bc-foot"><span class="link">去补候选<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="canon">
+        <div class="chead">
+          <span class="chip title">11100</span>
+          <span class="spacer"></span>
+          <span class="chip"><span class="sw"></span><span class="muted">自动拉取</span></span>
+          <span class="chip">立即拉取</span>
+          <span class="chip">编辑规则</span>
+          <span class="chip btn-primary">＋ 添加候选</span>
+          <span class="chip danger">删除</span>
+        </div>
+        <div class="paper">
+          <div class="empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <div class="t">该槽位还没有候选片段</div>
+            <div class="d">点页头「添加候选」从资源库挑选，<br/>或打开「自动拉取」按标签规则批量拉取。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="vnote"><b>代价</b>：规则描述在内容区不可见，要确认规则只能点「编辑规则」；「拖拽排序 · 双击重命名」改成侧栏「槽位」标题旁的问号提示（悬停展开）。</p>
+  </section>
+
+  <!-- ============ 方案 B ============ -->
+  <section class="variant">
+    <div class="vhead"><span class="tag rec">B</span><h2>删除 + 信息进黑卡</h2><span class="d">内容区彻底只剩候选；黑卡展开态补一行规则描述（auto 时），候选数 / 模式沿用现有副文案。</span></div>
+    <div class="stage">
+      <div class="sx">
+        <div class="sx-head"><h3>框架库</h3><div class="m">5 槽位 · 0 候选</div></div>
+        <div class="sx-list">
+          <div class="sx-title">框架</div>
+          <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11100</span><span class="n">5</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11111111</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+          <div class="sx-title">槽位 <span class="mini-q" title="提示：拖拽排序 · 双击重命名">?</span></div>
+          <div class="sx-item on"><span class="num">1</span><span>新槽位</span><span class="n">0</span><span class="pencil" title="重命名（悬停显示）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span></div>
+          <div class="sx-item"><span class="num">2</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><span class="num">3</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>添加槽位</span></div>
+        </div>
+        <div class="sx-foot">
+          <div class="stats-box">
+            <div class="bc-t">当前框架</div>
+            <div class="bc-state">5 个槽位还没有候选</div>
+            <div class="bc-sub">当前槽位「新槽位」· 0 候选 · 规则拉取</div>
+            <div class="bc-rule">规则：<b>标签「测试2」· 比例不限</b></div>
+            <div class="bc-nums">
+              <div class="cell"><b>5</b><span>槽位</span></div>
+              <div class="cell"><b>0</b><span>候选</span></div>
+              <div class="cell"><b>0</b><span>规则</span></div>
+            </div>
+            <div class="bc-foot"><span class="link">去补候选<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="canon">
+        <div class="chead">
+          <span class="chip title">11100</span>
+          <span class="spacer"></span>
+          <span class="chip"><span class="sw"></span><span class="muted">自动拉取</span></span>
+          <span class="chip">立即拉取</span>
+          <span class="chip">编辑规则</span>
+          <span class="chip btn-primary">＋ 添加候选</span>
+          <span class="chip danger">删除</span>
+        </div>
+        <div class="paper">
+          <div class="empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <div class="t">该槽位还没有候选片段</div>
+            <div class="d">点页头「添加候选」从资源库挑选，<br/>或打开「自动拉取」按标签规则批量拉取。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="vnote"><b>代价</b>：黑卡展开态比 A 高约 14px（规则行）；规则描述过长时单行截断，点「编辑规则」看全。手动选材时这一行不出现。</p>
+  </section>
+
+  <!-- ============ 方案 C ============ -->
+  <section class="variant">
+    <div class="vhead"><span class="tag">C</span><h2>B + 页头标题带当前槽位</h2><span class="d">内容区仍然没有那一行；当前槽位名收进页头标题 chip，筛选栏收起时也能看到「在编辑哪个槽位」。</span></div>
+    <div class="stage">
+      <div class="sx">
+        <div class="sx-head"><h3>框架库</h3><div class="m">5 槽位 · 0 候选</div></div>
+        <div class="sx-list">
+          <div class="sx-title">框架</div>
+          <div class="sx-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11100</span><span class="n">5</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>11111111</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg><span>M3 测试框架</span><span class="n">6</span></div>
+          <div class="sx-title">槽位 <span class="mini-q" title="提示：拖拽排序 · 双击重命名">?</span></div>
+          <div class="sx-item on"><span class="num">1</span><span>新槽位</span><span class="n">0</span><span class="pencil" title="重命名（悬停显示）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span></div>
+          <div class="sx-item"><span class="num">2</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><span class="num">3</span><span>新槽位</span><span class="n">0</span></div>
+          <div class="sx-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>添加槽位</span></div>
+        </div>
+        <div class="sx-foot">
+          <div class="stats-box">
+            <div class="bc-t">当前框架</div>
+            <div class="bc-state">5 个槽位还没有候选</div>
+            <div class="bc-sub">当前槽位「新槽位」· 0 候选 · 规则拉取</div>
+            <div class="bc-rule">规则：<b>标签「测试2」· 比例不限</b></div>
+            <div class="bc-nums">
+              <div class="cell"><b>5</b><span>槽位</span></div>
+              <div class="cell"><b>0</b><span>候选</span></div>
+              <div class="cell"><b>0</b><span>规则</span></div>
+            </div>
+            <div class="bc-foot"><span class="link">去补候选<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="canon">
+        <div class="chead">
+          <span class="chip title">11100 <span class="sep">·</span> <span class="slot">新槽位</span></span>
+          <span class="spacer"></span>
+          <span class="chip"><span class="sw"></span><span class="muted">自动拉取</span></span>
+          <span class="chip">立即拉取</span>
+          <span class="chip">编辑规则</span>
+          <span class="chip btn-primary">＋ 添加候选</span>
+          <span class="chip danger">删除</span>
+        </div>
+        <div class="paper">
+          <div class="empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <div class="t">该槽位还没有候选片段</div>
+            <div class="d">点页头「添加候选」从资源库挑选，<br/>或打开「自动拉取」按标签规则批量拉取。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="vnote"><b>代价</b>：页头标题 chip 变长（1024 可能截断），且槽位名和筛选栏列表仍是同一个信息的两处出现——如果「不重复」优先，C 与你的原则有一点冲突；它只在“经常收起筛选栏”的使用习惯下明显有价值。</p>
+  </section>
+
+  <!-- 说明表 -->
+  <div class="tbl" aria-label="方案说明">
+    <div class="hd"><div>方案</div><div>被删信息的去向</div><div>优点 / 代价</div><div>建议</div></div>
+    <div class="tr">
+      <div class="name">A · 纯删除</div>
+      <div>候选数 / 模式 / 规则描述都不再显示；规则只在「编辑规则」弹窗查看。改名靠侧栏双击 + 悬停铅笔。</div>
+      <div>最小改动、最干净；但确认当前规则要开弹窗，自动拉取用户会多一步。</div>
+      <div class="stage-cell">可接受</div>
+    </div>
+    <div class="tr">
+      <div class="name">B · 删除 + 卡补规则</div>
+      <div>候选数 / 模式沿用黑卡现有副文案；规则描述增加一行（auto 时），手动选材不出现。</div>
+      <div>内容区最干净、规则一眼可见；卡展开态高约 14px，超长规则单行截断。</div>
+      <div class="stage-cell">推荐</div>
+    </div>
+    <div class="tr">
+      <div class="name">C · B + 页头槽位</div>
+      <div>同 B，另把当前槽位名放进页头标题 chip（框架名 · 槽位名）。</div>
+      <div>筛选栏收起时也有上下文；但标题 chip 变长、与侧栏信息重复，和「不重复」原则略冲突。</div>
+      <div class="stage-cell">可选</div>
+    </div>
+  </div>
+
+  <h2 class="notes-title">改名与提示（A/B/C 共同）</h2>
+  <div class="notes">
+    <div>• <b>改名</b>：筛选栏槽位行悬停显铅笔（双击也可以改名，沿用现有 `dblclick` 行为）；内容区不再提供第二个输入框。</div>
+    <div>• <b>提示</b>：「拖拽槽位排序 · 双击重命名」收进「槽位」分组标题右侧的问号，悬停/聚焦展开；候选空态文案已含「添加候选 / 自动拉取」指引，不需要额外提示行。</div>
+    <div>• <b>键盘</b>：槽位行聚焦时补 `F2` 改名（与悬停铅笔同效），保证无鼠标也能改名。</div>
+    <div>• <b>一致性</b>：任务页的「当前任务：xxx」与「单任务合计 ≤ 100 条」后续也可按同样原则处理（约束留界面、重复上下文进卡或去掉）。</div>
+  </div>
+
+  <p class="doc-foot"><b>下一步</b>：你选 A / B / C 后我再落到应用（B 需要给黑卡展开态加一行规则、侧栏加悬停铅笔与问号提示；A 只需删行与提示迁移）。本页仅对比，未改动应用与 tokens。</p>
+</div>
+
+</body>
+</html>

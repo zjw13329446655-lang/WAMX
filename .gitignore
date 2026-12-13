@@ -1,0 +1,37 @@
+# 虚拟环境 / Python 缓存
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# 运行数据 / 日志
+work/
+output/
+logs/
+library/
+models/
+
+# 工具二进制 / 字体
+tools/ffmpeg/
+tools/fonts/
+
+# 构建产物（Tauri / Rust / 分发物）
+desktop/tauri/src-tauri/target/
+desktop/tauri/src-tauri/gen/
+desktop/tauri/bundle/server/
+desktop/tauri/bundle/web/
+desktop/tauri/bundle/tools/
+desktop/tauri/bundle/models/
+dist-kit/
+dist-mac/
+dist-release/
+releases/
+售前材料/
+dsh-image-gen/
+
+# Margin SDK 构建产物（SDK 源码本身要入库）
+vendor/margin-license/sdk/license/target/
+
+# 系统
+.DS_Store
+*.log

@@ -1,0 +1,847 @@
+// WAMX 桌面壳（Tauri v2 · W0 Spike v4.78 → v4.79 原生窗口材质 → v4.80 无边框圆角窗口）
+//
+// 生命周期：
+//   1. 先建主窗口（透明），显示 dist/index.html「启动中」占位页（不等 sidecar）；
+//   2. 建窗口后立刻尝试给窗口加系统材质（桌面透显）：v4.83 起 Acrylic → Mica → Blur；
+//      macOS 用 Vibrancy。全部失败（老系统 / 系统关掉透明效果）则降级为「内置品牌浅底」，
+//      页面据 URL 上的 glass=native|brand 决定根背景与柔化层（见 web/static/style.css v4.79 段）；
+//   3. 后台线程启动 Python sidecar（WAMX_SIDECAR=1 无界面 HTTP 模式）；
+//   4. 每 250ms 轮询 http://127.0.0.1:<port>/api/health，就绪后把窗口导航到同一地址
+//      （带 ?shell=tauri&glass=<native|brand>，页面在样式表之前落 data-shell/data-glass）；
+//   5. 应用退出（关窗）时结束 sidecar：Unix 杀进程组（含 ffmpeg 子进程），Windows taskkill /T。
+//   6. v4.80：窗口去系统标题栏（frameless）+ 页面自绘圆角/投影/窗口按钮；窗口尺寸加出留缝，
+//      导航 URL 额外带 &frame=frameless；WAMX_FRAMELESS=0 可退回系统标题栏形态（排障用）。
+//
+// 开发（macOS/Windows）直接 cargo run：自动找仓库里的 .venv Python 后端；
+// 生产：sidecar 二进制放 <应用根>/server/（PyInstaller onedir），或由 WAMX_SIDECAR_BIN 指定。
+// 排障：WAMX_GLASS=brand 强制品牌浅底（不试材质）、=native 强制尝试材质（失败自动降级）。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+const DEFAULT_PORT: u16 = 8765;
+// v4.82 满窗形态：窗口 = 卡片，尺寸直接等于内容尺寸（不再为留缝放大）。
+// 圆角（30）、卡片描边、标题带与窗口按钮全部由页面绘制，窗口四角透桌面。
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
+const HEALTH_POLL: Duration = Duration::from_millis(250);
+const WINDOW_TITLE: &str = "WAMX";
+
+/// 界面是否真的加载完成（只认 http://127.0.0.1 的页面；占位页不算）。
+/// Tauri v2 的 `PageLoadEvent` 没有失败回调，导航后靠它做 watchdog 重试。
+static PAGE_LOADED: AtomicBool = AtomicBool::new(false);
+
+/// 自测钩子：WAMX_SHELL_SMOKE=1 时，页面就绪后自动退出（退出码 0），超时退出码 2。
+/// 给 `verify_desktop_shell.py` / Windows CI 做「壳→sidecar→页面→退出清理」冒烟用。
+fn smoke_enabled() -> bool {
+    matches!(std::env::var("WAMX_SHELL_SMOKE"), Ok(v) if v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+// ---------------- v4.79 原生窗口材质（桌面透显） ----------------
+
+/// 玻璃形态：native = 系统材质透真实桌面；brand = 内置品牌浅底（材质不可用时的降级）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlassMode {
+    Native,
+    Brand,
+}
+
+impl GlassMode {
+    fn param(self) -> &'static str {
+        match self {
+            GlassMode::Native => "native",
+            GlassMode::Brand => "brand",
+        }
+    }
+}
+
+fn glass_override() -> Option<GlassMode> {
+    match std::env::var("WAMX_GLASS").ok().map(|s| s.trim().to_ascii_lowercase()) {
+        Some(v) if v == "brand" || v == "off" || v == "none" => Some(GlassMode::Brand),
+        Some(v) if v == "native" || v == "on" => Some(GlassMode::Native),
+        _ => None,
+    }
+}
+
+/// v4.80：无边框圆角窗口（默认开）。WAMX_FRAMELESS=0/off 退回系统标题栏（窗口命令/拖拽出问题时排障）。
+fn frameless_enabled() -> bool {
+    match std::env::var("WAMX_FRAMELESS").ok().map(|s| s.trim().to_ascii_lowercase()) {
+        Some(v) if v == "0" || v == "off" || v == "false" || v == "decorated" => false,
+        _ => true,
+    }
+}
+
+/// 尝试给窗口加系统材质，返回成功的材质名（写进日志/冒烟 JSON）。
+///
+/// v4.81：`WAMX_MATERIAL=mica|acrylic|blur` 可强制指定（真机观感对比用；不设=自动降级）。
+#[cfg(windows)]
+fn apply_system_material(window: &WebviewWindow) -> Option<&'static str> {
+    let forced = std::env::var("WAMX_MATERIAL").ok().map(|s| s.trim().to_ascii_lowercase());
+    match forced.as_deref() {
+        Some("mica") => {
+            return window_vibrancy::apply_mica(window, None).ok().map(|_| "mica");
+        }
+        Some("acrylic") => {
+            return window_vibrancy::apply_acrylic(window, None).ok().map(|_| "acrylic");
+        }
+        Some("blur") => {
+            return window_vibrancy::apply_blur(window, None).ok().map(|_| "blur");
+        }
+        _ => {}
+    }
+    // v4.83 玻璃强度（产品拍板 S2b + Acrylic）：自动顺序改为 **Acrylic 优先**——
+    // Mica 是「用壁纸调的近不透明淡色面」，浅色主题下几乎看不到玻璃；Acrylic 模糊窗后桌面，
+    // 才有产品要的「毛玻璃」。Acrylic 不可用时退回 Mica（比实底好），再兜底 Blur。
+    if window_vibrancy::apply_acrylic(window, None).is_ok() {
+        return Some("acrylic");
+    }
+    if window_vibrancy::apply_mica(window, None).is_ok() {
+        return Some("mica");
+    }
+    if window_vibrancy::apply_blur(window, None).is_ok() {
+        return Some("blur");
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn apply_system_material(window: &WebviewWindow) -> Option<&'static str> {
+    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+    // UnderWindowBackground：为「窗口背景之后的内容」设计的材质，透桌面最自然
+    if apply_vibrancy(
+        window,
+        NSVisualEffectMaterial::UnderWindowBackground,
+        Some(NSVisualEffectState::Active),
+        Some(12.0),
+    )
+    .is_ok()
+    {
+        return Some("vibrancy");
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn apply_system_material(_window: &WebviewWindow) -> Option<&'static str> {
+    None
+}
+
+/// 系统「透明效果」被关掉时（设置 → 个性化 → 颜色），DWM 不会渲染材质，
+/// 此时直接走品牌浅底，避免「窗口透明但没磨砂」的半成品观感。
+#[cfg(windows)]
+fn windows_transparency_disabled() -> bool {
+    let out = Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "EnableTransparency",
+        ])
+        .output();
+    let Ok(out) = out else { return false };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    text.lines()
+        .find(|line| line.contains("enabletransparency"))
+        .map(|line| line.trim_end().ends_with("0x0"))
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn windows_transparency_disabled() -> bool {
+    false
+}
+
+/// 决定玻璃形态并施加材质。必须在主线程调用（macOS 的 NSVisualEffectView 是 UI 操作）。
+fn setup_glass(window: &WebviewWindow) -> (GlassMode, Option<&'static str>) {
+    if glass_override() == Some(GlassMode::Brand) {
+        return (GlassMode::Brand, None);
+    }
+    if windows_transparency_disabled() {
+        return (GlassMode::Brand, None);
+    }
+    match apply_system_material(window) {
+        Some(material) => (GlassMode::Native, Some(material)),
+        None => (GlassMode::Brand, None),
+    }
+}
+
+/// v4.81：材质跟随**应用主题**（而非系统主题）。v4.83：Acrylic 也参与。
+///
+/// 之前 `apply_mica(window, None)` 跟系统走：系统深色 + 应用浅色时，窗口留缝/纸缝是深灰，
+/// 看起来像「浅色卡片套在黑框里」（2026-12-12 Windows 真机就是这个现象）。
+/// 页面（web/static/frame.js）在主题确定/切换时把 `dark` 传上来，这里重设材质明暗。
+/// v4.83 起默认材质是 **Acrylic**：它的 API 没有 dark 参数（第二参是色调元组），
+/// 所以 Acrylic 的主题跟随走「先设窗口 immersive dark mode，再换背景」的组合（见下）。
+#[tauri::command]
+fn set_material_theme(
+    window: WebviewWindow,
+    dark: bool,
+    state: tauri::State<'_, ShellState>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let material = state.material.lock().map(|m| *m).unwrap_or(None);
+        // blur / 品牌浅底不参与（否则会把用户选的材质覆盖掉）
+        match material {
+            Some("mica") => {
+                let _ = window_vibrancy::apply_mica(&window, Some(dark));
+            }
+            Some("acrylic") => {
+                // ⚠️ window-vibrancy 0.8 的 apply_acrylic 第二参是 `Option<(u8,u8,u8,u8)>`（色调），
+                // 不是 dark 布尔 —— v4.83 首版在这里写成 Some(dark)，Windows 上直接编译失败（E0308）。
+                // 主题跟随的正确做法：
+                //   · Win11 22H2+（backdrop 路径）：色调被忽略、材质是系统 Acrylic，明暗由窗口
+                //     immersive dark mode 决定 → 先 apply_mica(Some(dark)) 设明暗，再 apply_acrylic 换背景；
+                //   · Win10 1809+（SWCA 路径）：apply_mica 返回 Unsupported 不生效，acrylic 的 tint
+                //     改用随主题深浅的半透明色（深 24/24/28、浅 246/246/248）。
+                let _ = window_vibrancy::apply_mica(&window, Some(dark));
+                let tint: (u8, u8, u8, u8) = if dark { (24, 24, 28, 180) } else { (246, 246, 248, 180) };
+                let _ = window_vibrancy::apply_acrylic(&window, Some(tint));
+            }
+            _ => {}
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (&window, dark, &state);
+    }
+    Ok(())
+}
+
+/// v0.9.0 热更新一期：原生「有新版本」提示。
+///
+/// 页面（`web/static/update.js`）在后端 `/api/update/check` 返回 `update_available` 后调用；
+/// URL 来自已验签的 manifest，这里只做「弹原生窗 + 用系统浏览器打开下载页」，不发任何网络请求。
+/// 返回值：`download`（已打开下载页）/ `skip`（稍后；页面记住该版本不再提示）/ `probe`（自测模式）。
+///
+/// 自测模式 `WAMX_UPDATE_PROBE=1`：不弹窗，只往 stderr 写一行（壳冒烟会把它写进日志），
+/// 供 `work/audit/verify_update_shell.py` 做「无更新 / 有新版 / 断网」三态验收。
+#[tauri::command]
+async fn show_update_dialog(
+    app: tauri::AppHandle,
+    version: String,
+    current: String,
+    notes: String,
+    url: String,
+    mandatory: Option<bool>,
+) -> Result<String, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("下载地址不合法".into());
+    }
+    let mandatory = mandatory.unwrap_or(false);
+    if std::env::var("WAMX_UPDATE_PROBE").ok().as_deref() == Some("1") {
+        eprintln!("[shell] update-probe: show_update_dialog version={version} current={current} mandatory={mandatory} url={url}");
+        return Ok("probe".into());
+    }
+
+    // 真机/自动化排障：弹窗之前先落一行日志（壳日志里能看到「确实走到弹窗」）
+    eprintln!("[shell] update-dialog: version={version} current={current} mandatory={mandatory} url={url}");
+
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let notes = notes.trim();
+    let go = if mandatory {
+        // 强制更新（2026-12-13 产品拍板）：只有一个「去下载」按钮，不给「稍后」
+        let body = if notes.is_empty() {
+            format!("当前版本 v{current}，最新版本 v{version}。\n\n此版本为强制更新：请点击「去下载」安装最新版本后再继续使用。")
+        } else {
+            format!("当前版本 v{current}，最新版本 v{version}。\n\n{notes}\n\n此版本为强制更新：请点击「去下载」安装最新版本后再继续使用。")
+        };
+        app.dialog()
+            .message(body)
+            .title("WAMX 需要更新")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCustom("去下载".to_string()))
+            .blocking_show()
+    } else {
+        let body = if notes.is_empty() {
+            format!("当前版本 v{current}，最新版本 v{version}。\n\n是否前往下载？")
+        } else {
+            format!("当前版本 v{current}，最新版本 v{version}。\n\n{notes}\n\n是否前往下载？")
+        };
+        app.dialog()
+            .message(body)
+            .title("WAMX 有新版本")
+            .kind(MessageDialogKind::Info)
+            .buttons(MessageDialogButtons::OkCancelCustom("去下载".to_string(), "稍后".to_string()))
+            .blocking_show()
+    };
+    if !go {
+        return Ok(if mandatory { "dismissed".into() } else { "skip".into() });
+    }
+    tauri_plugin_opener::open_url(&url, None::<&str>)
+        .map(|_| "download".to_string())
+        .map_err(|e| format!("打开下载页失败：{e}"))
+}
+
+/// 壳日志（W1 日志桥接的第一步）：窗口模式没有控制台，写 logs/desktop-shell.log。
+fn log_shell(data_root: &Path, message: &str) {
+    eprintln!("[shell] {message}");
+    let dir = data_root.join("logs");
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("desktop-shell.log"))
+    {
+        let _ = writeln!(file, "{} [shell] {message}", timestamp());
+    }
+}
+
+fn timestamp() -> String {
+    // 只用于日志前缀，秒级足够；不引 chrono，避免多一个依赖。
+    let now = std::time::SystemTime::now();
+    let secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("t={secs}")
+}
+
+/// 冒烟验收用：把壳侧状态落盘（verify_desktop_shell.py 断言 glass/材质/导航 URL）。
+fn write_smoke_state(data_root: &Path, glass: GlassMode, material: Option<&str>, url: &str) {
+    if !smoke_enabled() {
+        return;
+    }
+    let dir = data_root.join("logs");
+    let _ = fs::create_dir_all(&dir);
+    let state = serde_json::json!({
+        "glass": glass.param(),
+        "material": material,
+        "url": url,
+        "page_loaded": PAGE_LOADED.load(Ordering::SeqCst),
+        "frame": if url.contains("frame=frameless") { "frameless" } else { "decorated" },
+    });
+    let _ = fs::write(
+        dir.join("shell-smoke.json"),
+        serde_json::to_string_pretty(&state).unwrap_or_default(),
+    );
+}
+
+// Windows: CREATE_NO_WINDOW，避免 sidecar 弹黑框
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct Sidecar {
+    child: Child,
+}
+
+impl Sidecar {
+    fn kill_tree(&mut self) {
+        let pid = self.child.id();
+
+        #[cfg(unix)]
+        {
+            // 子进程以 process_group(0) 启动 → 它是进程组组长，杀 -pid 覆盖 ffmpeg 等孙进程
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGTERM);
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                    Err(_) => break,
+                }
+            }
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+
+        #[cfg(windows)]
+        {
+            let ok = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ok {
+                let _ = self.child.kill();
+            }
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ShellState {
+    sidecar: Mutex<Option<Sidecar>>,
+    /// v4.81：本窗口实际施加的材质（mica/acrylic/blur；None=品牌浅底）。
+    /// 页面传主题上来时只对 mica 重设明暗，避免把 acrylic/blur 覆盖成 mica。
+    material: Mutex<Option<&'static str>>,
+}
+
+struct Launch {
+    window: WebviewWindow,
+    data_root: PathBuf,
+    port: u16,
+    glass: GlassMode,
+    material: Option<&'static str>,
+    frameless: bool,
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![set_material_theme, show_update_dialog])
+        // v0.9.0 热更新一期：原生提示框 + 打开下载页
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            // 二次启动：把已有窗口拉到前面（不再起第二份 sidecar）
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .setup(|app| {
+            app.manage(ShellState::default());
+            let handle = app.handle().clone();
+
+            // 裸二进制（cargo run）默认也是 Regular；显式设置保证 Dock 图标与前台激活
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Regular);
+
+            let frameless = frameless_enabled();
+            // v4.82：满窗形态——frameless 时窗口尺寸 = 内容尺寸（1366×800 / 最小 1024×700），
+            // 不再为留缝放大；页面把 #app 铺满窗口并保留 30 圆角（四角透桌面），标题带在卡片内部。
+            let (win_w, win_h) = (1366.0, 800.0);
+            let (min_w, min_h) = (1024.0, 700.0);
+            let window = WebviewWindowBuilder::new(
+                &handle,
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title(WINDOW_TITLE)
+            .inner_size(win_w, win_h)
+            .min_inner_size(min_w, min_h)
+            // v4.80：去系统标题栏，圆角 / 投影 / 留缝 / 窗口按钮都由页面画（见 web/static/style.css v4.80 段）。
+            // 透明窗口 + 页面留缝 → 窗口四角与边缘透出桌面，形成「悬浮圆角卡片」；系统投影关闭（否则
+            // 阴影会画在整块透明窗口矩形外缘，和可见卡片对不上），投影由 CSS 画在留缝里。
+            .decorations(!frameless)
+            .shadow(!frameless)
+            // v4.79：透明窗口是「透真实桌面」的前提——页面根透明后，系统材质（Mica/Acrylic/
+            // Vibrancy）才看得见；材质失败时页面改铺内置品牌浅底，窗口透明与否都不影响观感。
+            .transparent(true)
+            .on_page_load(|_window, payload| {
+                let is_app_url = payload.url().scheme() == "http";
+                match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => {
+                        eprintln!("[shell] 页面开始加载: {}", payload.url());
+                    }
+                    tauri::webview::PageLoadEvent::Finished => {
+                        if is_app_url {
+                            PAGE_LOADED.store(true, Ordering::SeqCst);
+                        }
+                        eprintln!("[shell] 页面加载完成: {}", payload.url());
+                    }
+                }
+            })
+            .build()?;
+
+            let data_root = resolve_data_root();
+            let (glass, material) = setup_glass(&window);
+            if let Some(state) = app.try_state::<ShellState>() {
+                if let Ok(mut slot) = state.material.lock() {
+                    *slot = material;
+                }
+            }
+            // 裸二进制（cargo run / 未打包）启动时窗口可能落在其它应用后面，
+            // 显式 show + focus，保证「双击就是前台窗口」（打包版也一致）。
+            let _ = window.show();
+            let _ = window.set_focus();
+            log_shell(
+                &data_root,
+                &format!(
+                    "窗口材质 glass={} material={}；窗口形态 {}",
+                    glass.param(),
+                    material.unwrap_or("（无，走内置品牌浅底）"),
+                    if frameless {
+                        format!("frameless（满窗卡片 {win_w:.0}×{win_h:.0}，标题带在卡片内）")
+                    } else {
+                        "系统标题栏".to_string()
+                    }
+                ),
+            );
+
+            let ctx = Launch {
+                window,
+                data_root,
+                port: resolve_port(),
+                glass,
+                material,
+                frameless,
+            };
+            std::thread::spawn(move || launch(ctx));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                // 关窗 = 退出应用：确保走 ExitRequested → Exit 的清理链（杀 sidecar）
+                window.app_handle().exit(0);
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("WAMX 壳构建失败");
+
+    app.run(|app_handle, event| {
+        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            shutdown(app_handle);
+        }
+    });
+}
+
+fn launch(ctx: Launch) {
+    let app = ctx.window.app_handle().clone();
+
+    let mut cmd = match build_sidecar_command(&ctx.data_root, ctx.port) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            eprintln!("[shell] {err}");
+            show_error(&ctx.window, &err);
+            return;
+        }
+    };
+
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let msg = format!("无法启动本地服务：{err}");
+            eprintln!("[shell] {msg}");
+            show_error(&ctx.window, &msg);
+            return;
+        }
+    };
+    eprintln!("[shell] sidecar 已启动 pid={}", child.id());
+    if let Some(state) = app.try_state::<ShellState>() {
+        if let Ok(mut slot) = state.sidecar.lock() {
+            *slot = Some(Sidecar { child });
+        }
+    }
+
+    if smoke_enabled() {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(120));
+            eprintln!("[shell] SMOKE: 120 秒内未就绪，退出码 2");
+            handle.exit(2);
+        });
+    }
+
+    let deadline = Instant::now() + HEALTH_TIMEOUT;
+    loop {
+        if health_ok(ctx.port) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            eprintln!("[shell] 本地服务 30 秒内未就绪，结束 sidecar");
+            shutdown(&app);
+            show_error(
+                &ctx.window,
+                &format!(
+                    "本地服务 30 秒内没有就绪（端口 {}）。请查看 logs/ 下的运行日志。",
+                    ctx.port
+                ),
+            );
+            return;
+        }
+        std::thread::sleep(HEALTH_POLL);
+    }
+
+    let url = format!(
+        "http://127.0.0.1:{}/?shell=tauri&glass={}{}{}",
+        ctx.port,
+        ctx.glass.param(),
+        if ctx.frameless { "&frame=frameless" } else { "" },
+        if smoke_enabled() { "&probe=1" } else { "" }
+    );
+    // Tauri v2 没有「页面加载失败」回调：导航后看 PAGE_LOADED，失败就重载（最多 3 次）。
+    for attempt in 1..=3 {
+        PAGE_LOADED.store(false, Ordering::SeqCst);
+        match url.parse::<tauri::Url>() {
+            Ok(parsed) => {
+                log_shell(&ctx.data_root, &format!("加载界面 {url}（第 {attempt} 次）"));
+                if let Err(err) = ctx.window.navigate(parsed) {
+                    log_shell(&ctx.data_root, &format!("导航失败：{err}"));
+                }
+            }
+            Err(err) => {
+                log_shell(&ctx.data_root, &format!("URL 解析失败：{err}"));
+                show_error(&ctx.window, &format!("界面地址无效：{url}"));
+                return;
+            }
+        }
+        if wait_page_loaded(Duration::from_secs(8)) {
+            log_shell(&ctx.data_root, &format!("界面已就绪：{url}"));
+            // v4.80：冒烟时读窗口标题——页面 frame.js 在 ?probe=1 下用 setTitle 回报 IPC 是否可用
+            if smoke_enabled() {
+                std::thread::sleep(Duration::from_millis(1600));
+                let title = ctx.window.title().unwrap_or_default();
+                log_shell(&ctx.data_root, &format!("IPC 探针窗口标题：{title}"));
+            }
+            write_smoke_state(&ctx.data_root, ctx.glass, ctx.material, &url);
+            if smoke_enabled() {
+                eprintln!("[shell] SMOKE: 页面就绪，1.5s 后自动退出（验证 sidecar 清理）");
+                std::thread::sleep(Duration::from_millis(1500));
+                app.exit(0);
+            }
+            return;
+        }
+        log_shell(&ctx.data_root, &format!("第 {attempt} 次加载未完成，准备重载"));
+    }
+    write_smoke_state(&ctx.data_root, ctx.glass, ctx.material, &url);
+    show_error(
+        &ctx.window,
+        &format!("界面加载失败（{url}）。本地服务可能在启动过程中退出，请查看 logs/ 下的日志后重启应用。"),
+    );
+}
+
+fn wait_page_loaded(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if PAGE_LOADED.load(Ordering::SeqCst) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+fn shutdown(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<ShellState>() {
+        if let Ok(mut slot) = state.sidecar.lock() {
+            if let Some(mut sidecar) = slot.take() {
+                eprintln!("[shell] 结束 sidecar pid={}", sidecar.child.id());
+                sidecar.kill_tree();
+            }
+        }
+    }
+}
+
+// ---------------- sidecar 定位与启动 ----------------
+
+fn build_sidecar_command(data_root: &Path, port: u16) -> Result<Command, String> {
+    let mut cmd = if let Ok(raw) = std::env::var("WAMX_SIDECAR_BIN") {
+        let path = PathBuf::from(raw);
+        if path.is_file() {
+            Command::new(path)
+        } else {
+            return Err(format!(
+                "WAMX_SIDECAR_BIN 指向的文件不存在：{}",
+                path.display()
+            ));
+        }
+    } else if let Some(exe) = sidecar_exe(data_root) {
+        eprintln!("[shell] 使用 sidecar：{}", exe.display());
+        Command::new(exe)
+    } else if let Some((python, root)) = dev_python() {
+        eprintln!(
+            "[shell] 开发模式：{} -m qcmix.serve（cwd={}）",
+            python.display(),
+            root.display()
+        );
+        let mut dev = Command::new(python);
+        dev.args(["-m", "qcmix.serve"]).current_dir(&root);
+        dev
+    } else {
+        return Err(format!(
+            "找不到本地服务程序（{} 下没有 server/wamx-server，也没有可用的 .venv Python 后端）。",
+            data_root.display()
+        ));
+    };
+
+    cmd.env("WAMX_SIDECAR", "1")
+        .env("QCMIX_PORT", port.to_string())
+        .env("QCMIX_PROJECT_ROOT", data_root)
+        .env("PYTHONUNBUFFERED", "1")
+        .stdin(Stdio::null());
+
+    // sidecar 的 stdout/stderr 追加到 logs/desktop-sidecar.log（serve.py 自己还会写 wamx-*.log）
+    let _ = std::fs::create_dir_all(data_root.join("logs"));
+    match OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_root.join("logs").join("desktop-sidecar.log"))
+    {
+        Ok(log) => {
+            if let Ok(err) = log.try_clone() {
+                cmd.stdout(Stdio::from(log)).stderr(Stdio::from(err));
+            } else {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        Err(_) => {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    Ok(cmd)
+}
+
+fn sidecar_exe(data_root: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "wamx-server.exe"
+    } else {
+        "wamx-server"
+    };
+    for base in [data_root.join("server"), data_root.join("bin")] {
+        let candidate = base.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// 开发模式：从 cargo target 目录往上找到仓库根，用仓库 `.venv` 里的 Python 起后端。
+fn dev_python() -> Option<(PathBuf, PathBuf)> {
+    let root = match std::env::var("WAMX_DEV_ROOT") {
+        Ok(v) => PathBuf::from(v),
+        Err(_) => repo_root()?,
+    };
+    if !root.join("backend").join("qcmix").join("serve.py").is_file() {
+        return None;
+    }
+    let python = match std::env::var("WAMX_DEV_PYTHON") {
+        Ok(v) => PathBuf::from(v),
+        Err(_) => {
+            if cfg!(windows) {
+                root.join(".venv").join("Scripts").join("python.exe")
+            } else {
+                root.join(".venv").join("bin").join("python")
+            }
+        }
+    };
+    if python.is_file() {
+        Some((python, root))
+    } else {
+        None
+    }
+}
+
+fn repo_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut dir = exe.parent()?.to_path_buf();
+    for _ in 0..8 {
+        if dir.join("backend").join("qcmix").join("serve.py").is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    None
+}
+
+/// 数据根：web/tools/models/library/output/logs 所在目录（环境变量 > 开发仓库根 > exe 同级）。
+fn resolve_data_root() -> PathBuf {
+    if let Ok(raw) = std::env::var("WAMX_DATA_ROOT") {
+        return PathBuf::from(raw);
+    }
+    if let Some(root) = repo_root() {
+        return root;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return PathBuf::from("."),
+    };
+    let dir = exe
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    // macOS .app：<x>/WAMX.app/Contents/MacOS/WAMX → 数据放在 <x>（与现有 PyInstaller 客户端一致，
+    // 不写进 .app 包，避免破坏签名/公证）
+    #[cfg(target_os = "macos")]
+    {
+        let is_contents = dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n == "Contents")
+            .unwrap_or(false);
+        if dir.file_name().map(|n| n == "MacOS").unwrap_or(false) && is_contents {
+            if let Some(parent) = dir.ancestors().nth(3) {
+                return parent.to_path_buf();
+            }
+        }
+    }
+
+    dir
+}
+
+fn resolve_port() -> u16 {
+    for key in ["WAMX_PORT", "QCMIX_PORT"] {
+        if let Ok(raw) = std::env::var(key) {
+            if let Ok(port) = raw.trim().parse::<u16>() {
+                return port;
+            }
+        }
+    }
+    DEFAULT_PORT
+}
+
+// ---------------- 健康检查 / 界面导航 / 错误页 ----------------
+
+fn health_ok(port: u16) -> bool {
+    let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
+        Ok(addr) => addr,
+        Err(_) => return false,
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
+        Ok(stream) => stream,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+    if stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 32];
+    match stream.read(&mut buf) {
+        Ok(n) if n >= 12 => buf.starts_with(b"HTTP/1.1 200"),
+        _ => false,
+    }
+}
+
+fn show_error(window: &WebviewWindow, message: &str) {
+    let text = serde_json::to_string(message).unwrap_or_else(|_| "\"启动失败\"".to_string());
+    let js = format!(
+        r#"try {{
+          document.body.innerHTML = '<div style="max-width:560px;margin:0 auto;padding:18vh 40px 0;font:14px/1.8 -apple-system,BlinkMacSystemFont,\"Microsoft YaHei\",sans-serif">' +
+            '<h2 style="font-size:18px;margin:0 0 12px">WAMX 启动失败</h2>' +
+            '<p style="margin:0 0 10px;white-space:pre-wrap">{}</p>' +
+            '<p style="margin:18px 0 0;opacity:.6;font-size:12px">请查看 logs/ 下的运行日志，或重启应用。</p></div>';
+        }} catch (e) {{}}"#,
+        text.trim_matches('"')
+    );
+    let _ = window.eval(&js);
+}

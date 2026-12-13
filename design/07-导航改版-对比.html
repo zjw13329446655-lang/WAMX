@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 导航改版对比（图标轨 + 分组筛选栏 · 待确认样张）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<script src="theme.js"></script>
+<style>
+  /* ============================================================
+     待确认样张：WAMX 导航框架改版 A/B 对比
+     A = 浅色图标轨（贴合现有两层背景规范）
+     B = 深色图标轨（贴近参考图）
+     结构：56px 图标轨 + 240px 分组筛选栏 + 内容区（页头 + 卡片墙）
+     说明：本页只用于视觉确认，未接入真实应用。
+     候选 token（确认后按治理流程进 design-tokens.css）：
+       --rail-w:56px; --panel-side-w:240px;
+       --rail-bg / --rail-fg / --rail-fg-strong / --rail-active-bg / --rail-sep
+     ============================================================ */
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: var(--bg-0); color: var(--text-1); font: 13px/1.6 var(--font-ui); -webkit-font-smoothing: antialiased; }
+
+  /* ── 外壳 ─────────────────────────────────────────────── */
+  .shell { display: flex; height: 100vh; min-width: 900px; overflow: hidden; }
+
+  /* ── 图标轨 ───────────────────────────────────────────── */
+  .rail {
+    --rail-bg: var(--bg-1);
+    --rail-border: var(--line-1);
+    --rail-fg: var(--text-2);
+    --rail-fg-strong: var(--text-1);
+    --rail-hover-bg: var(--accent-bg);
+    --rail-active-bg: var(--accent-bg);
+    --rail-active-fg: var(--text-1);
+    --rail-sep: var(--line-1);
+    width: 56px; flex: none; display: flex; flex-direction: column; align-items: center;
+    gap: 4px; padding: 12px 0 10px; position: relative; z-index: 20;
+    background: var(--rail-bg); border-right: 1px solid var(--rail-border);
+    transition: background var(--t-base), border-color var(--t-base);
+  }
+  .rail .brand-tile { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--text-1); margin-bottom: 10px; flex: none; }
+  .rail .brand-tile img { width: 21px; height: 21px; display: block; filter: invert(1); }
+  .rail-nav { display: flex; flex-direction: column; gap: 4px; width: 100%; align-items: center; }
+  .rail-btn {
+    position: relative; width: 40px; height: 40px; border: 0; border-radius: 12px; padding: 0;
+    display: grid; place-items: center; cursor: pointer; background: transparent; color: var(--rail-fg);
+    transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
+  }
+  .rail-btn svg { width: 20px; height: 20px; display: block; }
+  .rail-btn:hover { color: var(--rail-fg-strong); background: var(--rail-hover-bg); }
+  .rail-btn:active { transform: scale(.94); }
+  .rail-btn.on { color: var(--rail-active-fg); background: var(--rail-active-bg); }
+  .rail-sep { width: 22px; height: 1px; background: var(--rail-sep); margin: 6px 0; flex: none; }
+  .rail-spacer { flex: 1; }
+  .rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+  .rail-bottom .topbar-actions { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .rail .theme-toggle { width: 40px !important; height: 40px !important; border-radius: 12px !important; color: var(--rail-fg) !important; border-color: transparent !important; }
+  .rail .theme-toggle:hover { color: var(--rail-fg-strong) !important; background: var(--rail-hover-bg) !important; }
+  .rail .theme-toggle svg { width: 20px; height: 20px; }
+
+  /* A · 浅色轨（默认）：白底/深色主题自动反色，选中=墨色淡底 + 左侧指示条 */
+  body[data-rail="light"] .rail .brand-tile { background: var(--text-1); }
+  body[data-rail="light"] .rail .brand-tile img { filter: invert(1); }
+  :root[data-theme="dark"] body[data-rail="light"] .rail .brand-tile { background: var(--bg-3); }
+  :root[data-theme="dark"] body[data-rail="light"] .rail .brand-tile img { filter: none; }
+  body[data-rail="light"] .rail-btn.on::before {
+    content: ""; position: absolute; left: -8px; top: 9px; bottom: 9px; width: 3px;
+    border-radius: 2px; background: var(--text-1);
+  }
+
+  /* B · 深色轨：固定品牌深底（候选 token --rail-bg: #1d1d1f / 深色主题 #0b0b0f） */
+  body[data-rail="dark"] .rail {
+    --rail-bg: #1d1d1f;
+    --rail-border: transparent;
+    --rail-fg: rgba(255, 255, 255, .62);
+    --rail-fg-strong: #ffffff;
+    --rail-hover-bg: rgba(255, 255, 255, .08);
+    --rail-active-bg: rgba(255, 255, 255, .16);
+    --rail-active-fg: #ffffff;
+    --rail-sep: rgba(255, 255, 255, .14);
+  }
+  body[data-rail="dark"] .rail .brand-tile { background: transparent; }
+  body[data-rail="dark"] .rail .brand-tile img { filter: invert(1); }
+  :root[data-theme="dark"] body[data-rail="dark"] .rail { --rail-bg: #0b0b0f; }
+
+  /* ── 分组筛选栏 ───────────────────────────────────────── */
+  .side-panel {
+    width: 240px; flex: none; min-height: 0; display: flex; flex-direction: column;
+    background: var(--bg-1); border-right: 1px solid var(--line-1);
+  }
+  .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 10px 8px; }
+  .side-head { padding: 16px 14px 6px; flex: none; }
+  .side-head h1 { font-size: var(--fs-20); font-weight: 600; letter-spacing: -.01em; line-height: 1.3; }
+  .side-head .meta { color: var(--text-2); font-size: var(--fs-12); margin-top: 3px; }
+  .sect-label {
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--text-3); font-size: var(--fs-11); font-weight: 500; letter-spacing: .04em;
+    padding: 14px 8px 5px;
+  }
+  .sect-label .mini { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); display: grid; place-items: center; cursor: pointer; }
+  .sect-label .mini:hover { background: var(--accent-bg); color: var(--text-1); }
+  .sect-label .mini svg { width: 13px; height: 13px; }
+  .row {
+    position: relative; display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 10px;
+    border-radius: var(--r-2); color: var(--text-2); font-size: var(--fs-13); cursor: pointer;
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .row:hover { background: var(--accent-bg); color: var(--text-1); }
+  .row.on { background: var(--accent-bg); color: var(--text-1); font-weight: 500; }
+  .row .ic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: currentColor; }
+  .row .ic svg { width: 17px; height: 17px; display: block; }
+  .row .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .n { font: var(--fs-12) var(--font-num); color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .row.on .n { color: var(--text-2); }
+  .row.ghost { color: var(--text-3); }
+  .row.ghost:hover { color: var(--text-1); }
+  .row.ghost .ic svg { width: 14px; height: 14px; }
+  .panel-foot { flex: none; border-top: 1px solid var(--line-1); padding: 10px 12px; }
+  .panel-foot .stats { display: flex; gap: 0; }
+  .panel-foot .cell { flex: 1; text-align: center; }
+  .panel-foot .cell b { display: block; font: 600 16px var(--font-num); color: var(--text-1); }
+  .panel-foot .cell span { color: var(--text-2); font-size: var(--fs-11); }
+
+  /* ── 内容区 ───────────────────────────────────────────── */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-0); }
+  .main-head {
+    flex: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 8px; gap: 10px; padding: 12px 20px;
+    background: var(--bg-1); border-bottom: 1px solid var(--line-1);
+  }
+  .seg button { white-space: nowrap; }
+  .main-head .search-wrap { width: 220px; }
+  .main-head .search-wrap .input { width: 100%; }
+  .main-head .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .subbar {
+    flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px 8px;
+    color: var(--text-2); font-size: var(--fs-12);
+  }
+  .subbar b { color: var(--text-1); font-weight: 500; }
+  .subbar .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .main-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 20px; }
+
+  /* ── 素材库卡片墙（4 列：图标轨吃掉的空间导致 1366 下从 5 列降为 4 列）── */
+  .grid-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--grid-card-min, 200px), 1fr)); gap: var(--s-4); align-content: start; }
+
+  /* ── 框架编辑器 ───────────────────────────────────────── */
+  .fw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--s-4); align-content: start; max-width: 920px; }
+  .cand { width: 100%; }
+  .cand .cv { position: relative; aspect-ratio: 9/16; background: var(--bg-3); border: 1px solid var(--line-1); border-radius: var(--r-3); overflow: hidden; }
+  .cand .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cand .cv .gletter { position: absolute; left: 6px; top: 6px; }
+  .cand .cv .cdur { position: absolute; right: 5px; bottom: 5px; background: rgba(0, 0, 0, .65); color: #fff; padding: 1px 7px; border-radius: var(--r-pill); font: var(--fs-10) var(--font-num); }
+  .cand.sel .cv { border-color: var(--text-1); box-shadow: 0 0 0 2px var(--accent-bg); }
+  .cand .cname { margin-top: 7px; font-size: var(--fs-12); color: var(--text-2); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fw-row {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; min-width: 0;
+    border: 1px solid var(--line-1); border-radius: var(--r-3); background: var(--bg-2);
+    cursor: pointer; transition: background var(--t-fast), border-color var(--t-fast);
+  }
+  .fw-row + .fw-row { margin-top: var(--s-2); }
+  .fw-row.on { border-color: var(--accent-line); background: var(--accent-bg); }
+  .fw-row .fw-main { flex: 1; min-width: 0; }
+  .fw-row .fw-name { font-size: var(--fs-13); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fw-row .fw-meta { font-size: var(--fs-12); color: var(--text-2); }
+  .fw-row .stepper { flex: none; }
+  .batchbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--line-1); background: var(--bg-1); }
+
+  /* ── 出片任务 ─────────────────────────────────────────── */
+  .task-grid { display: grid; grid-template-columns: 470px minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+  .task-grid .swap-card { padding: 14px; }
+  .task-grid .swap-card .sc-desc { min-height: 34px; margin: 6px 0 10px; }
+  .task-grid .panel-body { padding: 16px; }
+  .q-list { padding: 4px 8px; }
+  .q-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-bottom: 1px solid var(--line-1); cursor: pointer; }
+  .q-row:last-child { border-bottom: 0; }
+  .q-row:hover { background: var(--accent-bg); }
+  .q-row.fail { background: var(--bg-3); border-left: 3px dashed var(--text-1); }
+  .q-ic { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent-bg); color: var(--text-1); }
+  .q-ic svg { width: 17px; height: 17px; }
+  .q-ic.run { background: var(--accent); color: var(--on-accent); }
+  .q-ic.err { background: var(--text-1); color: var(--bg-1); }
+  .q-main { flex: 1; min-width: 0; }
+  .q-name { font-size: var(--fs-13); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .q-meta { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-12); margin-top: 2px; flex-wrap: wrap; }
+  .q-prog { width: 104px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+  .q-prog .progress { width: 100%; }
+  .q-prog .txt { font: var(--fs-11) var(--font-num); color: var(--text-2); text-align: right; }
+
+  /* ── 演示控制条（干净模式 ?clean=1 隐藏）────────────────── */
+  .demo-bar {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 200;
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+    background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r-pill);
+    box-shadow: var(--sh-1); font-size: var(--fs-12); color: var(--text-2); white-space: nowrap;
+  }
+  .demo-bar .seg { background: var(--accent-bg); }
+  .demo-bar .divider-v { height: 16px; }
+  .demo-bar .tag { font-size: var(--fs-11); color: var(--text-2); }
+  body.clean .demo-bar { display: none; }
+  .proto-tag { position: fixed; right: 12px; bottom: 12px; z-index: 90; background: var(--bg-3); color: var(--text-2); border: 1px solid var(--line-2); padding: 3px 10px; border-radius: var(--r-1); font-size: var(--fs-11); }
+  body.clean .proto-tag { display: none; }
+
+  /* ── 页面切换 ─────────────────────────────────────────── */
+  .page { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  body[data-page="lib"] .page[data-p="lib"], body[data-page="fw"] .page[data-p="fw"], body[data-page="task"] .page[data-p="task"] { display: flex; }
+  .side-panel[data-p] { display: none; }
+  body[data-page="lib"] .side-panel[data-p="lib"], body[data-page="fw"] .side-panel[data-p="fw"], body[data-page="task"] .side-panel[data-p="task"] { display: flex; }
+
+  /* 列数方案（待拍板）：4 列大卡 / 5 列缩卡 / 5 列窄筛选栏 */
+  body[data-cols="4"] .grid-wall { --grid-card-min: 200px; }
+  body[data-cols="5s"] .grid-wall { --grid-card-min: 190px; }
+  body[data-cols="5n"] .grid-wall { --grid-card-min: 200px; }
+  body[data-cols="5n"] .side-panel { width: 200px; }
+  body[data-cols="5n"] .side-head h1 { font-size: var(--fs-16); }
+  body[data-cols="5n"] .row { padding: 0 8px; }
+
+  /* 1024 最小可用宽：页头换行、任务两列堆叠 */
+  @media (max-width: 1200px) {
+    .task-grid { grid-template-columns: minmax(0, 1fr); }
+    .fw-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+    .subbar { flex-wrap: wrap; row-gap: 6px; }
+    .main-head .search-wrap { width: 200px; }
+  }
+</style>
+</head>
+<body data-rail="dark" data-page="lib" data-cols="4">
+
+<div class="shell">
+
+  <!-- ==================== 图标轨 ==================== -->
+  <nav class="rail" aria-label="主导航">
+    <a class="brand-tile" href="04-素材库.html" title="WAMX"><img src="logo/wamx-mark-sq-64.png" alt="WAMX"/></a>
+    <div class="rail-nav">
+      <button class="rail-btn on" data-rail-nav="lib" aria-label="素材库" title="素材库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 12h4.5M16.5 12H21"/></svg>
+      </button>
+      <button class="rail-btn" data-rail-nav="fw" aria-label="爆款框架" title="爆款框架">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
+      </button>
+      <button class="rail-btn" data-rail-nav="task" aria-label="出片任务" title="出片任务">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
+      </button>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-sep"></div>
+    <div class="rail-bottom">
+      <div class="topbar-actions">
+        <button class="rail-btn" aria-label="在资源管理器中打开库文件夹" title="打开库文件夹">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+        <button class="rail-btn" aria-label="标签管理" title="标签管理">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4L11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r=".5"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ==================== 素材库 · 分组筛选栏 ==================== -->
+  <aside class="side-panel" data-p="lib" aria-label="素材筛选">
+    <div class="side-head">
+      <h1>素材库</h1>
+      <div class="meta">12 个素材 · 4 成片 · 8 片段</div>
+    </div>
+    <div class="side-scroll">
+      <div class="row on" data-side="lib-all"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg></span><span class="txt">全部素材</span><span class="n">12</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8"/><path d="M10 12h4"/></svg></span><span class="txt">已归档</span><span class="n">0</span></div>
+
+      <div class="sect-label">状态</div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg></span><span class="txt">正常</span><span class="n">10</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg></span><span class="txt">已失效</span><span class="n">2</span></div>
+
+      <div class="sect-label">类型</div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/></svg></span><span class="txt">成片</span><span class="n">4</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"><circle cx="12" cy="12" r="7"/></svg></span><span class="txt">片段</span><span class="n">8</span></div>
+
+      <div class="sect-label">文件夹 <button class="mini" aria-label="新建文件夹" title="新建文件夹"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="txt">七月拍摄</span><span class="n">1</span></div>
+      <div class="row ghost"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="txt">新建文件夹</span></div>
+
+      <div class="sect-label">标签 <button class="mini" aria-label="管理标签" title="管理标签"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg></span><span class="txt">口播</span><span class="n">4</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg></span><span class="txt">特写</span><span class="n">4</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg></span><span class="txt">促销</span><span class="n">3</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg></span><span class="txt">信任背书</span><span class="n">2</span></div>
+      <div class="row ghost"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="txt">管理标签</span></div>
+    </div>
+    <div class="panel-foot">
+      <div class="stats">
+        <div class="cell"><b>4</b><span>成片</span></div>
+        <div class="cell"><b>8</b><span>片段</span></div>
+        <div class="cell"><b>2</b><span>失效</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 框架 · 分组筛选栏 ==================== -->
+  <aside class="side-panel" data-p="fw" aria-label="框架与槽位">
+    <div class="side-head">
+      <h1>爆款框架</h1>
+      <div class="meta">2 个框架 · 10 槽位 · 29 候选</div>
+    </div>
+    <div class="side-scroll">
+      <div class="sect-label">框架 <button class="mini" aria-label="新建框架" title="新建框架"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="row on"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></span><span class="txt">M3测试框架</span><span class="n">4 槽</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></span><span class="txt">演示框架-收纳盒口播</span><span class="n">6 槽</span></div>
+      <div class="row ghost"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="txt">新建框架</span></div>
+
+      <div class="sect-label">槽位 <button class="mini" aria-label="添加槽位" title="添加槽位"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="row on"><span class="ic"><span class="num mono" style="font-size:11px;color:var(--text-3)">1</span></span><span class="txt">槽A</span><span class="n">10 候选</span></div>
+      <div class="row"><span class="ic"><span class="num mono" style="font-size:11px;color:var(--text-3)">2</span></span><span class="txt">槽B</span><span class="n">2 候选</span></div>
+      <div class="row"><span class="ic"><span class="num mono" style="font-size:11px;color:var(--text-3)">3</span></span><span class="txt">槽C</span><span class="n">1 候选</span></div>
+      <div class="row"><span class="ic"><span class="num mono" style="font-size:11px;color:var(--text-3)">4</span></span><span class="txt">新槽位</span><span class="n">1 候选</span></div>
+      <div class="row ghost"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="txt">添加槽位</span></div>
+    </div>
+    <div class="panel-foot">
+      <div class="stats">
+        <div class="cell"><b>10</b><span>槽位</span></div>
+        <div class="cell"><b>29</b><span>候选</span></div>
+        <div class="cell"><b>2</b><span>框架</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 任务 · 分组筛选栏 ==================== -->
+  <aside class="side-panel" data-p="task" aria-label="任务筛选">
+    <div class="side-head">
+      <h1>出片任务</h1>
+      <div class="meta">5 个任务 · 4 已出片 · 1 失败</div>
+    </div>
+    <div class="side-scroll">
+      <div class="row on"><span class="txt">全部任务</span><span class="n">5</span></div>
+      <div class="sect-label">状态</div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg></span><span class="txt">排队中</span><span class="n">0</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12.2l2.3 2.3 4.7-4.7"/></svg></span><span class="txt">已出片</span><span class="n">4</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg></span><span class="txt">失败</span><span class="n">1</span></div>
+
+      <div class="sect-label">框架</div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></span><span class="txt">M3测试框架</span><span class="n">3</span></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></span><span class="txt">演示框架-收纳盒口播</span><span class="n">2</span></div>
+    </div>
+    <div class="panel-foot">
+      <div class="stats">
+        <div class="cell"><b>4</b><span>已出片</span></div>
+        <div class="cell"><b>1</b><span>失败</span></div>
+        <div class="cell"><b>0</b><span>排队</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 内容区 ==================== -->
+  <main class="main">
+
+    <!-- 素材库 -->
+    <section class="page" data-p="lib">
+      <div class="main-head">
+        <span class="search-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input class="input" placeholder="搜索文件名 / 标签…" aria-label="搜索素材"/></span>
+        <span class="seg" role="group" aria-label="导入类型"><button class="on">成片</button><button>片段</button></span>
+        <button class="btn btn-ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg>扫描文件夹</button>
+        <button class="btn btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3M7 9l5-5 5 5M12 4v12"/></svg>导入文件</button>
+        <div class="right">
+          <button class="btn btn-ghost btn-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>重扫</button>
+        </div>
+      </div>
+      <div class="subbar">
+        <span><b>全部素材</b> · 共 <b>12</b> 个</span>
+        <span class="right">
+          <span class="seg" aria-label="视图"><button class="on" title="卡片视图" aria-label="卡片视图"><svg style="width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/></svg></button><button title="列表视图（后续）" aria-label="列表视图"><svg style="width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></span>
+        </span>
+      </div>
+      <div class="main-body">
+        <div class="grid-wall" id="gridWall"></div>
+      </div>
+    </section>
+
+    <!-- 框架编辑器 -->
+    <section class="page" data-p="fw">
+      <div class="main-head">
+        <span class="panel-title">M3测试框架 <small>4 个槽位 · 14 个候选</small></span>
+        <div class="right">
+          <span class="note">自动拉取</span>
+          <label class="switch"><input type="checkbox"/><span class="track"></span><span class="knob"></span></label>
+          <button class="btn btn-ghost btn-sm">编辑规则</button>
+          <button class="btn btn-primary btn-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>添加候选</button>
+        </div>
+      </div>
+      <div class="subbar"><span><b>槽A</b> · 手动编组</span><span class="right"><span class="badge blue">候选 10</span></span></div>
+      <div class="main-body">
+        <div class="fw-grid" id="candGrid"></div>
+      </div>
+      <div class="batchbar">
+        <span class="note">已选 <b style="color:var(--text-1)">2</b> 个：</span>
+        <span class="note">设为组</span>
+        <span class="seg"><button class="a">a 组</button><button class="b">b 组</button><button class="c">c 组</button></span>
+        <span style="flex:1"></span>
+        <button class="btn btn-sm btn-ghost">移除</button>
+      </div>
+    </section>
+
+    <!-- 出片任务 -->
+    <section class="page" data-p="task">
+      <div class="main-head">
+        <span class="panel-title">新建出片任务 <small>单任务合计 ≤ 100 条</small></span>
+        <div class="right">
+          <button class="btn btn-ghost btn-sm">清空</button>
+          <button class="btn btn-primary btn-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg>开始出片</button>
+        </div>
+      </div>
+      <div class="main-body">
+        <div class="task-grid">
+          <div class="col" style="gap:var(--s-4)">
+            <div class="panel">
+              <div class="panel-head"><span class="panel-title">① 选择框架 <small>勾选后分配条数</small></span></div>
+              <div class="panel-body" style="padding-top:8px">
+                <div class="fw-row on"><span class="check"><input type="checkbox" checked/><span class="box"></span></span><div class="fw-main"><div class="fw-name">M3测试框架</div><div class="fw-meta">4 槽位 · 14 候选</div></div><span class="stepper"><button aria-label="减少 1 条"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button><input value="10" aria-label="出片条数"/><button aria-label="增加 1 条"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></span></div>
+                <div class="sum-row"><span class="txt">合计 10 / 100 条</span><div class="progress"><div class="fill" style="width:10%"></div></div></div>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><span class="panel-title">② 换片方式</span><span class="badge blue">核心设置</span></div>
+              <div class="panel-body" style="padding-top:8px">
+                <div class="swap-cards">
+                  <div class="swap-card on"><span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><div class="sc-title">固定组</div><div class="sc-desc">全部槽位统一用 <b>a 组</b>。</div><div class="swap-diagram"><span class="swap-box letter-a">a</span><span class="swap-box letter-a">a</span><span class="swap-box letter-a">a</span></div></div>
+                  <div class="swap-card"><span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><div class="sc-title">轮换</div><div class="sc-desc">第 1 条 <b>a</b>、2 条 <b>b</b>、3 条 <b>c</b>。</div><div class="swap-diagram"><span class="swap-box letter-a">a</span><span class="swap-box letter-b">b</span><span class="swap-box letter-c">c</span></div></div>
+                  <div class="swap-card"><span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><div class="sc-title">随机</div><div class="sc-desc">每槽位独立随机抽取。</div><div class="swap-diagram"><span class="swap-box letter-any">?</span><span class="swap-box letter-any">?</span><span class="swap-box letter-any">?</span></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><span class="panel-title">③ 出片比例 <small>同比例片段才互拼</small></span></div>
+              <div class="panel-body" style="padding-top:8px">
+                <div class="ratio-line"><span class="chip chip-filter on">9:16 竖屏</span><span class="chip chip-filter">16:9 横屏</span><span class="chip chip-filter">1:1 方图</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="tabs"><div class="tab on">队列 <span class="count">0</span></div><div class="tab">日志</div><div class="tab">结果</div></div>
+            <div class="q-list" id="qList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ==================== 演示控制条 ==================== -->
+<div class="demo-bar">
+  <span class="tag">样张 · 仅确认视觉，未接入应用</span>
+  <span class="divider-v"></span>
+  <span class="seg" role="group" aria-label="图标轨配色">
+    <button class="on" data-set-rail="light">A 浅色轨</button>
+    <button data-set-rail="dark">B 深色轨</button>
+  </span>
+  <span class="seg" role="group" aria-label="切换页面">
+    <button class="on" data-set-page="lib">素材库</button>
+    <button data-set-page="fw">框架</button>
+    <button data-set-page="task">任务</button>
+  </span>
+  <span class="seg" role="group" aria-label="列数方案">
+    <button class="on" data-set-cols="4">4 列大卡</button>
+    <button data-set-cols="5s">5 列缩卡</button>
+    <button data-set-cols="5n">5 列窄栏</button>
+  </span>
+  <span class="tag">轨道底部可切主题</span>
+</div>
+<div class="proto-tag">UI 原型 · 演示数据</div>
+
+<script>
+/* ---------- 演示缩略图（内联 SVG，离线） ---------- */
+const THUMBS = [['#3a3a40','#101014'],['#4a4a52','#16161a'],['#56565e','#1a1a1f'],['#2e2e34','#0e0e12'],['#6a6a72','#222228'],['#44444c','#15151a'],['#52525a','#191920'],['#38383f','#111116']];
+function thumbW(i){ const [c1,c2]=THUMBS[i%THUMBS.length]; return "data:image/svg+xml;utf8,"+encodeURIComponent(
+ '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">'+
+ '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+c1+'"/><stop offset="1" stop-color="'+c2+'"/></linearGradient></defs>'+
+ '<rect width="100%" height="100%" fill="url(#g)"/><circle cx="70" cy="55" r="14" fill="rgba(255,255,255,.14)"/><circle cx="230" cy="120" r="22" fill="rgba(255,255,255,.09)"/></svg>'); }
+
+/* ---------- 素材数据 + 卡片 ---------- */
+const MEDIA = [
+  {id:1,name:'七夕大促-口播种草成片',kind:'video',dur:'00:37',res:'1080×1920 · 9:16',size:'48.2 MB',tags:['口播','特写'],rating:4},
+  {id:2,name:'镜头05-特写展示',kind:'clip',dur:'00:12',res:'1080×1920 · 9:16',size:'6.1 MB',tags:['特写'],rating:3},
+  {id:3,name:'镜头02-开场钩子',kind:'clip',dur:'00:09',res:'1080×1920 · 9:16',size:'4.8 MB',tags:['口播'],rating:5,miss:true},
+  {id:4,name:'促销-价格弹窗',kind:'clip',dur:'00:06',res:'1080×1920 · 9:16',size:'3.2 MB',tags:['促销'],rating:4},
+  {id:5,name:'秋季上新-信任背书成片',kind:'video',dur:'01:24',res:'1920×1080 · 16:9',size:'96.5 MB',tags:['信任背书'],rating:5},
+  {id:6,name:'工厂实拍-生产线全景',kind:'video',dur:'00:52',res:'1920×1080 · 16:9',size:'61.7 MB',tags:[],rating:3},
+  {id:7,name:'CTA-立即下单动效',kind:'clip',dur:'00:05',res:'1080×1920 · 9:16',size:'2.6 MB',tags:['促销'],rating:4},
+  {id:8,name:'背书-销量截图展示',kind:'clip',dur:'00:08',res:'1080×1080 · 1:1',size:'3.9 MB',tags:['信任背书'],rating:3},
+  {id:9,name:'旧版口播-开场白',kind:'clip',dur:'00:14',res:'1080×1920 · 9:16',size:'7.3 MB',tags:['口播'],rating:2,miss:true},
+  {id:10,name:'方图-产品对比图',kind:'clip',dur:'00:11',res:'1080×1080 · 1:1',size:'5.4 MB',tags:['特写'],rating:4},
+  {id:11,name:'开箱演示-包装特写',kind:'video',dur:'00:45',res:'1080×1920 · 9:16',size:'39.8 MB',tags:['特写','口播'],rating:4},
+  {id:12,name:'限时倒计时-大字报',kind:'clip',dur:'00:07',res:'1080×1920 · 9:16',size:'3.5 MB',tags:['促销'],rating:5},
+];
+function cardHTML(m){
+  const tags = m.tags.map(t=>`<span class="chip-mini">${t}</span>`).join('');
+  const stars = `<span class="stars" role="img" aria-label="${m.rating} 星，共 5 星"><span class="on">${'★'.repeat(m.rating)}</span>${'★'.repeat(5-m.rating)}</span>`;
+  return `<div class="card${m.miss?' missing':''}">
+    <div class="thumb"><img src="${thumbW(m.id)}" alt=""/>
+      <span class="dur">${m.dur}</span>
+      <span class="kindbadge ${m.kind==='clip'?'clip':'video'}">${m.kind==='clip'?'片段':'成片'}</span>
+      ${m.miss?'<span class="miss">⚠ 文件失效</span>':''}
+    </div>
+    <div class="card-info">
+      <div class="name" title="${m.name}">${m.name}</div>
+      <div class="meta">${m.res} · ${m.size}</div>
+      <div class="row2">${stars}<span class="tags-mini">${tags}</span></div>
+    </div>
+  </div>`;
+}
+document.getElementById('gridWall').innerHTML = MEDIA.map(cardHTML).join('');
+
+/* ---------- 框架候选 ---------- */
+const CAND = [
+  {l:'b',n:'场景B·卖点',d:'00:06'},{l:'c',n:'场景C·促销',d:'00:06'},{l:'a',n:'场景A·钩子',d:'00:06'},
+  {l:'a',n:'镜头05-特写',d:'00:12'},{l:'b',n:'镜头02-开场',d:'00:09'},{l:'c',n:'CTA 动效',d:'00:05'},
+  {l:'a',n:'工厂实拍·全景',d:'00:52'},{l:'b',n:'价格弹窗',d:'00:06'},{l:'c',n:'背书·销量图',d:'00:08'},
+  {l:'a',n:'开箱·包装特写',d:'00:45'},
+];
+document.getElementById('candGrid').innerHTML = CAND.map((c,i)=>`
+  <div class="cand${i < 2 ? ' sel' : ''}">
+    <div class="cv">
+      <img src="${thumbW(i+2)}" alt=""/>
+      <span class="gletter ${c.l}">${c.l}</span>
+      <span class="cdur">${c.d}</span>
+    </div>
+    <div class="cname" title="${c.n}">${c.n}</div>
+  </div>`).join('');
+
+/* ---------- 任务队列 ---------- */
+const TASKS = [
+  {name:'M3差异化验证v3',meta:'随机 · 9:16 · 4 条成片',status:'done',p:100},
+  {name:'M3差异化验证v2',meta:'随机 · 9:16 · 0 条成片',status:'done',p:100},
+  {name:'最终验证任务',meta:'固定组 · 轮换 · 9 条成片',status:'done',p:100},
+  {name:'冒烟测试任务v2',meta:'固定组 · 轮换 · 9:16 · 5 条成片',status:'done',p:100},
+  {name:'冒烟测试任务',meta:'固定组 · 轮换 · 9:16 · 0 条成片',status:'fail',p:0},
+];
+const ICON_DONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+const ICON_FAIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>';
+document.getElementById('qList').innerHTML = TASKS.map(t=>{
+  const fail = t.status==='fail';
+  return `<div class="q-row${fail?' fail':''}">
+    <span class="q-ic ${fail?'err':''}">${fail?ICON_FAIL:ICON_DONE}</span>
+    <div class="q-main">
+      <div class="q-name">${t.name}</div>
+      <div class="q-meta"><span class="badge ${fail?'red':'green'}">${fail?'失败':'已出片'}</span><span>${t.meta}</span></div>
+    </div>
+    <div class="q-prog"><div class="progress ${fail?'fail':'done'}"><div class="fill" style="width:${t.p}%"></div></div><div class="txt">${t.p}%</div></div>
+  </div>`;
+}).join('');
+
+/* ---------- A/B 与页面切换 ---------- */
+function setRail(v){
+  document.body.dataset.rail = v;
+  document.querySelectorAll('[data-set-rail]').forEach(b=>b.classList.toggle('on', b.dataset.setRail===v));
+}
+function setPage(p){
+  document.body.dataset.page = p;
+  document.querySelectorAll('.rail-btn[data-rail-nav]').forEach(b=>b.classList.toggle('on', b.dataset.railNav===p));
+  document.querySelectorAll('[data-set-page]').forEach(b=>b.classList.toggle('on', b.dataset.setPage===p));
+}
+function setCols(v){
+  document.body.dataset.cols = v;
+  document.querySelectorAll('[data-set-cols]').forEach(b=>b.classList.toggle('on', b.dataset.setCols===v));
+}
+document.querySelectorAll('[data-set-cols]').forEach(b=>b.addEventListener('click',()=>setCols(b.dataset.setCols)));
+document.querySelectorAll('[data-set-rail]').forEach(b=>b.addEventListener('click',()=>setRail(b.dataset.setRail)));
+document.querySelectorAll('[data-set-page]').forEach(b=>b.addEventListener('click',()=>setPage(b.dataset.setPage)));
+document.querySelectorAll('.rail-btn[data-rail-nav]').forEach(b=>b.addEventListener('click',()=>setPage(b.dataset.railNav)));
+
+/* clean 模式：?clean=1 隐藏演示控制条与原型标签，便于截图 */
+if (new URLSearchParams(location.search).get('clean') === '1') document.body.classList.add('clean');
+</script>
+</body>
+</html>

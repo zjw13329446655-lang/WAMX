@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "WAMX 主窗口最小权限（v0.9.0 增 allow-show-update-dialog：页面查到新版后让壳弹原生提示）。v4.80 起页面是 http://127.0.0.1 的本地服务（remote），只放开无边框圆角窗口所需的窗口控制命令（最小化 / 最大化 / 关闭 / 查询最大化 / 拖拽条），其余能力仍不开放。",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/",
+      "http://localhost:*/"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-title",
+    "allow-set-material-theme",
+    "allow-show-update-dialog"
+  ]
+}

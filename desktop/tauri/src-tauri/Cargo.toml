@@ -1,0 +1,37 @@
+[package]
+name = "wamx-shell"
+version = "0.9.1"
+description = "WAMX 桌面壳（Tauri v2）：托管本地 Python sidecar 并以原生窗口加载 127.0.0.1 界面"
+edition = "2021"
+rust-version = "1.92"
+authors = ["WAMX"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+# v0.9.0 热更新一期：原生「有新版本」弹窗 + 用系统浏览器打开下载页
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# v4.79 原生窗口材质（桌面透显）：Win11 Mica / Win10 Acrylic / macOS Vibrancy。
+# 必须与 tauri 2.13 依赖的 window-vibrancy 同版本（0.8.1），否则会编两份。
+[target.'cfg(windows)'.dependencies]
+window-vibrancy = "0.8.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

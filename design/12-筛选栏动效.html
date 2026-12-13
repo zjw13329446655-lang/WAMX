@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<title>WAMX · 筛选栏动效（收起统一 + 滑动指示条 · v4.2 视觉参考）</title>
+<link rel="stylesheet" href="design-tokens.css"/>
+<style>
+  /* ============================================================
+     12 · 筛选栏动效探索（非产品界面）
+     A. 收起/展开统一：A=现状（面板滑出 + 内容瞬时换宽 + 180ms 淡入）；
+        B=新提案（面板弹簧滑出 + 内容错峰淡入/轻微侧移 + 标题浮片随入）。
+     B. 筛选按钮左侧黑条：单条 .side-ind 滑到新项 → 到位后该项才强调。
+     值用 tokens v8.1；本页只做探索。
+     ============================================================ */
+  html, body { height:100%; }
+  body {
+    margin:0; display:flex; align-items:center; justify-content:center; overflow:hidden;
+    background:#cfd8e0 url(10-wallpaper-soft.png) center/cover no-repeat fixed;
+    font:14px/1.6 var(--font-ui); color:var(--text-1); -webkit-font-smoothing:antialiased;
+  }
+  body.slow { --mo:2.6; }
+  .desk-note { position:fixed; left:18px; top:14px; color:rgba(255,255,255,.84); font-size:11px; text-shadow:0 1px 6px rgba(0,0,0,.45); }
+  .desk-ver { position:fixed; right:18px; top:14px; color:rgba(255,255,255,.84); font-size:11px; text-shadow:0 1px 6px rgba(0,0,0,.45); }
+
+  .win { position:relative; width:1366px; height:768px; flex:none; border-radius:30px; overflow:hidden;
+         box-shadow:0 40px 110px rgba(0,0,0,.42), 0 0 0 1px rgba(0,0,0,.16); }
+
+  /* ── 壳（沿用 v4.1）── */
+  .app-shell { position:absolute; inset:0; padding:var(--shell-pad); display:flex; background:var(--bg-0); overflow:hidden; }
+  .rail {
+    position:relative; width:var(--rail-w); height:100%; flex:none; display:flex; flex-direction:column; align-items:center;
+    gap:4px; padding:10px 0; border-radius:var(--r-4); overflow:hidden; z-index:40;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.12) 0%, rgba(255,255,255,0) 22%),
+      linear-gradient(160deg, var(--nav-grad-1) 0%, var(--nav-grad-2) 34%, var(--nav-grad-3) 68%, var(--nav-grad-4) 100%);
+    border:1px solid var(--nav-edge);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.04), var(--sh-float-block);
+  }
+  .rail::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(115deg, var(--nav-sheen) 0%, rgba(255,255,255,0) 34%), radial-gradient(80% 42% at 18% 0%, rgba(255,255,255,.10), transparent 62%); }
+  .rail > * { position:relative; z-index:2; }
+  .brand { width:34px; height:34px; display:grid; place-items:center; border-radius:14px; background:linear-gradient(145deg,#26262c,#0d0d10);
+           border:1px solid rgba(255,255,255,.14); box-shadow:inset 0 1px 0 rgba(255,255,255,.22); margin-bottom:8px; }
+  .brand img { width:21px; height:21px; display:block; }
+  .rail-nav { position:relative; display:flex; flex-direction:column; gap:4px; }
+  .rail-btn { position:relative; z-index:2; width:40px; height:40px; padding:0; border:0; border-radius:14px; background:transparent;
+              color:rgba(255,255,255,.72); display:grid; place-items:center; cursor:pointer; }
+  .rail-btn.active { color:#fff; }
+  .rail-btn svg { width:20px; height:20px; }
+  .pill { position:absolute; z-index:1; left:50%; top:0; width:42px; height:40px; margin-left:-21px; border-radius:14px;
+          background:linear-gradient(180deg, var(--nav-pill-1), var(--nav-pill-2)); border:1px solid var(--nav-pill-line);
+          box-shadow:inset 0 1px 0 var(--nav-pill-glow), inset 0 -1px 0 rgba(255,255,255,.06), 0 8px 20px rgba(0,0,0,.32);
+          -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); pointer-events:none; }
+  .rail-spacer { flex:1; }
+  .rail-foot { display:flex; flex-direction:column; gap:4px; }
+
+  /* ── 筛选栏 ── */
+  .panel {
+    position:absolute; z-index:30; left:calc(var(--shell-pad) + var(--rail-w) + var(--shell-gap));
+    top:var(--shell-pad); bottom:var(--shell-pad); width:var(--panel-w); display:flex; flex-direction:column; overflow:hidden;
+    border-radius:var(--r-4); background:var(--glass-panel-bg); border:1px solid var(--line-1);
+    -webkit-backdrop-filter:var(--glass-float-blur); backdrop-filter:var(--glass-float-blur); box-shadow:var(--sh-float-block);
+    transition:transform 300ms var(--ease-brand), opacity 200ms ease;
+  }
+  .app-shell.anim-b .panel { transition:transform 340ms cubic-bezier(.34,1.3,.64,1), opacity 240ms ease; }
+  .app-shell.side-collapsed .panel { transform:translateX(calc(-1 * (var(--shell-pad) + var(--rail-w) + var(--shell-gap) + var(--panel-w)))); opacity:0; pointer-events:none; }
+  .sp-head { position:relative; padding:16px 14px 6px; flex:none; }
+  .sp-head h1 { font-size:var(--fs-20); font-weight:600; line-height:1.3; letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:54px; }
+  .sp-head .meta { margin-top:3px; color:var(--text-2); font-size:var(--fs-12); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:54px; }
+  .sp-actions { position:absolute; right:8px; top:12px; display:flex; gap:2px; }
+  .sp-btn { width:24px; height:24px; padding:0; border:0; border-radius:8px; background:transparent; color:var(--text-2); display:grid; place-items:center; cursor:pointer; }
+  .sp-btn:hover { background:var(--accent-bg); color:var(--text-1); }
+  .sp-btn svg { width:14px; height:14px; }
+  .sp-scroll { position:relative; flex:1; min-height:0; overflow-y:auto; padding:6px 10px 8px; }
+  .side-item {
+    position:relative; display:flex; align-items:center; gap:9px; width:100%; height:36px; padding:0 10px 0 16px; margin:1px 0;
+    border:0; border-radius:var(--r-2); background:transparent; color:var(--text-2); font:13px var(--font-ui); text-align:left; cursor:pointer;
+    transition:background 140ms ease, color 140ms ease;
+  }
+  .side-item:hover { background:var(--accent-bg); color:var(--text-1); }
+  .side-item span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .side-item .n { margin-left:auto; flex:none; color:var(--text-2); font-size:var(--fs-12); font-family:var(--font-num); font-style:normal; }
+  .side-item .dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--brand-500); }
+  .side-item.on { background:var(--accent-bg); color:var(--text-1); }
+  .side-item.on span { color:var(--text-1); font-weight:500; }
+  .side-item.on svg { color:var(--text-1); }
+  .side-item.active::before { display:none; }  /* 本样张用单条滑动指示条，不用每项 ::before */
+  .side-title { padding:12px 10px 5px; font-size:var(--fs-11); color:var(--text-2); }
+  /* 单条滑动指示条：先滑到新项，到位后再强调 */
+  .side-ind {
+    position:absolute; left:10px; top:0; width:3px; height:22px; border-radius:2px; background:var(--text-1);
+    transition:top 240ms cubic-bezier(.34,1.2,.64,1), height 160ms ease;
+  }
+  body.slow .panel { transition-duration:860ms, 620ms !important; }
+  body.slow .side-ind { transition-duration:640ms, 420ms; }
+  body.slow .side-item { transition-duration:360ms; }
+  .sp-foot { flex:none; padding:10px 12px 14px; }
+  .stats { padding:12px 14px; border-radius:16px; background:var(--ink-card); color:var(--ink-text); }
+  .stats .t { font-size:var(--fs-10); color:var(--ink-text-2); display:flex; align-items:center; gap:5px; }
+  .stats .t::before { content:""; width:5px; height:5px; border-radius:50%; background:var(--brand-500); }
+  .stats .nums { display:flex; justify-content:space-between; margin-top:8px; }
+  .stats .cell b { display:block; font:600 var(--fs-20)/1 var(--font-num); }
+  .stats .cell span { font-size:var(--fs-10); color:var(--ink-text-2); }
+
+  /* ── 主列 / 内容纸 ── */
+  .main { flex:1; min-width:0; margin-left:calc(var(--panel-w) + var(--shell-gap) * 2); display:flex; flex-direction:column; gap:var(--shell-gap); }
+  .app-shell.side-collapsed .main { margin-left:var(--shell-gap); }
+  @keyframes swapA { from { opacity:.35; } to { opacity:1; } }
+  @keyframes swapB { from { opacity:.45; transform:translateX(14px); } to { opacity:1; transform:none; } }
+  .main.swap { animation:swapA 240ms ease-out; }
+  .app-shell.anim-b .main.swap { animation:swapB 300ms cubic-bezier(.22,1,.36,1); }
+  body.slow .main.swap { animation-duration:640ms; }
+  @keyframes chipIn { from { opacity:0; transform:translateX(-8px); } to { opacity:1; transform:none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .panel, .main, .side-ind, .side-item { transition:none !important; }
+    .main.swap, .app-shell.anim-b.side-collapsed .title-chip { animation:none !important; }
+  }
+  .toolbar { flex:none; min-height:var(--toolbar-h); display:flex; align-items:center; gap:var(--shell-gap); flex-wrap:wrap; }
+  .chip { height:var(--chip-h); border-radius:var(--r-pill); background:var(--glass-chip-bg); border:1px solid var(--line-1);
+          -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); box-shadow:var(--sh-float-chip);
+          display:inline-flex; align-items:center; gap:7px; padding:0 14px; font-size:var(--fs-13); color:var(--text-1); white-space:nowrap; }
+  .chip svg { width:15px; height:15px; }
+  .chip.title { display:none; flex-direction:column; align-items:flex-start; justify-content:center; gap:0; height:40px; border-radius:20px; padding:0 16px; }
+  .app-shell.side-collapsed .chip.title { display:inline-flex; }
+  .app-shell.anim-b.side-collapsed .chip.title { animation:chipIn 200ms var(--ease-brand); }
+  .chip.title b { font-size:var(--fs-14); font-weight:600; line-height:1.2; }
+  .chip.title span { font-size:var(--fs-10); color:var(--text-2); line-height:1.3; }
+  .chip.search { width:var(--search-w); color:var(--text-3); }
+  .chip.primary { background:var(--btn-black); color:var(--on-black); border-color:transparent; }
+  .spacer { flex:1; }
+  .sheet { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; border-radius:var(--r-4); background:var(--paper-bg); border:1px solid var(--line-1); box-shadow:var(--sh-float-block); }
+  .sub { flex:none; padding:12px var(--sheet-pad) 0; color:var(--text-2); font-size:var(--fs-12); }
+  .body { flex:1; min-height:0; overflow-y:auto; padding:8px var(--sheet-pad) var(--sheet-pad); }
+  .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--grid-gap); padding-top:4px; }
+  .app-shell.side-collapsed .grid { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .card { overflow:hidden; border-radius:var(--card-r); background:var(--bg-1); border:1px solid var(--line-1); box-shadow:0 8px 20px rgba(0,0,0,.05); }
+  .thumb { aspect-ratio:16/9; display:grid; place-items:center; color:#fff; font-size:19px; font-weight:600; padding:0 8px; text-align:center; }
+  .cinfo { padding:12px 14px 14px; }
+  .cinfo .nm { font-size:var(--fs-13); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cinfo .meta { font-size:var(--fs-12); color:var(--text-2); margin-top:5px; }
+
+  /* 样张控制条 */
+  .demo-bar { position:fixed; left:50%; bottom:12px; transform:translateX(-50%); z-index:100; display:flex; align-items:center; gap:6px;
+              padding:6px 10px; border-radius:999px; background:rgba(10,10,14,.74); border:1px solid rgba(255,255,255,.16);
+              -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); box-shadow:0 12px 30px rgba(0,0,0,.35); color:#fff; font-size:11px; }
+  .demo-bar .lab { opacity:.6; padding:0 4px; }
+  .demo-bar button { height:24px; padding:0 10px; border-radius:999px; border:1px solid rgba(255,255,255,.18); background:transparent; color:#fff; font-size:11px; cursor:pointer; }
+  .demo-bar button.on { background:rgba(255,255,255,.16); border-color:rgba(255,255,255,.32); }
+  .demo-bar button:hover { background:rgba(255,255,255,.10); }
+</style>
+</head>
+<body>
+
+<div class="desk-note">筛选栏动效探索 · 收起统一 / 滑动指示条 · 仅样张</div>
+<div class="desk-ver">WAMX v4.2 · 筛选栏动效视觉参考（已定稿） · 非产品界面</div>
+
+<div class="win">
+  <div class="app-shell" id="app">
+    <nav class="rail" aria-label="主导航">
+      <span class="brand"><img src="logo/wamx-mark-white-h250.png" alt=""/></span>
+      <div class="rail-nav">
+        <button type="button" class="rail-btn active" aria-label="素材库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg></button>
+        <button type="button" class="rail-btn" aria-label="框架库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg></button>
+        <button type="button" class="rail-btn" aria-label="任务后台"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg></button>
+        <span class="pill"></span>
+      </div>
+      <span class="rail-spacer"></span>
+      <div class="rail-foot">
+        <button type="button" class="rail-btn" id="railPanel" title="收起筛选栏" aria-label="收起筛选栏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="M14.5 9.5L12 12l2.5 2.5"/></svg>
+        </button>
+      </div>
+    </nav>
+
+    <aside class="panel" id="sp">
+      <div class="sp-head">
+        <h1>素材库</h1>
+        <div class="meta">11 个素材 · 6 成片 · 5 片段</div>
+        <div class="sp-actions">
+          <button type="button" class="sp-btn" id="spCollapse" title="收起筛选栏" aria-label="收起筛选栏">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="sp-scroll" id="spScroll">
+        <span class="side-ind" id="sideInd" aria-hidden="true"></span>
+        <button type="button" class="side-item" data-f="all"><span>全部素材</span><em class="n">11</em></button>
+        <button type="button" class="side-item" data-f="missing"><span>已失效</span><em class="n">0</em></button>
+        <div class="side-title">类型</div>
+        <button type="button" class="side-item" data-f="video"><span>成片</span><em class="n">6</em></button>
+        <button type="button" class="side-item" data-f="clip"><span>片段</span><em class="n">5</em></button>
+        <div class="side-title">文件夹</div>
+        <button type="button" class="side-item" data-f="folder"><span>七月拍摄</span><em class="n">1</em></button>
+        <div class="side-title">标签</div>
+        <button type="button" class="side-item" data-f="tag1"><span class="dot"></span><span>产品实拍</span><em class="n">1</em></button>
+        <button type="button" class="side-item" data-f="tag2"><span class="dot"></span><span>测试</span><em class="n">1</em></button>
+        <div class="side-title">更多</div>
+        <button type="button" class="side-item" data-f="x1"><span>未标记</span><em class="n">2</em></button>
+        <button type="button" class="side-item" data-f="x2"><span>最近导入</span><em class="n">3</em></button>
+      </div>
+      <div class="sp-foot">
+        <div class="stats"><div class="t">库统计</div>
+          <div class="nums"><div class="cell"><b>6</b><span>成片</span></div><div class="cell"><b>5</b><span>片段</span></div><div class="cell"><b>0</b><span>失效</span></div></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <div class="toolbar">
+        <span class="chip title"><b>素材库</b><span>11 个素材 · 6 成片 · 5 片段</span></span>
+        <span class="chip search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>搜索文件名 / 标签…</span>
+        <span class="chip">成片 · 片段</span>
+        <span class="chip primary">导入文件</span>
+        <span class="spacer"></span>
+        <span class="chip">重扫</span>
+      </div>
+      <section class="sheet">
+        <div class="sub">全部素材 · 共 11 个</div>
+        <div class="body"><div class="grid" id="grid"></div></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="demo-bar" id="demoBar">
+  <span class="lab">样张控制</span>
+  <button type="button" data-act="toggle">收起筛选栏</button>
+  <button type="button" data-act="variant">动画 · B 统一</button>
+  <button type="button" data-act="slow">慢放 · 关</button>
+  <button type="button" data-act="filter">下一条筛选</button>
+</div>
+
+<script>
+(function(){
+  var app = document.getElementById('app');
+  var spScroll = document.getElementById('spScroll');
+  var sideInd = document.getElementById('sideInd');
+  var items = Array.prototype.slice.call(document.querySelectorAll('.side-item'));
+  var grid = document.getElementById('grid');
+  var C = ['a','b','c','d','e','f'];
+  var NAMES = ['场景A · 钩子','场景C · 促销','场景B · 卖点','镜头05 · 特写','镜头02 · 开场','促销 · 价格弹窗','七夕大促 · 口播','秋季上新 · 背书','工厂实拍 · 生产线','CTA · 立即下单','背书 · 销量截图','开箱演示 · 包装'];
+  var G = {a:'linear-gradient(135deg,#ff2d55,#ff6b3d)',b:'linear-gradient(135deg,#0044ff,#2f6bff)',c:'linear-gradient(135deg,#008a1e,#20b04a)',
+           d:'linear-gradient(135deg,#2a2a30,#4a4a55)',e:'linear-gradient(135deg,#6d4aff,#9b6bff)',f:'linear-gradient(135deg,#ff9f0a,#ffd60a)'};
+  for (var i=0;i<20;i++){
+    var nm = NAMES[i % NAMES.length] + (i>=NAMES.length ? ' #'+(i+1) : '');
+    grid.insertAdjacentHTML('beforeend',
+      '<div class="card"><div class="thumb" style="background:'+G[C[i%6]]+'">'+nm+'</div>'+
+      '<div class="cinfo"><div class="nm">'+nm+'</div><div class="meta">720×1280 · 9:16 · 0.'+(i%9+1)+' MB</div></div></div>');
+  }
+
+  var sideOpen = true, slow = false, bVariant = true, curFilter = 0, indTimer = null;
+  function indTop(el, h){ return el.offsetTop + (el.offsetHeight - h) / 2; }
+  function placeInd(el, animate){
+    // 移动中沿移动方向轻微拉长（22→26），到位收回 22
+    var travel = slow ? 640 : 240;
+    if (!animate) sideInd.style.transition = 'none';
+    sideInd.style.top = indTop(el, 26) + 'px';
+    sideInd.style.height = '26px';
+    if (!animate) { void sideInd.offsetWidth; sideInd.style.transition = ''; }
+    clearTimeout(indTimer);
+    indTimer = setTimeout(function(){
+      sideInd.style.top = indTop(el, 22) + 'px';
+      sideInd.style.height = '22px';
+    }, travel);
+  }
+  function selectFilter(i, focus){
+    var el = items[i]; if (!el) return;
+    curFilter = i;
+    // 1) 旧强调立即退；2) 黑条先滑过去（拉长再收回）；3) 到位后再强调新项
+    items.forEach(function(x){ x.classList.remove('on'); });
+    placeInd(el, true);
+    var delay = slow ? 700 : 300;
+    setTimeout(function(){
+      items.forEach(function(x, j){ x.classList.toggle('on', j === i); });
+    }, delay);
+    if (focus !== false) el.focus();
+  }
+  items.forEach(function(el, i){ el.addEventListener('click', function(){ selectFilter(i); }); });
+
+  function toggleSide(open, focus){
+    sideOpen = (typeof open === 'boolean') ? open : !sideOpen;
+    app.classList.toggle('side-collapsed', !sideOpen);
+    var m = document.getElementById('main');
+    m.classList.remove('swap'); void m.offsetWidth; m.classList.add('swap');
+    setTimeout(function(){ m.classList.remove('swap'); }, 520);
+    var label = sideOpen ? '收起筛选栏' : '展开筛选栏';
+    document.getElementById('railPanel').title = label;
+    document.getElementById('railPanel').setAttribute('aria-label', label);
+    document.getElementById('spCollapse').title = label;
+    document.getElementById('spCollapse').setAttribute('aria-label', label);
+    document.querySelector('[data-act="toggle"]').textContent = label;
+    if (!sideOpen && focus !== false) document.getElementById('railPanel').focus();
+  }
+  document.getElementById('railPanel').addEventListener('click', function(){ toggleSide(); });
+  document.getElementById('spCollapse').addEventListener('click', function(){ toggleSide(false); });
+
+  document.getElementById('demoBar').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-act]'); if (!b) return;
+    var act = b.getAttribute('data-act');
+    if (act==='toggle') toggleSide();
+    if (act==='variant'){ bVariant = !bVariant; app.classList.toggle('anim-b', bVariant); b.textContent = '动画 · ' + (bVariant?'B 统一':'A 现状'); b.classList.toggle('on', bVariant); }
+    if (act==='slow'){ slow = !slow; document.body.classList.toggle('slow', slow); b.textContent = '慢放 · ' + (slow?'开':'关'); b.classList.toggle('on', slow); }
+    if (act==='filter'){ selectFilter((curFilter+1) % items.length, false); }
+  });
+
+  app.classList.add('anim-b');
+  document.querySelector('[data-act="variant"]').classList.add('on');
+  placeInd(items[0]); items[0].classList.add('on');
+  window.addEventListener('resize', function(){ if (!sideOpen) return; placeInd(items[curFilter]); });
+})();
+</script>
+</body>
+</html>
