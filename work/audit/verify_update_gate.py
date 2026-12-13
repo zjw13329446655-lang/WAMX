@@ -25,6 +25,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+from qcmix.version import __version__ as CODE_VERSION  # noqa: E402
+
 CACHE = ROOT / "work" / ".cache" / "update-gate"
 BACKEND = ROOT / "backend"
 SHOTS = ROOT / "work" / "ui-shots" / "v0.9.4"
@@ -97,7 +100,7 @@ def start_server() -> subprocess.Popen:
 
 def data(**over) -> dict:
     base = {
-        "status": "up_to_date", "reason": "", "current": "0.9.4", "channel": "stable",
+        "status": "up_to_date", "reason": "", "current": CODE_VERSION, "channel": "stable",
         "latest": "0.9.4", "notes": "", "published_at": "", "download_url": "",
         "sha256": "", "size": 0, "mandatory": False, "checked_at": "2026-12-13T20:00:00+08:00",
         "cached": False,
@@ -149,7 +152,7 @@ def main() -> None:
             check("阻塞层出现", gate.is_visible())
             check("标题 = WAMX 需要更新", page.locator(".update-title").inner_text().strip() == "WAMX 需要更新")
             body = page.locator(".update-card").inner_text()
-            check("显示当前/最新版本", "0.9.4" in body and "0.9.99" in body, body.replace("\n", " ")[:80])
+            check("显示当前/最新版本", CODE_VERSION in body and "0.9.99" in body, body.replace("\n", " ")[:80])
             check("显示强制说明", "更新后才能继续使用" in body)
             check("显示更新说明（notes）", "强制更新测试" in body)
             inert = page.eval_on_selector(".app-shell", "el => !!el && el.inert === true")

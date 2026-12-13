@@ -2,6 +2,7 @@
 
 > 产物：`dist-mac/WAMX.app` + `dist-mac/WAMX-<版本>-arm64.dmg`
 > 平台：**仅 Apple Silicon（arm64）**，macOS 11+；**ad-hoc 签名、不公证**（内部/信任环境分发，外部测试者首次需右键「打开」）。
+> 更新：走同一套热更新（单 manifest 多平台），Mac 客户端按平台挑 **dmg**；旧 manifest（无 platform）不会去打开 Windows `.exe`（2026-12-14，verify_update_shell 24/24）。
 > 旧 pywebview 方案（`docs/打包-macOS-测试版.md`）已停用，仅作历史参考。
 
 ## 1. 结构（为什么数据不在 .app 里）
@@ -53,9 +54,11 @@ bash tools/build_mac_tauri.sh --skip-sidecar  # 复用 dist/wamx-server（改壳
 ## 3. 验收
 
 ```bash
-.venv/bin/python work/audit/verify_mac_tauri.py      # .app 结构/版本/资源/签名/冒烟/数据隔离（27/27）
-.venv/bin/python work/audit/verify_desktop_shell.py  # 壳契约 30/30（dev 态）
-# 动了壳/后端 → 标准档全量回归
+.venv/bin/python work/audit/verify_mac_tauri.py      # .app 结构/版本/资源/签名/冒烟/数据隔离（31/31）
+.venv/bin/python work/audit/verify_desktop_shell.py  # 壳契约 42/42（含 W1：崩溃恢复/窗口记忆/菜单）
+.venv/bin/python work/audit/verify_onboarding.py     # 首启引导 11/11
+.venv/bin/python work/audit/verify_update_shell.py   # 更新三态 + 平台适配 24/24（Mac 挑 .dmg）
+# 动了壳/后端 → 标准档全量回归（bash work/audit/run_regression_v095.sh）
 ```
 
 真机人工确认（本机双击）：
@@ -67,9 +70,12 @@ bash tools/build_mac_tauri.sh --skip-sidecar  # 复用 dist/wamx-server（改壳
 ## 4. 已知限制 / 风险
 
 - **仅 arm64**：Intel Mac 不能运行；不做 universal。
-- **不公证**：外部用户首次右键「打开」；企业环境可能被拦。
+- **不公证**：外部用户首次右键「打开」；企业环境可能被拦。本轮 Mac 仅内部/信任环境（产品 2026-12-14 拍板）。
+- **dmg 在 AI 沙箱里生成不了**（hdiutil 需要挂载临时卷）：`bash tools/build_mac_tauri.sh` 在沙箱里会退化为 zip；
+  在普通终端跑，或对 hdiutil 单独申请更高权限。当前已出的 `dist-mac/WAMX-0.9.5-arm64.dmg`（1.60GB，含模型）。
 - **沙箱内无法写 `~/Library`**：本机开发沙箱里跑 `.app` 时数据根会被拒（壳日志 `Operation not permitted`），
   用 `WAMX_DATA_ROOT=/tmp/...` 验证；真实用户双击不受影响。
 - macOS 窗口材质是 **vibrancy**（不是 Windows 的 Acrylic/Mica）；观感需单独确认。
 - 更新弹窗在正式 `.app` 里可正常显示（裸二进制不行，属调试环境限制）；Mac 更新检查随 Tauri 覆盖（stable 通道）。
+- 更新包**含模型**（1.6GB）：模型不随程序更新（更新只换 .app），首次安装包才带模型。
 - sidecar 生命周期与 Windows 一致：关窗 exit(0) → 杀进程组；异常退出处理见 W1（异常重启/首启引导）。

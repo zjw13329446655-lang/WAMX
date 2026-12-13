@@ -185,7 +185,8 @@ WAMX · macOS 客户端（Apple Silicon / arm64，macOS 11+）
 说明
   - 仅支持 Apple Silicon（M 系列）；Intel Mac 不能运行。
   - 界面与 Windows 版同一套；授权（激活码/试用）、更新检查都在客户端内。
-  - 更新：有新版会提示；强制更新时需更新后才能继续使用。
+  - 更新：有新版会提示；强制更新时需更新后才能继续使用（更新包是 .dmg，装完重开即生效）。
+  - 本轮仅内部/信任环境测（未做 Developer ID 公证、仅 arm64）；对外分发前再评估公证。
 TXT
 
 if [ "$WITH_DMG" = 1 ]; then

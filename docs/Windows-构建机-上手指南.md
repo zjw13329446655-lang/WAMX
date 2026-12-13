@@ -1,6 +1,7 @@
-# WAMX · Windows 构建机上手指南（2026-12-13 · kit v0.9.2）
+# WAMX · Windows 构建机上手指南（2026-12-14 · kit v0.9.5）
 
-> **一句话**：这台 Windows 机只干两件事——① 首次搭环境 + 出 **0.9.1** 安装包（用于验证强制更新）；② 之后重打 **0.9.2 公测包**。
+> **一句话**：这台 Windows 机本轮只出一件事——用 **kit v0.9.5** 重打 **0.9.5 公测首版安装包**（含 W1 五项 + Windows Job Object + Mac 平台更新适配的源码）。
+> **注意**：W1 的 Windows Job Object 代码从未在 Windows 上编译过，这是本轮构建最可能踩的坑（见 §4）。
 > 不需要装 Git、不需要改代码、不需要提前装 VS/Rust/Python/Node/NSIS：**kit 里的 `build.ps1` 会自动安装**。
 
 ## 0. 准备清单
@@ -18,7 +19,7 @@
 
 ### 第 1 步：解压 kit
 
-把 `WAMX-tauri-windows-kit-2026-12-13-v0.9.2.zip` 解压到上面的纯英文路径。
+把 `WAMX-tauri-windows-kit-2026-12-14-v0.9.5.zip` 解压到上面的纯英文路径（建议覆盖上次的 `H:\WAMX-tauri-windows-kit`，保留 `.wamx-cache`）。
 
 - zip **根目录就是 `WAMX-tauri-windows-kit`**，解压后目录结构直接是 `D:\WAMX-tauri-windows-kit\build.ps1`。
 - 如果机器上**已有旧 kit 目录**：解压时选「替换/覆盖」到**同一个目录**，**不要删整个目录**——`.wamx-cache\`（Rust/VS 缓存）不在 zip 里，覆盖会保留，之后重打只要 3–6 分钟。
@@ -49,42 +50,48 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 **成功口径**：
 
-- 产物：`out\WAMX_0.9.2_x64-setup.exe` + `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
+- 产物：`out\WAMX_0.9.5_x64-setup.exe` + `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
 - `build-log.txt` 末尾出现类似：`冒烟通过：页面加载成功、退出码 0、sidecar 已清理`
 - 失败也没关系：**把 `build-log.txt` 发回**，里面每一步都有明确原因。
 
-## 2. 0.9.2 真机验收清单（出包后）
+## 2. 0.9.5 真机验收清单（出包后）
 
 便携版（`out\portable\WAMX.exe`）与安装版各跑一次：
 
 - [ ] 窗口：原生窗口、1366×800 圆角卡片、**无外圈底**、32px 标题带（WAMX 小字 + 三枚按钮）
 - [ ] 交互：拖动标题带、双击最大化/还原、三枚按钮、四边四角缩放、Aero Snap、高 DPI 125%/150%
 - [ ] 材质：设置里「减少透明」**关**、系统「透明效果」**开**；默认 `material=acrylic`（看 `out\portable\logs\desktop-shell.log`）；用 `WAMX_MATERIAL=mica` 再起一次对比
-- [ ] 更新三态（本地文件模拟，**不需要 COS 密钥**）：
+- [ ] 更新三态（本地文件模拟，**不需要 COS 密钥**；物料在 kit 的 `dist-release\test-manifests\`）：
   ```powershell
-  # 把 manifest.json + manifest.json.minisig 放到 D:\wamx-update\
+  # 把 01-update-mandatory\manifest.json + .minisig 拷到 D:\wamx-update\
   $env:WAMX_UPDATE_URL="file:///D:/wamx-update/manifest.json"
   $env:WAMX_UPDATE_SIG_URL="file:///D:/wamx-update/manifest.json.minisig"
   .\out\portable\WAMX.exe
   ```
-  - 有新版（manifest 版本 > 0.9.1）：弹原生窗；**强制更新版本没有「稍后」按钮**，关掉后下次启动还会弹；
-  - manifest 版本 = 0.9.1：不弹；
-  - 删掉文件/断网：不弹也不报错。
+  - **01-update-mandatory**（0.9.6，强制）：弹原生窗 + **全屏阻塞层**（主界面不可操作、无关闭、无「稍后」，只有「去下载」）；
+  - **02-uptodate**（= 0.9.5）：不弹、不阻塞；
+  - **03-update-optional**（0.9.6，可选）：弹窗带「稍后」，无阻塞层；
+  - 删掉文件/断网：不弹也不阻塞。
   - 切换测试状态：删 `out\portable\library\.update-check.json`（6h 缓存）或启动加 `?update=1`。
   - 排障：设 `$env:WAMX_UPDATE_PROBE="1"` 只写日志不弹窗。
-- [ ] 安装器：双击 `out\WAMX_0.9.2_x64-setup.exe` 安装 → 启动 → 关窗后任务管理器无 `WAMX.exe` / `wamx-server.exe` → 卸载（程序目录清空、`library\output` 保留）
+- [ ] W1 五项（本轮新增）：
+  - 首启引导：首次启动出现「欢迎使用 WAMX」浮层，点「开始使用」关闭，再次启动不再出现；
+  - 窗口记忆：拖动窗口到别处 → 关窗 → 重开，位置/尺寸保持（最大化状态也保持）；
+  - 异常退出：任务管理器强杀 `wamx-server.exe` → 界面出现错误页 +「重启」按钮，点击可恢复；
+  - Job Object：关窗后任务管理器无 `WAMX.exe` / `wamx-server.exe` 残留（这轮重点）。
+- [ ] 安装器：双击 `out\WAMX_0.9.5_x64-setup.exe` 安装 → 启动 → 关窗后任务管理器无 `WAMX.exe` / `wamx-server.exe` → 卸载（程序目录清空、`library\output` 保留）
 - [ ] 回传：截图（浅/深窗口、更新弹窗）+ `out\portable\logs\wamx-*.log` + `logs\desktop-shell.log`
 
-## 3. 之后重打 0.9.3 更新包（约 3–6 分钟）
+## 3. 之后重打 0.9.6 更新包（约 3–6 分钟）
 
 ```powershell
-# 把新的 kit v0.9.3 解压覆盖同一目录（保留 .wamx-cache），然后：
+# 把新的 kit v0.9.6 解压覆盖同一目录（保留 .wamx-cache），然后：
 cd D:\WAMX-tauri-windows-kit
 powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 ```
 
 - 公测包默认**不带模型**（约 200MB）；要带模型用 `-WithModel`（需要 `models\whisper-medium`，整包约 1.2–1.5GB，首次启动更慢）。
-- 产物同样回传：`out\WAMX_0.9.3_x64-setup.exe` + `build-log.txt`。
+- 产物同样回传：`out\WAMX_0.9.6_x64-setup.exe` + `build-log.txt`。
 
 ## 4. 常见失败与处理
 
@@ -95,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 | `[1/9]` Python 安装失败 | 手动装 [Python 3.11 x64](https://www.python.org/downloads/)（勾 Add python.exe to PATH）后重跑 |
 | `[2/9]` Rust 安装失败 | 多为网络；换网络/热点后重跑（不带 `-SkipPrereq`，会重试镜像与官网） |
 | `[3/9]` VS Build Tools 失败 | 手动装 [Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 勾「使用 C++ 的桌面开发」；或看 `%TEMP%\dd_bootstrapper_*.log` 后发回 |
-| `[8/9]` Tauri 编译报错 | 把 `build-log.txt` 发回（上次 windows 编译错已在 kit 修过，仍可能遇新错） |
+| `[8/9]` Tauri 编译报错 | **W1 的 Windows Job Object 代码是本轮首次进包**，若 Rust 编译报错把 `build-log.txt` 发回（带报错行号），立刻修 |
 | `[9/9]` 文件被占用 | 先手动退出旧 `WAMX.exe`/便携版（脚本也会尝试自动结束） |
 | 杀软隔离 NSIS/PyInstaller 文件 | Defender 排除 kit 目录 → 重新解压 → 重跑 |
 | ffmpeg 下载失败 | 手动下载静态版（含 libass），放 `tools\ffmpeg\win-amd64\ffmpeg.exe` + `ffprobe.exe` 后重跑 |
@@ -110,5 +117,5 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 
 ## 6. 这台机器的定位（产品 2026-12-13 拍板）
 
-- 这台 Windows 机**临时用于本轮出包**（0.9.2 公测候选包 + 0.9.3 更新验证包），**不作为长期构建机**；CI 后续再说（工作区无 git，前置未做）。
+- 这台 Windows 机**临时用于本轮出包**（0.9.5 公测首版），**不作为长期构建机**；CI 后续再说（仓库已初始化 git，但无远程）。
 - 本轮出完包后环境可以不保留；若之后还要打补丁包，按 §1 重新解压 kit 跑一次完整构建（40–70 分钟）即可。
