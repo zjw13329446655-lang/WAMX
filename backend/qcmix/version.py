@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-__version__ = "0.9.4"
+__version__ = "0.9.5"
 
 #: 更新检查默认通道（一期只做 stable；beta 预留）
 CHANNEL_DEFAULT = "stable"
