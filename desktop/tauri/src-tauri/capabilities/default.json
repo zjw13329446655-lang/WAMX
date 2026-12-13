@@ -25,6 +25,7 @@
     "allow-license-status",
     "allow-license-activate",
     "allow-license-meta",
-    "allow-open-license-url"
+    "allow-open-license-url",
+    "allow-restart-app"
   ]
 }

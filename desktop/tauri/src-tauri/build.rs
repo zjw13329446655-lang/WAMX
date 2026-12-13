@@ -4,7 +4,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new()
-                .commands(&["set_material_theme", "show_update_dialog", "license_status", "license_activate", "license_meta", "open_license_url"])),
+                .commands(&["set_material_theme", "show_update_dialog", "license_status", "license_activate", "license_meta", "open_license_url", "restart_app"])),
     )
     .expect("WAMX 壳构建脚本失败");
 }

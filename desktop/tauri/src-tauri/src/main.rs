@@ -384,6 +384,8 @@ impl Sidecar {
 #[derive(Default)]
 struct ShellState {
     sidecar: Mutex<Option<Sidecar>>,
+    /// v0.9.5 W1：应用正在退出（正常关窗/重启）——sidecar 监控线程据此不误报「意外退出」。
+    shutting_down: std::sync::atomic::AtomicBool,
     /// v4.81：本窗口实际施加的材质（mica/acrylic/blur；None=品牌浅底）。
     /// 页面传主题上来时只对 mica 重设明暗，避免把 acrylic/blur 覆盖成 mica。
     material: Mutex<Option<&'static str>>,
@@ -538,6 +540,13 @@ fn license_meta(app: tauri::AppHandle) -> Result<LicenseMetaDto, String> {
     })
 }
 
+/// v0.9.5 W1：错误页「重启应用」——重新拉起当前可执行文件（退出时会走清理链杀 sidecar）。
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    eprintln!("[shell] 用户点击重启应用");
+    app.restart();
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -546,7 +555,8 @@ fn main() {
             license_status,
             license_activate,
             license_meta,
-            open_license_url
+            open_license_url,
+            restart_app
         ])
         // v0.9.0 热更新一期：原生提示框 + 打开下载页
         .plugin(tauri_plugin_dialog::init())
@@ -703,6 +713,11 @@ fn launch(ctx: Launch) {
         }
     }
 
+    // v0.9.5 W1：本地服务意外退出 → 主窗口错误页 + 「重启应用」按钮（冒烟模式跳过，避免自动退出误报）
+    if !smoke_enabled() {
+        spawn_sidecar_watch(app.clone());
+    }
+
     if smoke_enabled() {
         let handle = app.clone();
         std::thread::spawn(move || {
@@ -793,6 +808,9 @@ fn wait_page_loaded(timeout: Duration) -> bool {
 
 fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<ShellState>() {
+        state
+            .shutting_down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut slot) = state.sidecar.lock() {
             if let Some(mut sidecar) = slot.take() {
                 eprintln!("[shell] 结束 sidecar pid={}", sidecar.child.id());
@@ -1046,9 +1064,54 @@ fn show_error(window: &WebviewWindow, message: &str) {
           document.body.innerHTML = '<div style="max-width:560px;margin:0 auto;padding:18vh 40px 0;font:14px/1.8 -apple-system,BlinkMacSystemFont,\"Microsoft YaHei\",sans-serif">' +
             '<h2 style="font-size:18px;margin:0 0 12px">WAMX 启动失败</h2>' +
             '<p style="margin:0 0 10px;white-space:pre-wrap">{}</p>' +
-            '<p style="margin:18px 0 0;opacity:.6;font-size:12px">请查看 logs/ 下的运行日志，或重启应用。</p></div>';
+            '<p style="margin:20px 0 0"><button id="wamx-restart" style="height:34px;padding:0 18px;border:0;border-radius:17px;background:#1d1d1f;color:#fff;font-size:13px;cursor:pointer">重启应用</button></p>' +
+            '<p style="margin:14px 0 0;opacity:.6;font-size:12px">若反复出现，请查看 logs/ 下的运行日志。</p></div>' +
+            'document.getElementById(\"wamx-restart\").onclick = function() {{ try {{ window.__TAURI__.core.invoke(\"restart_app\"); }} catch (e) {{}} }};';
         }} catch (e) {{}}"#,
         text.trim_matches('"')
     );
     let _ = window.eval(&js);
+}
+
+/// v0.9.5 W1：监控 sidecar 子进程；意外退出（非正常关窗/重启）→ 窗口显示错误页。
+fn spawn_sidecar_watch(app: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(state) = app.try_state::<ShellState>() else {
+            return;
+        };
+        if state
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let mut failure: Option<String> = None;
+        if let Ok(mut slot) = state.sidecar.lock() {
+            match slot.as_mut() {
+                None => return, // 已被正常清理
+                Some(sidecar) => match sidecar.child.try_wait() {
+                    Ok(Some(status)) => {
+                        let code = status.code().unwrap_or(-1);
+                        *slot = None;
+                        failure = Some(format!(
+                            "本地服务意外退出（exit={code}）。应用需要重启后才能继续使用。"
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        failure = Some(format!("无法监控本地服务：{err}"));
+                    }
+                },
+            }
+        }
+        if let Some(message) = failure {
+            eprintln!("[shell] {message}");
+            log_shell(&resolve_data_root(), &format!("{message}（显示错误页）"));
+            if let Some(window) = app.get_webview_window("main") {
+                show_error(&window, &message);
+            }
+            return;
+        }
+    });
 }
