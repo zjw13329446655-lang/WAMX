@@ -52,11 +52,16 @@ for i in (1, 2):
     p = media_dir / f"fixture-clip-{i}.mp4"
     make(p)
     meta = library.probe_media(p)
+    # 缩略图必须进库：UI 卡片/参考帧会请求 /api/thumb/<id>，缺失会在 console 打 404
+    try:
+        thumb = str(library.make_thumb(p, meta["duration"]).relative_to(db.LIBRARY_ROOT))
+    except Exception:
+        thumb = ""
     cur = conn.execute(
         "INSERT INTO media (name, abs_path, kind, duration, width, height, fps, has_audio, "
-        "size_bytes, ratio, status) VALUES (?, ?, 'clip', ?, ?, ?, ?, ?, ?, '9:16', 'ok')",
+        "size_bytes, ratio, thumb, status) VALUES (?, ?, 'clip', ?, ?, ?, ?, ?, ?, '9:16', ?, 'ok')",
         (p.stem, str(p), meta["duration"], meta["width"], meta["height"], meta["fps"],
-         meta["has_audio"], meta["size_bytes"]),
+         meta["has_audio"], meta["size_bytes"], thumb),
     )
     ids.append(cur.lastrowid)
 
@@ -67,8 +72,25 @@ for i, mid in enumerate(ids):
         "INSERT INTO candidates (slot_id, media_id, letter, position) VALUES (?, ?, ?, ?)",
         (slot, mid, "ab"[i], i),
     )
+
+# 一条演示任务（s3 UI 断言「任务页队列仍显示任务行」；只展示，不参与出片）
+import json as _json
+task = conn.execute(
+    "INSERT INTO tasks (name, config, status, progress, total, planned, done, log) "
+    "VALUES ('验收演示任务', '[]', 'done', 1.0, 2, 2, 2, ?)",
+    ("[开始] 夹具演示\n[结束] 产出 2 条",),
+).lastrowid
+for i, mid in enumerate(ids):
+    conn.execute(
+        "INSERT INTO results (task_id, index_num, name, abs_path, duration, width, height, ratio, "
+        "framework_id, segments, status) VALUES (?, ?, ?, ?, ?, ?, ?, '9:16', ?, ?, 'done')",
+        (task, i, f"夹具成片 {i + 1}", str(media_dir / f"fixture-clip-{i + 1}.mp4"),
+         2.0, 180, 320, fw,
+         _json.dumps([{"slot": "主槽", "letter": "ab"[i], "media_id": mid,
+                       "name": f"fixture-clip-{i + 1}", "duration": 2.0}], ensure_ascii=False)),
+    )
 conn.commit(); conn.close()
-print("OK:" + json.dumps({"media": ids, "framework": fw}, ensure_ascii=False))
+print("OK:" + json.dumps({"media": ids, "framework": fw, "task": task}, ensure_ascii=False))
 """
 
 
