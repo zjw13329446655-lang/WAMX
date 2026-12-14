@@ -160,6 +160,12 @@ def cmd_build(args) -> int:
         return 2
     if missing:
         print(f"⚠️ 单平台发布：缺少 {', '.join(missing)} 的安装包（--allow-missing-platform 已放行）")
+    # v0.9.5 追加：应用内自更新需要 program 包；缺失时客户端会退回「打开下载页」
+    has_win_installer = any(f["kind"] == "installer" and f.get("platform") == PLATFORM_WINDOWS for f in files)
+    has_program = any(f["kind"] == "program" and f.get("platform") == PLATFORM_WINDOWS for f in files)
+    if has_win_installer and not has_program:
+        print("⚠️ 没有 wamx-program-<ver>.zip：Windows 客户端将无法应用内自更新（只能打开下载页）。")
+        print("   程序包用 kit 的 tools\\make_program_zip.ps1 从 out\\portable 生成后放进产物目录。")
 
     notes = args.notes
     if args.notes_file:

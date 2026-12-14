@@ -42,6 +42,14 @@ const app = createApp({
       },
       /* v0.9.4 强制更新：检测到 mandatory 更新时锁屏（{version,current,notes,url}；null=不锁） */
       updateGate: null,
+      /* v0.9.5 追加：应用内自更新流程（idle/downloading/verifying/installing/failed） */
+      upd: {
+        state: "idle", title: "", percent: 0, downloaded: 0, total: 0, speed: 0,
+        error: "", version: "", current: "", notes: "", url: "", path: "",
+        canSelf: false, ctaText: "", metaText: "", pollTimer: null, applying: false,
+      },
+      /* v0.9.5 追加：可选更新浮层（非强制；null=不显示） */
+      updOptional: null,
       /* v0.9.5 W1：首次启动引导（仅桌面客户端首次显示，localStorage 记忆） */
       onboard: { open: false },
       detail: null,
@@ -717,16 +725,9 @@ const app = createApp({
     this.initLicense();
     /* v0.9.5 W1：首次启动引导（只在桌面壳首次显示） */
     this.initOnboarding();
-    /* v0.9.4 强制更新：update.js 检测到 mandatory 更新时调用，锁住主界面（只能去下载） */
-    window.WAMX_ShowUpdateGate = (payload) => {
-      const p = payload || {};
-      this.updateGate = {
-        version: String(p.version || ""),
-        current: String(p.current || ""),
-        notes: String(p.notes || ""),
-        url: String(p.url || ""),
-      };
-    };
+    /* v0.9.4/v0.9.5 更新：update.js 检测到更新时调用（强制=锁主界面；可选=浮层） */
+    window.WAMX_ShowUpdateGate = (payload) => this.showUpdateGate(payload);
+    window.WAMX_ShowUpdateOptional = (payload) => this.showUpdateOptional(payload);
     /* v4.34：滚动 / 缩放时行菜单不能悬空 */
     const closeFloating = () => {
       this.closeRowMenu(false);
@@ -768,15 +769,167 @@ const app = createApp({
       this.onboard.open = false;
       try { localStorage.setItem("wamx-onboarded-v1", "1"); } catch (e) {}
     },
-    /* ── v0.9.4 强制更新：阻塞层「去下载」 ── */
-    /* 壳内：调已有命令弹原生提示（其「去下载」走 opener 打开下载页）；浏览器预览退回 window.open。 */
+    /* ── v0.9.5 更新：强制/可选入口 + 应用内自更新流程 ── */
+    updInvoke() {
+      const t = window.__TAURI__;
+      if (t && t.core && typeof t.core.invoke === "function") return t.core.invoke.bind(t.core);
+      return null;
+    },
+    updSizeText(bytes) {
+      const n = Number(bytes || 0);
+      if (!n) return "";
+      const mb = n / 1024 / 1024;
+      return (mb >= 100 ? Math.round(mb) : Math.round(mb * 10) / 10) + " MB";
+    },
+    updMetaText() {
+      const u = this.upd;
+      const total = u.total > 0 ? u.total : u.downloaded;
+      const parts = [];
+      if (total > 0) parts.push(this.updSizeText(u.downloaded) + " / " + this.updSizeText(total));
+      if (u.speed > 0) parts.push((Math.round(u.speed / 1024 / 100) / 10) + " MB/s");
+      return parts.join(" · ");
+    },
+    showUpdateGate(payload) {
+      const p = payload || {};
+      const canSelf = p.can_self_update === true;
+      this.updateGate = {
+        version: String(p.version || ""),
+        current: String(p.current || ""),
+        notes: String(p.notes || ""),
+        url: String(p.url || ""),
+      };
+      this.updOptional = null;
+      this.upd = Object.assign({}, this.upd, {
+        state: "idle", title: "WAMX 需要更新",
+        version: String(p.version || ""), current: String(p.current || ""),
+        notes: String(p.notes || ""), url: String(p.url || ""),
+        canSelf: canSelf, percent: 0, downloaded: 0,
+        total: Number(p.program_size || 0), speed: 0, error: "", path: "",
+        applying: false,
+      });
+      this.upd.ctaText = canSelf
+        ? ("立即更新" + (Number(p.program_size || 0) ? "（约 " + this.updSizeText(p.program_size) + "）" : ""))
+        : "去下载";
+      this.upd.metaText = "";
+    },
+    showUpdateOptional(payload) {
+      const p = payload || {};
+      const canSelf = p.can_self_update === true;
+      this.updOptional = {
+        version: String(p.version || ""), current: String(p.current || ""),
+        notes: String(p.notes || ""), url: String(p.url || ""),
+        canSelf: canSelf, size: Number(p.program_size || 0),
+        ctaText: canSelf ? "立即更新" : "去下载",
+      };
+    },
+    acceptOptionalUpdate() {
+      const p = this.updOptional;
+      if (!p) return;
+      this.showUpdateGate({
+        version: p.version, current: p.current, notes: p.notes, url: p.url,
+        can_self_update: p.canSelf, program_size: p.size,
+      });
+      this.startUpdate();
+    },
+    skipOptionalUpdate() {
+      const p = this.updOptional;
+      try { if (p && p.version) localStorage.setItem("wamx-update-skip", p.version); } catch (e) {}
+      this.updOptional = null;
+    },
+    /* 强制更新阻塞层/可选浮层：点「立即更新」；不支持自更新的平台回退「打开下载页」 */
+    startUpdate() {
+      if (!this.upd.canSelf) { this.openUpdateDownload(); return; }
+      this.stopUpdatePoll();
+      this.upd.state = "downloading";
+      this.upd.title = "正在下载更新 v" + String(this.upd.version || "");
+      this.upd.percent = 0;
+      this.upd.downloaded = 0;
+      this.upd.speed = 0;
+      this.upd.error = "";
+      this.upd.applying = false;
+      this.upd.metaText = this.updMetaText();
+      this.api("/api/update/download", { method: "POST" })
+        .then((d) => this.applyDownloadState(d || {}))
+        .catch((e) => this.updateFailed("下载启动失败：" + (e && e.message ? e.message : e)));
+      this.upd.pollTimer = setInterval(() => this.refreshUpdateStatus(), 700);
+    },
+    refreshUpdateStatus() {
+      this.api("/api/update/download/status")
+        .then((d) => this.applyDownloadState(d || {}))
+        .catch((e) => this.updateFailed("读取下载进度失败：" + (e && e.message ? e.message : e)));
+    },
+    stopUpdatePoll() {
+      if (this.upd.pollTimer) { clearInterval(this.upd.pollTimer); this.upd.pollTimer = null; }
+    },
+    applyDownloadState(d) {
+      const status = String(d.status || "idle");
+      this.upd.downloaded = Number(d.downloaded || 0);
+      this.upd.total = Number(d.total || 0) || this.upd.total;
+      this.upd.percent = Math.max(0, Math.min(100, Number(d.percent || 0)));
+      this.upd.speed = Number(d.speed || 0);
+      this.upd.path = String(d.path || this.upd.path || "");
+      this.upd.metaText = this.updMetaText();
+      if (status === "downloading" || status === "verifying") {
+        this.upd.state = status;
+        this.upd.title = status === "verifying"
+          ? "正在校验更新包"
+          : ("正在下载更新 v" + String(this.upd.version || ""));
+        return;
+      }
+      if (status === "ready") {
+        if (this.upd.applying) {
+          this.upd.state = "installing";
+          this.upd.title = "正在安装 v" + String(this.upd.version || "");
+          return;
+        }
+        this.upd.percent = 100;
+        this.upd.state = "verifying";
+        this.stopUpdatePoll();
+        this.applyReadyUpdate(d);
+        return;
+      }
+      if (status === "error") {
+        this.updateFailed(String(d.error || "下载失败"));
+        return;
+      }
+      if (status === "cancelled") {
+        this.stopUpdatePoll();
+        this.upd.state = "idle";
+      }
+    },
+    applyReadyUpdate(d) {
+      const invoke = this.updInvoke();
+      if (!invoke) { this.updateFailed("当前环境不支持应用内更新，请使用下载页"); return; }
+      this.upd.applying = true;
+      invoke("apply_update", {
+        zipPath: String((d && d.path) || this.upd.path || ""),
+        version: String((d && d.version) || this.upd.version || ""),
+      })
+        .then(() => {
+          this.upd.state = "installing";
+          this.upd.title = "正在安装 v" + String(this.upd.version || "");
+          setTimeout(() => {
+            const again = this.updInvoke();
+            if (again) { try { again("quit_app"); } catch (e) {} }
+          }, 900);
+        })
+        .catch((e) => this.updateFailed("安装启动失败：" + (e && e.message ? e.message : e)));
+    },
+    updateFailed(msg) {
+      this.stopUpdatePoll();
+      this.upd.applying = false;
+      this.upd.state = "failed";
+      this.upd.title = "更新没有完成";
+      this.upd.error = String(msg || "更新失败，请重试");
+    },
+    /* 兜底：打开系统浏览器下载页（原生提示框里点「去下载」走 opener） */
     openUpdateDownload() {
       const g = this.updateGate || {};
       const url = String(g.url || "");
       if (!url) return;
-      const t = window.__TAURI__;
-      if (t && t.core && typeof t.core.invoke === "function") {
-        t.core.invoke("show_update_dialog", {
+      const invoke = this.updInvoke();
+      if (invoke) {
+        invoke("show_update_dialog", {
           version: String(g.version || ""),
           current: String(g.current || ""),
           notes: String(g.notes || ""),
@@ -786,6 +939,10 @@ const app = createApp({
         return;
       }
       try { window.open(url, "_blank", "noopener"); } catch (e) {}
+    },
+    /* 进度卡上的「改为手动下载 / 打开下载页」 */
+    openUpdateFallback() {
+      this.openUpdateDownload();
     },
     /* ── v0.9.2 Margin 授权：启动门禁 / 激活 ── */
     async initLicense() {

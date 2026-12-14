@@ -74,6 +74,24 @@ def api_update_check(force: bool = False):
     return ok(update_mod.check_for_update(force=force))
 
 
+@app.post("/api/update/download")
+def api_update_download():
+    """开始下载应用内更新包（Windows 程序 zip；后台线程 + 进度轮询）。"""
+    return ok(update_mod.start_download())
+
+
+@app.get("/api/update/download/status")
+def api_update_download_status():
+    """更新下载进度：status=idle/downloading/verifying/ready/error/cancelled。"""
+    return ok(update_mod.download_state())
+
+
+@app.post("/api/update/download/cancel")
+def api_update_download_cancel():
+    """取消应用内更新下载（清掉临时文件；已就绪的包保留）。"""
+    return ok(update_mod.cancel_download())
+
+
 @app.get("/api/library/info")
 def library_info():
     return ok({

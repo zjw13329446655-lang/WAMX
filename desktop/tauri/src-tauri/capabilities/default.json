@@ -29,6 +29,7 @@
     "allow-restart-app",
     "allow-restart-app-with-port",
     "allow-open-logs-dir",
-    "allow-quit-app"
+    "allow-quit-app",
+    "allow-apply-update"
   ]
 }

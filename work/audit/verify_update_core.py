@@ -285,6 +285,9 @@ def manifest_multi(version: str, channel: str = "stable", **over) -> dict:
         {"kind": "installer", "platform": PLATFORM_MAC, "name": f"WAMX-{version}-arm64.dmg",
          "size": 5678, "sha256": "c" * 64,
          "path": f"releases/{channel}/{version}/WAMX-{version}-arm64.dmg"},
+        {"kind": "program", "platform": PLATFORM_WIN, "name": f"wamx-program-{version}.zip",
+         "size": 4321, "sha256": "d" * 64,
+         "path": f"releases/{channel}/{version}/wamx-program-{version}.zip"},
     ]
     return m
 
@@ -479,6 +482,23 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         check("双平台 manifest：macOS 下载项 size/sha256 取对应条目",
               r["size"] == 5678 and r["sha256"] == "c" * 64, f'{r["size"]} {r["sha256"][:8]}')
         check("结果里带 platform（当前客户端平台）", r["platform"] == PLATFORM_MAC, str(r.get("platform")))
+        check("Windows 才有应用内自更新：Mac 结果 can_self_update=false",
+              r.get("can_self_update") is False and not r.get("program_url"),
+              f'{r.get("can_self_update")} {r.get("program_url")}')
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("双平台 manifest：Windows 结果带 program 包（自更新）",
+              r.get("can_self_update") is True
+              and str(r.get("program_url", "")).endswith(f"wamx-program-{vp}.zip")
+              and r.get("program_sha256") == "d" * 64 and r.get("program_size") == 4321,
+              f'{r.get("program_url")} {r.get("program_size")}')
+        os.environ["WAMX_UPDATE_PROBE"] = "1"
+        update.reset_cache(); cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("WAMX_UPDATE_PROBE=1 时强制走下载页（can_self_update=false）",
+              r.get("can_self_update") is False, str(r.get("can_self_update")))
+        os.environ.pop("WAMX_UPDATE_PROBE", None)
 
         os.environ["WAMX_UPDATE_PLATFORM"] = "macos-x86_64"
         update.reset_cache(); cache_file.unlink(missing_ok=True)
@@ -509,6 +529,98 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
               f'{r["status"]} {r["reason"]}')
     finally:
         os.environ.clear(); os.environ.update(env_backup)
+        update.reset_cache()
+
+
+# ── F. 应用内自更新下载器（2026-12-14）──────────────────────────────────
+def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
+    print("[F] 应用内自更新下载器（本地 HTTP 模拟对象存储）")
+    root = tmp / "dl-mirror"
+    root.mkdir()
+    cache_file = tmp / "dl-cache.json"
+    updates = tmp / "updates"
+    env_backup = dict(os.environ)
+    try:
+        os.environ["WAMX_UPDATE_PUBKEY"] = pub_text
+        os.environ["WAMX_UPDATE_CACHE_FILE"] = str(cache_file)
+        os.environ["WAMX_UPDATE_TIMEOUT"] = "2"
+        os.environ["WAMX_UPDATE_TTL"] = "3600"
+        os.environ["WAMX_UPDATE_PLATFORM"] = PLATFORM_WIN
+        os.environ["WAMX_UPDATE_DOWNLOAD_DIR"] = str(updates)
+        os.environ.pop("WAMX_UPDATE_PROBE", None)
+        srv, port = serve(root)
+        base = f"http://127.0.0.1:{port}"
+        os.environ["WAMX_UPDATE_BASE_URL"] = base
+        os.environ["WAMX_UPDATE_URL"] = base + "/releases/stable/manifest.json"
+        os.environ["WAMX_UPDATE_SIG_URL"] = base + "/releases/stable/manifest.json.minisig"
+
+        ver = bumped(11)
+        payload = b"PK\x03\x04" + os.urandom(300_000)
+        name = f"wamx-program-{ver}.zip"
+        sha = hashlib.sha256(payload).hexdigest()
+        art = root / "releases" / "stable" / ver
+        art.mkdir(parents=True)
+        (art / name).write_bytes(payload)
+
+        def manifest_with(payload_sha: str) -> dict:
+            m = manifest_multi(ver)
+            for f in m["files"]:
+                if f["kind"] == "program":
+                    f.update({"name": name, "size": len(payload), "sha256": payload_sha,
+                              "path": f"releases/stable/{ver}/{name}"})
+            return m
+
+        update.cancel_download()
+        write_signed_manifest(root, key, manifest_with(sha), f"WAMX update manifest v{ver} (stable)")
+        update.reset_cache()
+        cache_file.unlink(missing_ok=True)
+        r = update.check_for_update(force=True)
+        check("下载器：检查结果带 program_url/sha/size",
+              r.get("program_url", "").endswith(name) and r.get("program_sha256") == sha
+              and r.get("program_size") == len(payload),
+              f'{r.get("program_url")} {r.get("program_size")}')
+        st = update.start_download()
+        check("下载器：start_download 返回 downloading/ready", st.get("status") in ("downloading", "ready"),
+              str(st.get("status")))
+        deadline = time.time() + 20
+        last = st
+        while time.time() < deadline:
+            last = update.download_state()
+            if last.get("status") in ("ready", "error"):
+                break
+            time.sleep(0.05)
+        check("下载器：下载并校验完成 ready", last.get("status") == "ready",
+              f'{last.get("status")} {last.get("error")}')
+        final = updates / name
+        check("下载器：成品落盘 updates/", final.is_file(), str(final))
+        check("下载器：内容 sha256 与 manifest 一致",
+              final.is_file() and hashlib.sha256(final.read_bytes()).hexdigest() == sha)
+        check("下载器：ready 状态带 path/percent",
+              last.get("percent") == 100 and str(last.get("path")) == str(final),
+              f'{last.get("percent")} {last.get("path")}')
+
+        # 坏哈希：拒绝并清理 .part（旧成品先删掉，避免误判）
+        final.unlink(missing_ok=True)
+        update.cancel_download()
+        write_signed_manifest(root, key, manifest_with("e" * 64), f"WAMX update manifest v{ver} (stable)")
+        update.reset_cache()
+        cache_file.unlink(missing_ok=True)
+        update.check_for_update(force=True)
+        update.start_download()
+        deadline = time.time() + 20
+        last = update.download_state()
+        while time.time() < deadline:
+            last = update.download_state()
+            if last.get("status") in ("ready", "error"):
+                break
+            time.sleep(0.05)
+        check("下载器：sha256 不符时拒绝（error）", last.get("status") == "error", str(last.get("status")))
+        check("下载器：坏包不会留下成品/临时文件",
+              not final.is_file() and not (updates / (name + ".part")).is_file())
+    finally:
+        update.cancel_download()
+        os.environ.clear()
+        os.environ.update(env_backup)
         update.reset_cache()
 
 
@@ -575,6 +687,7 @@ def main() -> None:
     test_ed25519()
     rel = test_release_tool(tmp)
     test_update_module(tmp, rel["pub"], rel["key"])
+    test_download_manager(tmp, rel["pub"], rel["key"])
     test_api(tmp, rel["pub"], rel["key"])
     test_versions()
     total = len(RESULTS); passed = sum(1 for ok, *_ in RESULTS if ok)

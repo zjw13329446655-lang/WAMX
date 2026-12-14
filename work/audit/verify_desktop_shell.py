@@ -183,6 +183,9 @@ def smoke_json_path() -> Path:
 
 def external_wamx_running() -> bool:
     """检测是否已有 WAMX 客户端在运行（单实例锁 com.wamx.local 会拦截测试壳，导致假失败）。"""
+    if os.environ.get("WAMX_SKIP_SINGLE_INSTANCE") == "1":
+        # v0.9.5 追加：壳支持 WAMX_SKIP_SINGLE_INSTANCE=1（验收时与运行中的客户端共存）
+        return False
     try:
         out = subprocess.check_output(["pgrep", "-f", "Contents/MacOS/WAMX"], text=True)
         return bool(out.strip())
@@ -216,6 +219,8 @@ def run_shell_smoke(extra_env: dict | None = None) -> tuple[subprocess.Popen, st
         "WAMX_SHELL_SMOKE": "1",
         "WAMX_DEV_PYTHON": PY,
         "WAMX_DEV_ROOT": str(ROOT),
+        # v0.9.5 追加：测试壳跳过单实例锁（用户客户端在跑时也能验收；各自临时数据根/端口）
+        "WAMX_SKIP_SINGLE_INSTANCE": "1",
     })
     env.update(extra_env or {})
     handle = open(log, "w", encoding="utf-8")
@@ -334,6 +339,7 @@ def run_shell_plain(extra_env: dict | None = None) -> tuple[subprocess.Popen, Pa
         "WAMX_PORT": str(port),
         "WAMX_DEV_PYTHON": PY,
         "WAMX_DEV_ROOT": str(ROOT),
+        "WAMX_SKIP_SINGLE_INSTANCE": "1",
     })
     env.pop("WAMX_SHELL_SMOKE", None)
     env.update(extra_env or {})

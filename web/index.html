@@ -120,19 +120,62 @@
                    @activated="onLicenseActivated"></license-panel>
   </div>
 
-  <!-- v0.9.4 强制更新：检测到 mandatory 更新 → 全屏阻塞层（主界面不可用，只能去下载；断网/异常/无更新不阻塞） -->
+  <!-- v0.9.5 追加：强制更新（应用内自更新：下载进度/校验/安装/失败；不支持自更新的平台走「去下载」） -->
   <div class="license-gate update-gate" v-if="updateGate && license.ready && license.status !== 'unlicensed'"
        role="alertdialog" aria-modal="true" aria-label="WAMX 需要更新">
     <section class="license-card update-card">
-      <div class="update-icon" aria-hidden="true">
+      <div class="update-icon" v-if="upd.state === 'idle'" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>
       </div>
-      <h2 class="update-title">WAMX 需要更新</h2>
-      <p class="update-text">当前版本 v{{ updateGate.current }}，最新版本 v{{ updateGate.version }}。</p>
-      <p class="update-text">此版本为强制更新，更新后才能继续使用。</p>
-      <p class="update-notes" v-if="updateGate.notes">{{ updateGate.notes }}</p>
-      <button type="button" class="btn btn-primary update-download" @click="openUpdateDownload">去下载</button>
-      <p class="update-hint">下载安装后重新打开 WAMX 即可继续使用。</p>
+      <h2 class="update-title">{{ upd.title }}</h2>
+
+      <template v-if="upd.state === 'idle'">
+        <p class="update-text">当前版本 v{{ updateGate.current }}，最新版本 v{{ updateGate.version }}。</p>
+        <p class="update-text">此版本为强制更新，更新后才能继续使用。</p>
+        <p class="update-notes" v-if="updateGate.notes">{{ updateGate.notes }}</p>
+        <div class="upd-actions">
+          <button type="button" class="btn btn-primary update-download" @click="startUpdate">{{ upd.ctaText }}</button>
+        </div>
+        <p class="update-hint">{{ upd.canSelf ? '下载完成后会自动安装并重启，素材库与成片不受影响。' : '下载安装后重新打开 WAMX 即可继续使用。' }}</p>
+      </template>
+
+      <template v-else-if="upd.state === 'downloading' || upd.state === 'verifying'">
+        <div class="upd-progress">
+          <div class="upd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="upd.percent" aria-label="更新下载进度"><i :style="{ width: upd.percent + '%' }"></i></div>
+          <div class="upd-meta"><span>{{ upd.percent }}%</span><span>{{ upd.metaText }}</span></div>
+        </div>
+        <p class="upd-note">{{ upd.state === 'verifying' ? '正在核对文件大小与 SHA-256 签名，确认更新包完整（约需几秒）。' : '请保持应用开启，下载完成后会自动安装并重启；此过程不影响素材库与成片。' }}</p>
+        <button type="button" class="upd-link" v-if="upd.state === 'downloading'" @click="openUpdateFallback">网络太慢？改为手动下载</button>
+      </template>
+
+      <template v-else-if="upd.state === 'installing'">
+        <p class="update-text">应用即将自动重启，请稍候。</p>
+        <p class="upd-note"><span class="upd-dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在替换程序文件（约 5–20 秒）</p>
+        <p class="update-hint">如果 60 秒内没有自动重启，请手动重新打开 WAMX。</p>
+      </template>
+
+      <template v-else-if="upd.state === 'failed'">
+        <div class="upd-err"><span aria-hidden="true">⚠</span><span>{{ upd.error }}</span></div>
+        <div class="upd-actions">
+          <button type="button" class="btn btn-primary update-download" @click="startUpdate">重试更新</button>
+          <button type="button" class="btn btn-ghost" @click="openUpdateFallback">打开下载页</button>
+        </div>
+        <p class="update-hint">反复失败请把「设置 → 更多 → 打开日志文件夹」里的 logs 发给我们。</p>
+      </template>
+    </section>
+  </div>
+
+  <!-- v0.9.5 追加：可选更新（非强制，浮层不阻塞；点「立即更新」后转成上面的强制进度） -->
+  <div class="modal upd-optional" v-if="updOptional && !updateGate && license.ready && license.status !== 'unlicensed'"
+       role="dialog" aria-modal="true" aria-label="WAMX 有新版本">
+    <section class="license-card update-card">
+      <h2 class="update-title">WAMX 有新版本 v{{ updOptional.version }}</h2>
+      <p class="update-text">当前版本 v{{ updOptional.current }}。可以现在更新，也可以稍后再说。</p>
+      <p class="update-notes" v-if="updOptional.notes">{{ updOptional.notes }}</p>
+      <div class="upd-actions">
+        <button type="button" class="btn btn-primary update-download" @click="acceptOptionalUpdate">{{ updOptional.ctaText }}</button>
+        <button type="button" class="btn btn-ghost update-later" @click="skipOptionalUpdate">稍后</button>
+      </div>
     </section>
   </div>
 

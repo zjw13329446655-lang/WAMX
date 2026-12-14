@@ -3,7 +3,7 @@
 # 用法：bash work/audit/run_regression_v095.sh
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 1
-LOG="$ROOT/work/audit/logs/v0.9.5-final-regression.log"
+LOG="${WAMX_REGRESSION_LOG:-$ROOT/work/audit/logs/v0.9.5-final-regression.log}"
 mkdir -p "$(dirname "$LOG")"
 : > "$LOG"
 SUITES=(

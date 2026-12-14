@@ -327,6 +327,43 @@ def test_sidecar_crash_runtime() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ── [H] 退出链路（先隐窗 + 后台清理 + 毫秒日志）────────────────────────────
+def test_quit_path() -> None:
+    print("[H] 退出链路：先隐藏窗口 → 后台清理 sidecar → 退出（毫秒日志）")
+    if not find_tauri_bin():
+        print("  SKIP 未找到 Tauri 壳二进制")
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="wamx-diag-quit-", dir=str(CACHE)))
+    data = tmp / "data"
+    port = free_port()
+    started = time.time()
+    proc, _ = start_shell(port, data, {"WAMX_CLOSE_PROBE": "1"})
+    try:
+        code = proc.wait(timeout=60)
+        elapsed = time.time() - started
+        check("CLOSE-PROBE 场景正常退出（exit=0）", code == 0, f"exit={code}")
+        log = read_text(data / "logs" / "desktop-shell.log")
+        check("日志进入关窗处理（CloseRequested）", "关闭请求（CloseRequested）：先隐藏窗口" in log)
+        check("先隐藏窗口再清理（不再主线程同步杀进程）",
+              "退出：窗口已隐藏、窗口状态已保存" in log)
+        check("毫秒级时间戳（t=秒.毫秒）", re.search(r"t=\d+\.\d{3} \[shell\]", log) is not None,
+              (re.search(r"t=\d+\.\d{3}", log).group(0) if re.search(r"t=\d+\.\d{3}", log) else "no ts"))
+        # hide + 保存状态耗时应远小于 1s（实测 Mac 约 30ms）
+        m = re.search(r"窗口已隐藏、窗口状态已保存（(\d+)ms）", log)
+        hide_ms = int(m.group(1)) if m else -1
+        check("隐藏窗口+保存状态 ≤ 300ms（用户视角立即关闭）", 0 <= hide_ms <= 300, f"{hide_ms}ms")
+        m2 = re.search(r"sidecar 清理完成（(\d+)ms）", log)
+        kill_ms = int(m2.group(1)) if m2 else -1
+        check("sidecar 清理 ≤ 2000ms（Mac SIGTERM 路径；Windows Job Object 更快）",
+              0 <= kill_ms <= 2000, f"{kill_ms}ms")
+        check("退出日志包含「退出应用」", "退出：sidecar 清理完成" in log)
+        check("退出后端口释放、无 sidecar 残留", not port_open(port), f"port={port}")
+        check("退出耗时在合理范围（≤ 10s）", elapsed <= 10.0, f"{elapsed:.2f}s")
+    finally:
+        stop_shell(proc, port)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ── [F] 错误页渲染（Playwright + 从 diagnostics.rs 提取真实 JS）─────────────
 def extract_error_page_js() -> str:
     src = (ROOT / "desktop" / "tauri" / "src-tauri" / "src" / "diagnostics.rs").read_text(encoding="utf-8")
@@ -444,6 +481,7 @@ def main() -> int:
     test_port_occupied()
     test_sidecar_crash_at_start()
     test_sidecar_crash_runtime()
+    test_quit_path()
     test_error_page_render()
     test_source_guards()
     total = len(RESULTS)

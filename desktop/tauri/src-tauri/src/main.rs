@@ -58,6 +58,18 @@ fn smoke_enabled() -> bool {
     matches!(std::env::var("WAMX_SHELL_SMOKE"), Ok(v) if v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+/// 自测钩子（v0.9.5 追加）：WAMX_CLOSE_PROBE=1 时页面就绪后像用户点关闭一样触发关窗，
+/// 走完整退出链路（隐藏窗口 → 后台清理 → 退出），供验收脚本量退出耗时/日志。
+fn close_probe_enabled() -> bool {
+    matches!(std::env::var("WAMX_CLOSE_PROBE"), Ok(v) if v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// 自测钩子（v0.9.5 追加）：WAMX_SKIP_SINGLE_INSTANCE=1 时不注册单实例插件，
+/// 便于「用户正开着客户端」时仍跑壳验收（测试用临时数据根/临时端口，互不影响）。
+fn skip_single_instance() -> bool {
+    matches!(std::env::var("WAMX_SKIP_SINGLE_INSTANCE"), Ok(v) if v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
 // ---------------- v4.79 原生窗口材质（桌面透显） ----------------
 
 /// 玻璃形态：native = 系统材质透真实桌面；brand = 内置品牌浅底（材质不可用时的降级）。
@@ -330,13 +342,12 @@ fn shell_log(app: &tauri::AppHandle, message: &str) {
 }
 
 fn timestamp() -> String {
-    // 只用于日志前缀，秒级足够；不引 chrono，避免多一个依赖。
+    // v0.9.5 追加：毫秒精度（退出卡顿/启动耗时要看毫秒级；不引 chrono，避免多一个依赖）。
     let now = std::time::SystemTime::now();
-    let secs = now
+    let dur = now
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("t={secs}")
+        .unwrap_or_default();
+    format!("t={}.{:03}", dur.as_secs(), dur.subsec_millis())
 }
 
 /// 冒烟验收用：把壳侧状态落盘（verify_desktop_shell.py 断言 glass/材质/导航 URL）。
@@ -444,10 +455,27 @@ impl Sidecar {
 
         #[cfg(windows)]
         {
+            // v0.9.5 追加（退出卡顿修复）：Job Object 是内核级清理——关句柄瞬间结束整棵进程树，
+            // 不再跑 taskkill（同步等待 100–500ms，且 taskkill 没隐藏控制台会闪黑窗）。
+            if self.job.is_some() {
+                close_job(self.job.take());
+                let deadline = Instant::now() + Duration::from_millis(500);
+                while Instant::now() < deadline {
+                    match self.child.try_wait() {
+                        Ok(Some(_)) | Err(_) => break,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                }
+                return;
+            }
+            // 兜底：Job Object 不可用时才 taskkill（隐藏控制台窗口，避免黑窗一闪）
+            #[cfg(windows)]
+            use std::os::windows::process::CommandExt;
             let ok = Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
@@ -681,8 +709,175 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// v0.9.5 追加（应用内自更新）：PowerShell 单引号字符串转义。
+fn ps_quote_path(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "''"))
+}
+
+/// v0.9.5 追加（应用内自更新）：生成「等退出 → 解压 → 备份替换 → 重启」的 PowerShell helper。
+///
+/// 为什么用 helper：应用自己不能替换正在运行的 WAMX.exe/server/web；
+/// helper 由壳启动（不在 sidecar 的 Job Object 里，应用退出后仍存活），
+/// 等 WAMX.exe 退出后做替换，失败则回滚并重启旧版本。
+#[allow(dead_code)]
+fn build_update_helper_script(install_dir: &Path, zip: &Path, version: &str, updates_dir: &Path) -> String {
+    let install = ps_quote_path(install_dir);
+    let zip_q = ps_quote_path(zip);
+    let updates = ps_quote_path(updates_dir);
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+$install = {install}
+$zip = {zip_q}
+$updates = {updates}
+$version = '{version}'
+$log = Join-Path $updates 'update.log'
+function Log($m) {{
+  $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+  try {{ Add-Content -LiteralPath $log -Value "$ts $m" -Encoding UTF8 }} catch {{ }}
+}}
+try {{
+  Log "开始更新到 v$version（zip=$zip）"
+  # 1) 等应用退出（最多 60 秒）：文件被占用时无法替换
+  for ($i = 0; $i -lt 120; $i++) {{
+    $p = Get-Process -Name 'WAMX' -ErrorAction SilentlyContinue
+    if (-not $p) {{ break }}
+    Start-Sleep -Milliseconds 500
+  }}
+  Log "应用已退出"
+  # 2) 解压到 staging 并校验目录结构
+  $staging = Join-Path $updates "staging-$version"
+  if (Test-Path -LiteralPath $staging) {{ Remove-Item -LiteralPath $staging -Recurse -Force }}
+  Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force
+  if (-not (Test-Path -LiteralPath (Join-Path $staging 'WAMX.exe'))) {{ throw '更新包缺少 WAMX.exe' }}
+  if (-not (Test-Path -LiteralPath (Join-Path $staging 'server'))) {{ throw '更新包缺少 server/' }}
+  if (-not (Test-Path -LiteralPath (Join-Path $staging 'web'))) {{ throw '更新包缺少 web/' }}
+  Log "解压校验完成"
+  # 3) 备份旧程序（server/web 目录 + WAMX.exe）
+  $backup = Join-Path $updates 'backup'
+  if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Recurse -Force }}
+  New-Item -ItemType Directory -Path $backup | Out-Null
+  foreach ($name in @('server', 'web')) {{
+    $cur = Join-Path $install $name
+    if (Test-Path -LiteralPath $cur) {{ Move-Item -LiteralPath $cur -Destination (Join-Path $backup $name) }}
+  }}
+  $exe = Join-Path $install 'WAMX.exe'
+  if (Test-Path -LiteralPath $exe) {{ Copy-Item -LiteralPath $exe -Destination (Join-Path $backup 'WAMX.exe') }}
+  # 4) 替换（失败回滚）
+  try {{
+    foreach ($name in @('server', 'web')) {{
+      $src = Join-Path $staging $name
+      if (Test-Path -LiteralPath $src) {{ Move-Item -LiteralPath $src -Destination (Join-Path $install $name) }}
+    }}
+    Copy-Item -LiteralPath (Join-Path $staging 'WAMX.exe') -Destination $exe -Force
+    Log "替换完成"
+  }} catch {{
+    Log "替换失败，回滚：$_"
+    foreach ($name in @('server', 'web')) {{
+      $cur = Join-Path $install $name
+      if (Test-Path -LiteralPath $cur) {{ Remove-Item -LiteralPath $cur -Recurse -Force }}
+      $bak = Join-Path $backup $name
+      if (Test-Path -LiteralPath $bak) {{ Move-Item -LiteralPath $bak -Destination $cur }}
+    }}
+    if (Test-Path -LiteralPath (Join-Path $backup 'WAMX.exe')) {{
+      Copy-Item -LiteralPath (Join-Path $backup 'WAMX.exe') -Destination $exe -Force
+    }}
+    Start-Process -FilePath $exe
+    throw
+  }}
+  # 5) 清理并重启
+  Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+  Log "更新完成，重新启动应用"
+  Start-Process -FilePath $exe
+}} catch {{
+  Log "更新失败：$_"
+  try {{ if (Test-Path -LiteralPath (Join-Path $install 'WAMX.exe')) {{ Start-Process -FilePath (Join-Path $install 'WAMX.exe') }} }} catch {{ }}
+  exit 1
+}}
+"#
+    )
+}
+
+/// v0.9.5 追加（应用内自更新）：下载完成后调壳应用更新（Windows：启动 PowerShell helper）。
+/// 校验：zip 必须位于 `<数据根>/updates/` 下、扩展名 zip、版本号只含数字与点。
+#[tauri::command]
+fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) -> Result<(), String> {
+    if version.is_empty() || version.len() > 20
+        || !version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return Err("版本号不合法".into());
+    }
+    let data_root = shell_data_root(&app);
+    let updates_dir = data_root.join("updates");
+    let zip = PathBuf::from(&zip_path);
+    let zip_canon = fs::canonicalize(&zip).map_err(|e| format!("更新包不存在：{e}"))?;
+    let updates_canon =
+        fs::canonicalize(&updates_dir).map_err(|e| format!("更新目录不存在：{e}"))?;
+    if !zip_canon.starts_with(&updates_canon) {
+        return Err("更新包路径不合法（必须在 updates 目录下）".into());
+    }
+    if zip_canon.extension().and_then(|e| e.to_str()) != Some("zip") {
+        return Err("更新包不是 zip".into());
+    }
+
+    #[cfg(windows)]
+    {
+        let install_dir = std::env::current_exe()
+            .map_err(|e| format!("无法定位应用目录：{e}"))?
+            .parent()
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| "无法定位应用目录".to_string())?;
+        let script_path = updates_dir.join(format!("wamx-update-{version}.ps1"));
+        let script = build_update_helper_script(&install_dir, &zip_canon, &version, &updates_dir);
+        fs::write(&script_path, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+        ])
+        .arg(&script_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn().map_err(|e| format!("启动更新程序失败：{e}"))?;
+        shell_log(
+            &app,
+            &format!(
+                "应用内更新：已启动更新 helper（v{version}，脚本 {}）",
+                script_path.display()
+            ),
+        );
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (data_root, updates_dir, zip_canon);
+        Err("当前平台暂不支持应用内更新，请使用下载页".into())
+    }
+}
+
 fn main() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !skip_single_instance() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            // 二次启动：把已有窗口拉到前面（不再起第二份 sidecar）
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             set_material_theme,
             show_update_dialog,
@@ -693,19 +888,12 @@ fn main() {
             restart_app,
             restart_app_with_port,
             open_logs_dir,
-            quit_app
+            quit_app,
+            apply_update
         ])
         // v0.9.0 热更新一期：原生提示框 + 打开下载页
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // 二次启动：把已有窗口拉到前面（不再起第二份 sidecar）
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
         .setup(|app| {
             app.manage(ShellState::default());
             let handle = app.handle().clone();
@@ -839,9 +1027,42 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                // 关窗 = 退出应用：确保走 ExitRequested → Exit 的清理链（杀 sidecar）
-                window.app_handle().exit(0);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // v0.9.5 追加（退出卡顿修复）：
+                // 旧实现直接 app.exit(0)，清理（Windows taskkill + child.wait）跑在 UI 主线程上，
+                // 窗口在清理完成前不消失，用户感知「点了关闭卡一下/闪黑窗」。
+                // 新实现：阻止默认关闭 → 立刻隐藏窗口（用户视角瞬间关闭）→ 保存状态 → 后台线程杀 sidecar → 退出。
+                api.prevent_close();
+                let app = window.app_handle().clone();
+                let started = Instant::now();
+                shell_log(&app, "关闭请求（CloseRequested）：先隐藏窗口，后台清理后退出");
+                let _ = window.hide();
+                if let Some(state) = app.try_state::<ShellState>() {
+                    if let Ok(guard) = state.data_root.lock() {
+                        if let Some(root) = guard.as_ref() {
+                            save_window_state_from_app(&app, root);
+                        }
+                    }
+                }
+                shell_log(
+                    &app,
+                    &format!(
+                        "退出：窗口已隐藏、窗口状态已保存（{}ms）",
+                        started.elapsed().as_millis()
+                    ),
+                );
+                std::thread::spawn(move || {
+                    let t = Instant::now();
+                    shutdown(&app);
+                    shell_log(
+                        &app,
+                        &format!(
+                            "退出：sidecar 清理完成（{}ms），退出应用",
+                            t.elapsed().as_millis()
+                        ),
+                    );
+                    app.exit(0);
+                });
             }
         })
         .build(tauri::generate_context!())
@@ -1040,6 +1261,13 @@ fn launch(ctx: Launch) {
         }
         if wait_page_loaded(Duration::from_secs(8)) {
             log_shell(&ctx.data_root, &format!("界面已就绪：{url}"));
+            if close_probe_enabled() {
+                // 自测：像用户点关闭一样触发关窗，走完整退出链路（验收退出耗时用）
+                std::thread::sleep(Duration::from_millis(600));
+                log_shell(&ctx.data_root, "CLOSE-PROBE: 触发关窗（模拟用户点关闭）");
+                let _ = ctx.window.close();
+                return;
+            }
             // v4.80：冒烟时读窗口标题——页面 frame.js 在 ?probe=1 下用 setTitle 回报 IPC 是否可用
             if smoke_enabled() {
                 std::thread::sleep(Duration::from_millis(1600));
@@ -1091,8 +1319,16 @@ fn shutdown(app: &tauri::AppHandle) {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut slot) = state.sidecar.lock() {
             if let Some(mut sidecar) = slot.take() {
+                let killed_at = Instant::now();
                 shell_log(app, &format!("结束 sidecar pid={}", sidecar.child.id()));
                 sidecar.kill_tree();
+                shell_log(
+                    app,
+                    &format!(
+                        "结束 sidecar 完成（{}ms）",
+                        killed_at.elapsed().as_millis()
+                    ),
+                );
             }
         }
     }
