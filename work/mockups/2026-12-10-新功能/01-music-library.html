@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>01 · 音乐库 — WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body>
+<div class="app-shell" id="shell">
+  <nav class="rail" id="rail"></nav>
+
+  <aside class="side-panel">
+    <div class="side-head">
+      <h1>音乐库</h1>
+      <div class="meta">4 首 · 总长 7:38</div>
+    </div>
+    <div class="side-scroll">
+      <div class="side-title">音乐</div>
+      <div class="side-item active"><span>全部音乐</span><em class="n">4</em></div>
+      <div class="side-item"><span>已用于任务</span><em class="n">3</em></div>
+      <div class="side-title">标签<span class="mini" title="管理标签">+</span></div>
+      <div class="side-item"><i class="dot"></i><span>轻快</span><em class="n">1</em></div>
+      <div class="side-item"><i class="dot"></i><span>舒缓</span><em class="n">2</em></div>
+      <div class="side-item"><i class="dot"></i><span>卡点</span><em class="n">1</em></div>
+      <div class="side-item"><i class="dot"></i><span>女声</span><em class="n">1</em></div>
+    </div>
+    <div class="side-foot">
+      <div class="stats-box">
+        <div class="t">音乐库</div>
+        <div class="nums">
+          <div class="cell"><b>4</b><span>曲目</span></div>
+          <div class="cell"><b>7:38</b><span>总长</span></div>
+          <div class="cell"><b>3</b><span>引用</span></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <section class="page" data-page="music" aria-label="音乐库">
+      <header class="content-head">
+        <span class="search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
+          <input class="input" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐"/>
+        </span>
+        <button type="button" class="btn btn-ghost">标签
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>
+        </button>
+        <button type="button" class="btn btn-ghost">排序：最近添加
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>
+        </button>
+        <span class="flex1"></span>
+        <button type="button" class="btn btn-icon view-btn on" aria-label="列表视图" aria-pressed="true" title="列表视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h15M4.5 12h15M4.5 18h15"/></svg>
+        </button>
+        <button type="button" class="btn btn-icon view-btn" aria-label="网格视图" aria-pressed="false" title="网格视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="btn btn-primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          上传音乐
+        </button>
+      </header>
+      <div class="content-sheet">
+        <div class="content-sub"><span class="sub-sum">全部音乐 · 共 4 首 · 总长 7:38</span></div>
+        <div class="content-body" id="musicBody"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script>
+  document.getElementById('rail').innerHTML = M.rail('music');
+  var I = M.ICON, D = DATA, body = document.getElementById('musicBody'), state = 'data';
+
+  function rows() {
+    return D.music.map(function (t, i) {
+      var playing = i === 0;
+      return '<div class="mk-track' + (playing ? ' playing' : '') + '" role="button" tabindex="0">' +
+        '<button type="button" class="play" aria-label="' + (playing ? '暂停试听' : '试听') + '">' +
+          (playing ? I.pause : I.play) + '</button>' +
+        '<div class="nm"><b title="' + t.name + '">' + t.name + '</b>' +
+          '<span>' + (playing ? '正在试听 0:42 / ' + t.dur + ' · ' : t.dur + ' · ') + t.size + '</span></div>' +
+        '<div class="tags">' + t.tags.map(function (x) { return '<span class="badge">' + x + '</span>'; }).join('') + '</div>' +
+        '<div class="dur">' + t.dur + '</div>' +
+        '<div class="acts">' +
+          '<button type="button" class="btn btn-sm btn-ghost">' + (playing ? '暂停' : '试听') + '</button>' +
+          '<button type="button" class="btn btn-icon" aria-label="更多操作" title="更多">' + I.more + '</button>' +
+        '</div>' +
+        (playing ? '<div class="bar"><i style="width:28%"></i></div>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  function empty() {
+    return '<div class="empty">' + I.music +
+      '<div class="t">还没有音乐</div>' +
+      '<div class="d">上传一段音乐当背景音（BGM），出片时会与原声混在一起，不会盖掉口播。支持 mp3 / wav / m4a，单文件不超过 50MB。</div>' +
+      '<button type="button" class="btn btn-primary">上传音乐</button></div>';
+  }
+  function loading() {
+    var out = '';
+    for (var i = 0; i < 4; i++) out += '<div class="skeleton" style="height:54px;border-radius:14px;margin:6px 0"></div>';
+    return out;
+  }
+  function error() {
+    return '<div class="error-banner" role="alert" style="margin:12px 0">' + I.alert +
+      '<span><b>音乐库加载失败：</b>读取本地音乐目录失败，可能被其他程序占用。重试；仍失败请重启应用。</span>' +
+      '<span style="margin-left:auto"><button type="button" class="btn btn-sm btn-ghost">重试</button></span></div>';
+  }
+
+  function render(s) {
+    state = s;
+    body.innerHTML = { data: rows, empty: empty, loading: loading, error: error }[s]();
+    document.querySelector('.content-sub').style.display = s === 'data' ? '' : 'none';
+  }
+  render('data');
+
+  M.initAll(document);
+  M.chrome({
+    label: '01 · 音乐库',
+    actions: [
+      { text: '有数据', radio: true, on: true, fn: function () { render('data'); } },
+      { text: '空态', radio: true, fn: function () { render('empty'); } },
+      { text: '加载', radio: true, fn: function () { render('loading'); } },
+      { text: '错误', radio: true, fn: function () { render('error'); } }
+    ]
+  });
+</script>
+</body>
+</html>

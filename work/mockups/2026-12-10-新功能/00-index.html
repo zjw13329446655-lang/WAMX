@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>00 · 样张索引 — WAMX 新功能（音乐库 / 字幕 / 布局改版）</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body class="mk-doc-shell">
+<div class="mk-doc">
+  <h1>WAMX 新功能样张 · 音乐库 / 字幕 / 布局改版</h1>
+  <p class="lead">
+    基线 <b>v4.62 ↔ tokens v8.8</b>（2026-12-10）· 静态样张，<b>只读</b>引用 <code>web/static/tokens.css</code> + <code>style.css</code>，未改生产文件、未改 tokens。<br/>
+    假数据、无后端；1366×768 为基准，1024×768 有折叠方案。截图在 <code>work/ui-shots/mockups/</code>。
+  </p>
+
+  <h2>信息架构（目标态）</h2>
+  <table class="mk-table">
+    <thead><tr><th>层</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>左轨（4 项）</td><td>素材库 · 框架库 · <b>音乐库（新增）</b> · 任务后台</td></tr>
+      <tr><td>任务第一步</td><td>只留「选内容」：选择框架 / 换片方式 / 成片尺寸 + 页头「下一步：输出与包装」+ 包装摘要条</td></tr>
+      <tr><td>输出与包装</td><td>5 分区：输出规格 / 画面 / 音频 BGM / 字幕 / 包装 —— 形态 <b>B 全宽页</b> 或 <b>C 全屏抽屉</b></td></tr>
+    </tbody>
+  </table>
+
+  <h2>样张页面</h2>
+  <div class="mk-card-grid">
+    <a class="mk-link-card" href="01-music-library.html"><b>01 · 音乐库</b><span>导航第 4 项：列表 + 行内试听、标签筛选、上传入口；附空/加载/错误三态切换</span></a>
+    <a class="mk-link-card" href="02-task-step1.html"><b>02 · 任务创建第一步</b><span>瘦身为 3 个面板；页头「下一步」+ 输出与包装摘要条；队列/成片不变</span></a>
+    <a class="mk-link-card" href="03-pack-B.html"><b>03 · 输出与包装 · B</b><span>第二步全宽页：左分区导航 + 中间表单 + 右摘要卡 + 底部操作条</span></a>
+    <a class="mk-link-card" href="04-pack-C.html"><b>04 · 输出与包装 · C</b><span>全屏抽屉（产品倾向）：压住内容区、左轨保留但不可点；<b>重点页</b></span></a>
+    <a class="mk-link-card" href="05-bgm-apply.html"><b>05 · BGM 应用范围</b><span>全局 / 框架批次 / 单条成片 / 片段 BGM 四形态对照 + 选曲与裁剪弹窗</span></a>
+    <a class="mk-link-card" href="06-subtitle.html"><b>06 · 字幕</b><span>原片字幕遮挡（参考帧上拖框，可移动/缩放）+ 生成字幕样式档</span></a>
+    <a class="mk-link-card" href="07-states.html"><b>07 · 关键状态</b><span>空态 / 加载 / 错误 / 禁用 / 识别中 / 全默认摘要</span></a>
+    <a class="mk-link-card" href="04-pack-C.html?sec=spec"><b>04 · 分区：输出规格</b><span>命名规则 + 实时文件名预览 + 统一响度</span></a>
+    <a class="mk-link-card" href="04-pack-C.html?sec=visual"><b>04 · 分区：画面</b><span>效果档位卡（v4.59 语言）+ 填充 + 封面</span></a>
+    <a class="mk-link-card" href="04-pack-C.html?sec=package"><b>04 · 分区：包装</b><span>水印九宫格位置 + 大小/透明度；片尾 CTA</span></a>
+    <a class="mk-link-card" href="04-pack-C.html?sec=audio&amp;scope=batch"><b>04 · 分区：音频（批次）</b><span>按框架批次覆盖；同页可切单条/片段</span></a>
+    <a class="mk-link-card" href="04-pack-C.html?sec=audio&amp;scope=single"><b>04 · 分区：音频（单条）</b><span>按产出序号逐条覆盖（一期方案）</span></a>
+  </div>
+
+  <h2>B / C 两个容器的差别</h2>
+  <table class="mk-table">
+    <thead><tr><th>维度</th><th>B 全宽页（第二步）</th><th>C 全屏抽屉（产品倾向）</th></tr></thead>
+    <tbody>
+      <tr><td>进入方式</td><td>页头「下一步 / 返回任务」同页切换</td><td>点「输出与包装」抽屉从右侧滑入，左轨保留但不可点</td></tr>
+      <tr><td>心智</td><td>就是创建流程第二步，最自然</td><td>临时面板，靠标题 + 2/2 步骤提示补</td></tr>
+      <tr><td>状态保持</td><td>同页切换天然不丢</td><td>关闭保留草稿，下次打开继续</td></tr>
+      <tr><td>扩展</td><td>可加「保存为预设」</td><td>两列编辑空间紧，预设入口放页头</td></tr>
+      <tr><td>1024</td><td>分区导航折为顶部胶囊，摘要卡折进底部条</td><td>同 B；抽屉占满内容区</td></tr>
+    </tbody>
+  </table>
+
+  <h2>交互与实现约定</h2>
+  <table class="mk-table">
+    <thead><tr><th>项</th><th>约定</th></tr></thead>
+    <tbody>
+      <tr><td>键盘</td><td>抽屉：打开移焦到抽屉首控件、焦点锁在抽屉内、Esc 关闭回入口；有未保存改动时 Esc 二次确认。分区切换 Tab / 方向键；二级弹窗再叠一层焦点锁</td></tr>
+      <tr><td>动效</td><td>抽屉滑入 240ms（<code>--t-base</code>）+ 蒙层淡入；分区切换内容 160ms 淡入；<code>prefers-reduced-motion</code> 瞬时</td></tr>
+      <tr><td>1024</td><td>分区导航 → 顶部横向胶囊（可滚）；摘要卡 → 底部条上方一行；表单单列；参考帧缩到 180×320</td></tr>
+      <tr><td>状态</td><td>分区标题右侧 11px「默认 / 已设置」；摘要卡与第一步摘要条同源；BGM 未选曲时开关禁用</td></tr>
+      <tr><td>新增组件（需走 DESIGN 变更）</td><td>抽屉容器、分区导航、摘要卡、音乐列表行 + 行内试听、字幕遮挡框选、档位卡沿用 v4.59</td></tr>
+      <tr><td>文案</td><td>全中文、动词化（上传音乐 / 下一步 / 开始出片）；不出现 loudnorm / xfade 等技术词</td></tr>
+    </tbody>
+  </table>
+
+  <h2>待产品拍板（简报 §8）</h2>
+  <table class="mk-table">
+    <thead><tr><th>#</th><th>问题</th><th>样张里的默认取向</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>「效果」放第一步还是包装容器</td><td>放包装容器「画面」区（第一步只剩 3 面板）</td></tr>
+      <tr><td>2</td><td>单条成片 BGM 入口</td><td>创建时按产出序号（一期）</td></tr>
+      <tr><td>3</td><td>遮挡选区粒度</td><td>一期整批统一一个框</td></tr>
+      <tr><td>4</td><td>C 是否覆盖左轨</td><td>保留左轨、压暗不可点</td></tr>
+      <tr><td>5</td><td>行内试听是否登记为新组件</td><td>建议登记（音乐库列表行 + 试听条）</td></tr>
+      <tr><td>6</td><td>导航第 4 项图标</td><td>双八分音符（与现有 3 图标同 1.8 描边）</td></tr>
+      <tr><td>7</td><td>1024 摘要卡位置</td><td>折到底部条上方一行</td></tr>
+      <tr><td>8</td><td>「用默认包装直接出片」快捷</td><td>保留为次要入口（第一步摘要条右侧）</td></tr>
+    </tbody>
+  </table>
+
+  <p class="lead" style="margin-top:22px">
+    局部交互可直接点：01 的状态切换、04/06 的分区导航与下拉、06 的参考帧拖框、05 的列表单选、底部分段控件。
+    右下角工具条可切浅/深主题。
+  </p>
+</div>
+<script src="mock.js"></script>
+<script>M.chrome({ label: '00 · 样张索引' });</script>
+</body>
+</html>

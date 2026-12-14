@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>06 · 字幕（遮挡框选 + 生成样式）— WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body>
+<div class="app-shell mk-inert" id="shell">
+  <nav class="rail" id="rail"></nav>
+  <aside class="side-panel">
+    <div class="side-head"><h1>任务后台</h1><div class="meta">6 个任务 · 预计 12 条</div></div>
+    <div class="side-scroll">
+      <div class="side-title">任务状态</div>
+      <div class="side-item active"><span>全部</span><em class="n">6</em></div>
+      <div class="side-title">框架</div>
+      <div class="side-item"><span>收纳盒口播</span><em class="n">5 槽</em></div>
+      <div class="side-item"><span>M3测试框架</span><em class="n">6 槽</em></div>
+    </div>
+  </aside>
+  <div class="main-col">
+    <section class="page" data-page="task" aria-label="任务后台">
+      <header class="content-head">
+        <div class="head-line">创建新任务</div>
+        <span class="flex1"></span>
+        <button type="button" class="btn btn-primary">下一步：输出与包装</button>
+      </header>
+      <div class="content-sheet"><div class="content-body"></div></div>
+    </section>
+  </div>
+</div>
+
+<div class="mk-scrim"></div>
+<div class="mk-drawer mk-enter" id="drawer"></div>
+
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script src="pack.js"></script>
+<script>
+  document.getElementById('rail').innerHTML = M.rail('task');
+  var q = new URLSearchParams(location.search);
+  PACK.mount({ root: document.getElementById('drawer'), mode: 'C', section: q.get('sec') || 'subtitle' });
+  M.initAll(document);
+  M.chrome({
+    label: '06 · 字幕（遮挡框选 + 生成样式）',
+    actions: [
+      { text: '字幕分区', radio: true, on: true, fn: function () { PACK_API.setSection('subtitle'); } },
+      { text: '音频分区', radio: true, fn: function () { PACK_API.setSection('audio'); } }
+    ]
+  });
+  // 给遮挡框选加一句操作提示（仅样张演示）
+  setTimeout(function () {
+    var side = document.querySelector('.mk-ref-side');
+    if (side) {
+      var el = document.createElement('p');
+      el.className = 'mk-note';
+      el.innerHTML = M.ICON.info + '<span>样张可交互：在参考画面上拖动选框 / 拖四角缩放，坐标会按百分比作用到本批所有片段。</span>';
+      side.appendChild(el);
+    }
+  }, 60);
+</script>
+</body>
+</html>

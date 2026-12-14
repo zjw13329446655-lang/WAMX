@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>04 · 输出与包装 · C 全屏抽屉 — WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body>
+<div class="app-shell mk-inert" id="shell">
+  <nav class="rail" id="rail"></nav>
+
+  <!-- 底层：任务创建第一步（被抽屉压住，仅作层级参照）-->
+  <aside class="side-panel">
+    <div class="side-head"><h1>任务后台</h1><div class="meta">6 个任务 · 预计 12 条</div></div>
+    <div class="side-scroll">
+      <div class="side-title">任务状态</div>
+      <div class="side-item active"><span>全部</span><em class="n">6</em></div>
+      <div class="side-item"><span>排队中</span><em class="n">0</em></div>
+      <div class="side-item"><span>出片</span><em class="n">0</em></div>
+      <div class="side-item"><span>失败</span><em class="n">1</em></div>
+      <div class="side-title">框架</div>
+      <div class="side-item"><span>收纳盒口播</span><em class="n">5 槽</em></div>
+      <div class="side-item"><span>M3测试框架</span><em class="n">6 槽</em></div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <section class="page" data-page="task" aria-label="任务后台">
+      <header class="content-head">
+        <div class="head-line">创建新任务</div>
+        <div class="right">
+          <div class="head-line">预计 12 条</div>
+          <button type="button" class="btn btn-ghost">清空</button>
+          <button type="button" class="btn btn-primary">下一步：输出与包装</button>
+        </div>
+      </header>
+      <div class="content-sheet">
+        <div class="content-body">
+          <div class="mk-under-grid">
+            <div class="panel"><div class="panel-head"><span class="panel-title">选择框架</span></div>
+              <div class="panel-body">
+                <div class="fw-row on"><div class="fw-main"><div class="fw-name">收纳盒口播</div><div class="fw-meta">5 槽位 · 7 候选</div></div><span class="badge">6 条</span></div>
+                <div class="fw-row" style="margin-top:8px"><div class="fw-main"><div class="fw-name">M3测试框架</div><div class="fw-meta">6 槽位 · 33 候选</div></div><span class="badge">6 条</span></div>
+              </div>
+            </div>
+            <div class="panel"><div class="panel-head"><span class="panel-title">成片尺寸</span></div>
+              <div class="panel-body"><div class="ratio-cards">
+                <button type="button" class="ratio-card on"><span class="rc-top"><span class="rc-glyph"></span><b>9:16</b><span class="rc-check">✓</span></span><span class="rc-sub">竖屏</span></button>
+                <button type="button" class="ratio-card"><span class="rc-top"><span class="rc-glyph"></span><b>16:9</b></span><span class="rc-sub">横屏</span></button>
+                <button type="button" class="ratio-card"><span class="rc-top"><span class="rc-glyph"></span><b>1:1</b></span><span class="rc-sub">方图</span></button>
+              </div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="mk-scrim" id="scrim"></div>
+<div class="mk-drawer mk-enter" id="drawer"></div>
+
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script src="pack.js"></script>
+<script>
+  document.getElementById('rail').innerHTML = M.rail('task');
+  var q = new URLSearchParams(location.search);
+    PACK.mount({ root: document.getElementById('drawer'), mode: 'C',
+    section: q.get('sec') || 'audio', scope: q.get('scope') || 'global' });
+  M.initAll(document);
+  M.chrome({
+    label: '04 · 输出与包装 · C 全屏抽屉',
+    actions: [
+      { text: '音频', radio: true, on: true, fn: function () { PACK_API.setSection('audio'); } },
+      { text: '画面', radio: true, fn: function () { PACK_API.setSection('visual'); } },
+      { text: '字幕', radio: true, fn: function () { PACK_API.setSection('subtitle'); } },
+      { text: '包装', radio: true, fn: function () { PACK_API.setSection('package'); } },
+      { text: '收起抽屉', fn: function () { toggleDrawer(); } }
+    ]
+  });
+  function toggleDrawer() {
+    var d = document.getElementById('drawer');
+    var s = document.getElementById('scrim');
+    var hid = d.style.display === 'none';
+    d.style.display = hid ? '' : 'none';
+    s.style.display = hid ? '' : 'none';
+  }
+</script>
+</body>
+</html>

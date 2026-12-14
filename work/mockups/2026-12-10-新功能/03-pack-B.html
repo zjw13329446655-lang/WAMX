@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>03 · 输出与包装 · B 全宽页 — WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body>
+<div class="app-shell mk-nopanel" id="shell">
+  <nav class="rail" id="rail"></nav>
+  <div class="main-col">
+    <section class="page" data-page="task" aria-label="输出与包装" style="padding-top:var(--s-2)">
+      <div class="content-sheet">
+        <div class="mk-pack" id="pack"></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script src="pack.js"></script>
+<script>
+  document.getElementById('rail').innerHTML = M.rail('task');
+  var q = new URLSearchParams(location.search);
+    PACK.mount({ root: document.getElementById('pack'), mode: 'B',
+    section: q.get('sec') || 'audio', scope: q.get('scope') || 'global' });
+  M.initAll(document);
+  M.chrome({
+    label: '03 · 输出与包装 · B 全宽页',
+    actions: [
+      { text: '音频', radio: true, on: true, fn: function () { PACK_API.setSection('audio'); } },
+      { text: '画面', radio: true, fn: function () { PACK_API.setSection('visual'); } },
+      { text: '字幕', radio: true, fn: function () { PACK_API.setSection('subtitle'); } },
+      { text: '规格', radio: true, fn: function () { PACK_API.setSection('spec'); } },
+      { text: '包装', radio: true, fn: function () { PACK_API.setSection('package'); } }
+    ]
+  });
+</script>
+</body>
+</html>

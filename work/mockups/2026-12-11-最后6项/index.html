@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WAMX · 6 项 UI 待定 · 样张与决策建议（2026-12-11）</title>
+<style>
+  body { margin:0; padding:32px 40px 64px; background:#eef0f2; color:#1d1d1f;
+         font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:40px 0 6px; padding-top:18px; border-top:2px solid #d8dade; }
+  h3 { font-size:15px; margin:20px 0 6px; }
+  p.note { color:#6e6e73; margin:0 0 12px; max-width:1100px; }
+  table { border-collapse:collapse; background:#fff; border-radius:10px; overflow:hidden; margin:0 0 14px; width:100%; }
+  th,td { padding:7px 12px; border-bottom:1px solid rgba(0,0,0,.08); text-align:left; font-size:13px; vertical-align:top; }
+  th { background:rgba(0,0,0,.04); font-weight:600; white-space:nowrap; }
+  code { background:rgba(0,0,0,.05); border-radius:4px; padding:1px 5px; font-size:12px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; background:#1d1d1f; color:#fff; margin-left:6px; vertical-align:2px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:18px; margin:10px 0 8px; }
+  figure { margin:0; }
+  img { width:100%; display:block; border-radius:12px; box-shadow:0 10px 28px rgba(0,0,0,.12); border:1px solid rgba(0,0,0,.05); background:#fff; }
+  figcaption { color:#6e6e73; font-size:12px; margin-top:6px; }
+  .rec { background:#1d1d1f; color:#f5f5f7; padding:10px 14px; border-radius:10px; margin:0 0 14px; font-size:13px; }
+  .rec b { color:#DDFC8E; }
+  .warn { background:#fff; border-left:3px solid #1d1d1f; padding:8px 14px; border-radius:0 8px 8px 0; margin:0 0 14px; font-size:13px; }
+  ul { max-width:1100px; }
+</style>
+</head>
+<body>
+
+<h1>6 项 UI 待定 · 样张与决策建议 <span class="tag">待拍板 · 2026-12-11</span></h1>
+<p class="note">基线 **v4.75 ↔ tokens v9.1**。本页只收集样张与建议：全部截图都是「只读打开真实页面 + 注入样式/DOM」得到，<b>生产代码未改</b>。</p>
+<p class="note">样张目录 <code>work/mockups/2026-12-11-最后6项/</code>（<code>shots/</code> 共 79 张 + 各项 <code>notes-*.md</code> + 可复跑脚本 <code>make_1_6.py</code> / <code>make_2_3_4.py</code> / <code>make_5.py</code>）。截图里深色底条 / 红框是**说明标注**，不是 UI。</p>
+
+<h2>一页决策表（建议，待产品拍板）</h2>
+<table>
+  <tr><th>#</th><th>项目</th><th>建议</th><th>理由摘要</th><th>动 tokens</th><th>动旧断言</th></tr>
+  <tr><td>1</td><td>抽屉控件统一档位卡</td><td><b>C 规则化</b>（可选 C+ 一行宽度对齐）</td><td>现状已符合「有数值强度→档位卡、纯枚举→seg」；零成本、零断言；A 要把封面两项枚举抬成 215 宽大卡，且「全部」还要动音频/字幕 8 组 seg</td><td>否</td><td>否</td></tr>
+  <tr><td>2</td><td>镜像「约半数 / 全部」档位</td><td><b>A 档位卡</b>（开=约半数，点全部=全镜像）</td><td>与效果三行同款、不增高；旧值 <code>true</code> 兼容为约半数；后端须显式判断 <code>"all"</code></td><td>否</td><td>s3 <code>.fx-level</code> 9→11、v468 镜像 title</td></tr>
+  <tr><td>3</td><td>1201–1400 换片方式三卡 121 宽</td><td><b>D 保持现状 + 补 title</b>（A 备选，须与项 4 联动）</td><td>真正丢的是辅助说明；A 单列卡 +55px 会加重首屏；B 把 1300 档改成单列、队列掉出首屏，不推荐</td><td>否</td><td>D 无；A 动 s3 布局断言</td></tr>
+  <tr><td>4</td><td>第一步滚动</td><td><b>C 框架列表限高 2 行 + 可发现性提示</b>（要零滚动用 C 极简 1 行）</td><td>根因是框架列表无上限（+68px/框架）；真实库 6 框架 = 343px ≈ 0.45 屏，成片尺寸整块在首屏外；B 只省 18px 不解决</td><td>否</td><td>新增限高断言</td></tr>
+  <tr><td>5</td><td>音乐库行内试听登记组件</td><td><b>A 轻登记 <code>music-row</code></b> + 顺手修 3 处规格债（ARIA / 4.37 对比度 / reduced-motion）</td><td>0 新 token、0 布局变更、现有断言 0 破；不登记则已存在的无障碍与对比度缺陷无人负责</td><td>否</td><td>否（补 3 条新断言）</td></tr>
+  <tr><td>6</td><td>效果面板「全部关闭」+ 数值无障碍</td><td><b>C = 「全部关闭」按钮 + 档位数值 aria</b>（视觉零变化）</td><td>旧断言零改；B 把 v4.68 删掉的数值小字加回来，口径冲突且挤窄档位卡</td><td>否</td><td>否（补新断言）</td></tr>
+</table>
+
+<div class="warn">
+  <b>拍板前先看三个「简报与实测不一致」：</b>① 项 1 的「片尾时长=三档按钮」不准确——v4.63 起片尾时长与 BGM 音量**已经是档位卡**（只是组宽 300/卡 96），真正同屏混用的只有「填充/封面」两组 seg；② 项 3 实测是 <b>121.3px 宽 + 说明被 2 行截断（每张丢一半文案）</b>，不是「折 5–6 行」；③ 项 4 的「0.1 屏」只在 2 框架或 1366×700 窗口成立，真实库 6 个框架时是 <b>343px ≈ 0.45 屏</b>（成片尺寸整块在首屏外）。详见各项。
+</div>
+
+<!-- ============ 项 1 ============ -->
+<h2>项 1 · 抽屉控件是否统一成档位卡 <span class="tag">建议 C</span></h2>
+<h3>现状</h3>
+<ul>
+  <li>画面区：效果四行是 <b>档位卡</b>（卡 148×36、组 456）；<b>填充=seg</b>（组 200）、<b>封面=seg</b>（组 135）。</li>
+  <li>包装区「片尾 CTA 时长」与音频「BGM 音量」<b>已经是档位卡</b>（<code>.fx-levels.pd-levels</code>，卡 96×36、组宽上限 300）。</li>
+  <li>音频/字幕里还有 8 组纯枚举 seg（应用范围、选曲方式、遮挡样式、字号、位置、背景条等）。</li>
+</ul>
+<h3>问题</h3>
+<p class="note">画面区一屏内并存「档位卡（白卡+淡底+勾选圈）」与「seg（灰轨道+黑胶囊）」两种选中语言，seg 的黑色选中胶囊视觉重量反而更重；另外跨分区档位卡组宽不一致（456 vs 300，右缘差 136px）。但语义分工其实清晰：<b>有顺序的强度/数值 → 档位卡；并列枚举 → seg</b>，缺的是把规则写进 DESIGN。</p>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>实测</th></tr>
+  <tr><td><b>A 全部档位卡</b></td><td>填充/封面也换同款档位卡，片尾卡组撑到与效果同宽</td><td>填充 141×3、封面 215×2，右缘与效果卡组对齐 835；无横向滚动；但把 2 项枚举抬成 215 宽大卡，「全部」还要再动音频/字幕 8 组 seg</td></tr>
+  <tr><td><b>B 全部退回 seg</b></td><td>效果四行/片尾/音量全改 26 高 seg</td><td>与 v4.59「控件太小要抬到系统档」的立项原因相反，s3/s4s5 断言全改</td></tr>
+  <tr><td><b>C 规则化（推荐）</b></td><td>生产零改动，只在 DESIGN Components 补一条规则；可选 C+ 一行 CSS 把 <code>.pd-levels</code> 组宽 300→436 对齐效果</td><td>零断言改动；C+ 也不影响 s3/s4s5 的计数与文案断言</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/1a-now-visual-1366-light.png" loading="lazy"><figcaption>1a 现状 · 画面区（效果档位卡 + 填充/封面 seg）</figcaption></figure>
+  <figure><img src="shots/1c-A-visual-1366-light.png" loading="lazy"><figcaption>1c A 方案 · 填充/封面改成档位卡</figcaption></figure>
+</div>
+<figure><img src="shots/1d-A-package-1366-light.png" loading="lazy" style="max-width:1000px"><figcaption>1d A / C+ · 包装区片尾卡组 300→436（卡 96→141，右缘与效果卡组对齐）</figcaption></figure>
+<div class="rec"><b>建议选 C（+ 可选 C+）</b>：现状已符合「强度→档位卡、枚举→seg」分工，零成本、零断言；C+ 一行 CSS 消除跨分区卡宽差。若产品更在意「同屏视觉重量一致」再选 A，但须一起拍「封面变 215 大卡」和「全部落地再动 8 组 seg」。B 不建议。</div>
+<p class="note">影响：C 只动 DESIGN 文档 + 可选 1 行 CSS（tokens 无新增）；A 动画面区 2 组 seg→档位卡，影响 <code>verify_v463_s3_ui.py</code> 约 3 处断言（seg 计数、<code>.fx-level</code> 计数、第 N 秒选择器）。</p>
+
+<!-- ============ 项 2 ============ -->
+<h2>项 2 · 镜像加「约半数 / 全部」档位 <span class="tag">建议 A</span></h2>
+<h3>现状</h3>
+<p class="note">镜像行只有开关（<b>右侧 456px 全空</b>），「约半数」只写在 <code>title</code> 里，界面上完全看不到；后端 <code>if vary.get("mirror") and rng.random() &lt; 0.5</code> = 随机约一半镜像。</p>
+<h3>问题</h3>
+<p class="note">①与效果另三行「开关+档位卡」形态不一致；②用户不知道开镜像后是「约一半」还是「全部」，也无法选「全部镜像」；③概率信息只在 title，键盘/触屏拿不到；④后端语义要扩展且必须兼容旧值 <code>true</code>（旧任务重跑不能变结果）。</p>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>实测</th></tr>
+  <tr><td><b>A 档位卡（推荐）</b></td><td>镜像行补两张同款档位卡「约半数 / 全部」，开=约半数高亮，点「全部」=全镜像</td><td>两卡 225×36（备选限宽 300→147×36）；分区高 425.2 不变，不加抽屉高度</td></tr>
+  <tr><td>B 保持现状只改文案</td><td>把「约半数」写成可见括号说明</td><td>解决不了「想选全部」，且回退 v4.68「去说明小字」口径</td></tr>
+  <tr><td>C 三态 seg</td><td>去掉开关，改「关/约半数/全部」seg</td><td>seg 176×34；但反而与另三行形态不一致，并丢「一键关」</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/2-0-current-1366-light.png" loading="lazy"><figcaption>2-0 现状（红框为镜像行，右侧 456px 空置）</figcaption></figure>
+  <figure><img src="shots/2-a-half-1366-light.png" loading="lazy"><figcaption>2-a A 方案 · 开=约半数高亮</figcaption></figure>
+</div>
+<div class="rec"><b>建议选 A</b>：同款档位卡、不增高、保留开关快速关闭；旧值 <code>true</code> 兼容为约半数。实现注意：后端必须显式判断 <code>mirror == "all"</code>（<code>"all"</code> 是非空字符串，现有 <code>if vary.get("mirror")</code> 会把它当真值、导致选「全部」仍只镜像一半）。建议两卡用窄版 147（与三卡节奏一致），关闭时记住上次档位。</div>
+<p class="note">影响：动 <code>index.html</code>/<code>app.js</code>/<code>tasks.py</code>；s3 的 <code>.fx-level</code> 计数 9→11 与 payload 断言、v468 镜像 title 断言要改；tokens 无新增。</p>
+
+<!-- ============ 项 3 ============ -->
+<h2>项 3 · 1201–1400 换片方式三卡 121 宽 <span class="tag">建议 D（A 备选）</span></h2>
+<h3>现状（1300×768 实测，1366 同值）</h3>
+<p class="note">配置列 430 → <code>.swap-cards</code> 380 → 三卡 <b>各 121.3×117.8</b>；说明宽 95.3、11px，<b>完整需 4 行 66px，被 <code>line-clamp:2</code> 截成 2 行 33px</b>——三张卡每张都丢约一半文案（最长的「轮换」丢「…循环分配，产出自然差异化」）。1024 三卡 194.7 仍轻微截断。</p>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>实测代价</th></tr>
+  <tr><td>A 单列横排卡</td><td>三卡改三行：勾选+图标标题+一行完整说明+右侧示意图</td><td>卡 380×52.3、说明完整；换片面板 212.8→267.9（+55.1），config 溢出 3→58px（加重项 4）</td></tr>
+  <tr><td>B 断点 1200→1400</td><td>1201–1400 改用单列</td><td>1300 下三卡 284 宽、说明完整；但<b>队列面板从 y79 掉到 y696（首屏外）</b>，且 1300 是笔记本最常见窗口，与 v4.51 决策相反</td></tr>
+  <tr><td>C 三卡改 seg+图例</td><td>最省空间</td><td>面板约省 90px，但丢图标/示意图，信息损失大</td></tr>
+  <tr><td><b>D 保持现状 + 补 title</b></td><td>布局不动，完整说明进每张卡 title</td><td>0 token、0 结构、0 断言；说明仍截断但悬停可读</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/3-0-current-1300-light-clip.png" loading="lazy"><figcaption>3-0 现状 · 三卡 121 宽、说明被截 2 行</figcaption></figure>
+  <figure><img src="shots/3-a-1300-light-clip.png" loading="lazy"><figcaption>3-a A 方案 · 单列横排卡（说明完整，+55px 高）</figcaption></figure>
+</div>
+<div class="rec"><b>建议默认 D</b>（保持现状、只把完整说明补进 <code>title</code>）：121 宽真正丢的是辅助说明，标题+示意图已够表达三种方式；A 的 +55px 与项 4 首屏诉求正面冲突。若产品坚持「一眼读完说明」再选 A，但必须与项 4 一起算账（选 C 限高才吸收得了 +55px）。<b>B 不推荐</b>。</div>
+
+<!-- ============ 项 4 ============ -->
+<h2>项 4 · 第一步是否接受约 0.1 屏滚动 <span class="tag">建议 C</span></h2>
+<h3>现状（1366×768 实测，滚动量随框架数线性增长）</h3>
+<table>
+  <tr><th>框架数</th><th>内容高 / 可视高</th><th>溢出</th><th>首屏能看到</th></tr>
+  <tr><td>1 个</td><td>601 / 598</td><td><b>3px</b>（0.4%）</td><td>成片尺寸完整</td></tr>
+  <tr><td>2 个</td><td>669 / 598</td><td><b>71px ≈ 0.09 屏</b>（＝简报说的「约 0.1 屏」）</td><td>成片尺寸只露标题</td></tr>
+  <tr><td>6 个（真实库当前）</td><td>941 / 598</td><td><b>343px ≈ 0.45 屏</b></td><td>换片方式露一半，成片尺寸整块在首屏外（y=873）</td></tr>
+  <tr><td>1366×700 窗口 + 1 框架</td><td>601 / 530</td><td>71px</td><td>Mac 客户端窗口高度下的「0.1 屏」</td></tr>
+</table>
+<p class="note">根因不是比例卡高 53px，而是<b>框架列表无上限（每多 1 个框架 +68px）</b>；v4.67 删掉页头摘要条后 1366×768+1 框架只剩 3px。即使清理掉真实库 3 个空框架仍 3 个=139px（0.18 屏），数据清理不是解法。</p>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>实测</th></tr>
+  <tr><td>A 接受现状</td><td>不动布局</td><td>真实 6 框架 343px（0.45 屏）实质缺陷；框架越多越差</td></tr>
+  <tr><td>B 比例卡改一行 seg</td><td>零滚动方向</td><td>面板 146.4→129；1 框架溢出 3→<b>0</b>，但 2 框架仍 53、6 框架仍 325——<b>只省 18px</b>，还推翻 v4.43 已拍板比例卡</td></tr>
+  <tr><td><b>C 框架列表限高 2 行</b></td><td>列表内部滚动，比例卡保留</td><td>6 框架 343→<b>71px</b>，此后与框架数解耦；<b>C 极简（限高 1 行）→ 3px ≈ 零滚动</b>；C+B → 53px</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/4-0-current-1366-light-6fw.png" loading="lazy"><figcaption>4-0 现状 · 真实库 6 框架：343px ≈ 0.45 屏（红框 = 成片尺寸在首屏外）</figcaption></figure>
+  <figure><img src="shots/4-c-1366-light-6fw.png" loading="lazy"><figcaption>4-c C 方案 · 框架列表限高 2 行：343→71px（红框 = 限高列表）</figcaption></figure>
+</div>
+<figure><img src="shots/4-c-min-1366-light-6fw.png" loading="lazy" style="max-width:1000px"><figcaption>4-c-min C 极简 · 限高 1 行：343→3px ≈ 零滚动，首屏三块全见</figcaption></figure>
+<div class="rec"><b>建议选 C（限高 2 行）+ 可发现性提示</b>（列表底部渐隐或「共 N 个」计数），它打到根因、让第一步高度与框架数解耦；若产品必须「打开就能看完」→ C 极简（限高 1 行，列表一次只露 1 个）。A 不建议作为唯一动作（真实 6 框架 0.45 屏）；B 单独做没有意义。与项 3 联动：若项 3 选 A（+55px），本项各方案数字全部 +55px，届时优先 C 极简 / C+B。</div>
+
+<!-- ============ 项 5 ============ -->
+<h2>项 5 · 音乐库行内试听是否登记组件 <span class="tag">建议 A</span></h2>
+<h3>现状（实测）</h3>
+<p class="note">行 984×54.8（内容 36.8 + padding 9）；34×34 试听圆钮（1px <code>--line-2</code> 描边）；播放中圆钮反黑 + 行底 <b>2px</b> 进度条（轨道 <code>--line-1</code>/进度 <code>--text-1</code>）+ 文案「正在试听 0:42 / 2:31 · 0.1 MB」（m:ss 不补零）；多选 22×22 勾选圈。行级 5 态（默认/悬停/焦点/播放中/多选）+ 页面级三态（空/加载骨架/错误横幅）；试听失败走黑卡回执，无行级错误态。目前只在 DESIGN v4.63 一段描述里，<b>不是 Components 组件登记</b>。</p>
+<h3>问题（3 个已存在的规格债）</h3>
+<ul>
+  <li><b>ARIA 宿主错误</b>：行是 <code>tabindex=0</code> 的 generic div，<code>aria-label</code>/<code>aria-pressed</code> 无宿主 role → 无障碍树里行不出现、多选选中态不可辨；进度条 <code>aria-hidden</code> 无 progressbar 语义（已用 aria_snapshot 实测）。</li>
+  <li><b>淡底文字对比度 4.37:1</b>：浅色悬停/播放中/多选行的 11px 副标 + 12px 时长用 <code>--text-2</code> 在 <code>--accent-bg</code> 上实测 4.37 &lt; 4.5，违反 DESIGN v4.44「淡底文字一律 --text-1」；改后 14.52。</li>
+  <li><b>reduced-motion 残留</b>：全局兜底把过渡降到 0.01ms，但 <code>.music-play:hover scale(1.04)</code> 在 reduce 下仍瞬间位移 → 应 <code>transform:none</code>。</li>
+</ul>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>成本 / 影响</th></tr>
+  <tr><td><b>A 登记为组件 <code>music-row</code>（推荐）</b></td><td>DESIGN Components 写规格（结构/5 态/页面级归属/文案/键盘/ARIA/reduced-motion/颜色白名单），同时修 3 处规格债</td><td>0 新 token、0 布局变更、现有断言 0 破；≈1 人日；浅色淡底副标变墨、reduce 不再缩放（仅这两处可见变化）</td></tr>
+  <tr><td>B 不登记</td><td>保持局部实现</td><td>0 成本，但 3 处债继续挂着（尤其 4.37 是已登记规则违反，至少要登记已知债并单开小修）</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/5c-playing-1366-light.png" loading="lazy"><figcaption>5c 播放中（真实 audio 播放，seek 到 0:42）：反黑圆钮 + 行底 2px 进度 + 文案</figcaption></figure>
+  <figure><img src="shots/5j-row-states-matrix-1366-light.png" loading="lazy"><figcaption>5j 状态矩阵（默认 / 悬停 / 焦点 / 播放中 / 多选）</figcaption></figure>
+</div>
+<div class="rec"><b>建议选 A（轻登记 + 修 3 处规格债）</b>：0 新 token、0 布局变更、现有断言 0 破；不登记则行内试听的无障碍与对比度缺陷无人负责。若选 B，至少把 4.37 与 ARIA 登记进「已知债」并单开小修。</div>
+<p class="note">规格草稿（可直接摘进 DESIGN v4.76）：见 <code>notes-5.md</code> §7（含 5 态矩阵、键盘、ARIA 补漏、reduced-motion、颜色白名单、Do/Don't）。</p>
+
+<!-- ============ 项 6 ============ -->
+<h2>项 6 · 效果面板「全部关闭」+ 数值无障碍 <span class="tag">建议 C</span></h2>
+<h3>现状</h3>
+<p class="note">四个效果要逐个开关才能清空（易漏）；范围数值只在 <code>title</code>（触屏/键盘/读屏拿不到）；点档位即开启，容易叠着开。</p>
+<h3>可选方案</h3>
+<table>
+  <tr><th>方案</th><th>一句话</th><th>实测 / 代价</th></tr>
+  <tr><td><b>A 标题右侧「全部关闭」</b></td><td><code>.btn-sm.btn-ghost</code> 放「效果 + 状态词」右侧，点击四开关全关；全关后禁用不隐藏</td><td>深色/1024 均不换行；按钮 28 高会让标题行 +6px（可压 24 高或 margin 补偿）</td></tr>
+  <tr><td>B 重置 + 数值可见小字</td><td>加重置，把数值小字加回行尾</td><td><b>不推荐</b>：与 v4.68「小字已删」口径冲突；实测小字挤窄档位卡、勾选圈压字</td></tr>
+  <tr><td><b>C = A + 数值 aria</b></td><td>A 的全部关闭 + 给 9 个档位按钮/镜像开关补 <code>aria-label</code>（视觉零变化）</td><td>旧断言零改动（v468 只查 title 与音频 head 文本），只补新断言</td></tr>
+</table>
+<div class="grid">
+  <figure><img src="shots/6a-now-fx-1366-light.png" loading="lazy"><figcaption>6a 现状 · 效果面板（无快捷，数值只在 title）</figcaption></figure>
+  <figure><img src="shots/6b-A-btn-1366-light.png" loading="lazy"><figcaption>6b A/C · 「全部关闭」按钮位置（四效果开启）</figcaption></figure>
+</div>
+<figure><img src="shots/6c-A-allclosed-1366-light.png" loading="lazy" style="max-width:1000px"><figcaption>6c A/C · 全部关闭后（四开关关、档位灰、按钮 40% 禁用、状态词回「默认」）</figcaption></figure>
+<div class="rec"><b>建议选 C</b>（= A 的「全部关闭」+ 档位数值 aria，视觉零变化）：一次解决「无快捷」与「数值不可感知」，旧断言零改、只补新断言；按钮用与摘要卡「全部恢复默认」同款 ghost 小按钮，全关后禁用而非隐藏（布局不跳）。B 不推荐。</div>
+
+<!-- ============ 项 7 ============ -->
+<h2>项 7 · 相邻两项小项（可一起拍，未出样张）</h2>
+<table>
+  <tr><th>项目</th><th>建议</th><th>理由</th></tr>
+  <tr><td>页头加可见「直接出片」次要按钮</td><td>可做（低成本）</td><td>现在只有 <code>Ctrl/⌘+Enter</code>，可发现性差；建议排在页头「下一步：输出与包装」旁、ghost 次按钮，不抢主按钮重量。需注意 1366 页头工具行宽度（已有 5-6 个浮片，需重出布局样张后再定）。</td></tr>
+  <tr><td>音乐库批量「移除标签」</td><td>可做（低成本）</td><td>现在打标签是追加语义，没有移除；在批量条加「移除标签」动作（与「打标签」并列）即可，后端 <code>PATCH music tag_ids</code> 已支持覆盖语义。</td></tr>
+</table>
+
+<h2>拍板顺序建议与联动</h2>
+<ul>
+  <li><b>项 1 / 2 / 6 一起拍</b>（都在抽屉「画面」区，同一控件语义问题）；项 2 选 A 会让镜像行自然变成档位卡，与项 1 的规则一致。</li>
+  <li><b>项 3 / 4 一起拍</b>（布局联动：项 3 选 A 的 +55px 必须由项 4 的 C 吸收）。</li>
+  <li><b>项 5 独立</b>，可先落（修 3 处规格债与组件登记）。</li>
+  <li>6 项全部 <b>不动 tokens</b>（仍 v9.1）；落地时 DESIGN 升 v4.76 ↔ tokens v9.1，按改动面走标准档回归。</li>
+</ul>
+
+<h2>文件与复现</h2>
+<p class="note">样张目录 <code>work/mockups/2026-12-11-最后6项/</code>：<code>shots/</code>（79 张截图，命名见各 notes 索引）、<code>notes-1.md</code>…<code>notes-6.md</code>（每项现状/问题/方案/影响/截图/建议）、可复跑脚本 <code>make_1_6.py</code> / <code>make_2_3_4.py</code> / <code>make_5.py</code>（各自起临时实例，不碰真实库与 8765）。</p>
+<p class="note">全部截图来自真实页面（临时实例 + 种子库），只读 + 注入，<b>生产代码零改动</b>。标注（深色底条 / 红框）为说明元素，不属于 UI。</p>
+
+</body>
+</html>

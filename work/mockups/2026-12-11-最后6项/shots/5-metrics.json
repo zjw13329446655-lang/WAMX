@@ -1,0 +1,471 @@
+{
+  "row-light-1366": {
+    "listRole": null,
+    "rowRole": null,
+    "rowTabindex": "0",
+    "rowAriaLabel": "音乐：轻快节奏",
+    "rowAriaPressed": null,
+    "rowHeight": 54.8,
+    "rowPadding": "9px 10px",
+    "rowGap": "12px",
+    "rowRadius": "14px",
+    "rowBg": "rgba(0, 0, 0, 0)",
+    "rowBgImage": "none",
+    "mainBox": [
+      782.9,
+      36.8
+    ],
+    "playBox": [
+      34,
+      34
+    ],
+    "playRadius": "50%",
+    "playBorder": "1px rgba(0, 0, 0, 0.18)",
+    "playBg": "rgb(255, 255, 255)",
+    "playColor": "rgb(29, 29, 31)",
+    "playTabindex": null,
+    "playAria": "试听",
+    "nameFont": [
+      "13px",
+      "500",
+      "rgb(29, 29, 31)"
+    ],
+    "nameLine": "20.8px",
+    "subFont": [
+      "11px",
+      "normal",
+      "rgb(110, 110, 115)",
+      "2px",
+      "tabular-nums"
+    ],
+    "durFont": [
+      "12px",
+      "rgb(110, 110, 115)",
+      23.1
+    ],
+    "badge": [
+      "11px",
+      "22px",
+      "999px",
+      "rgba(0, 0, 0, 0)",
+      "rgb(29, 29, 31)"
+    ],
+    "moreBox": [
+      30,
+      30
+    ],
+    "cols": "34px 782.922px 46px 23.0781px 30px",
+    "transition": "background 0.16s cubic-bezier(0.2, 0.6, 0.2, 1)"
+  },
+  "hover-light-1366": {
+    "bg": "rgba(0, 0, 0, 0.06)",
+    "radius": "14px"
+  },
+  "focus-light-1366": {
+    "reached": true,
+    "focus": {
+      "outline": "2px solid rgba(0, 0, 0, 0.65)",
+      "offset": "-2px",
+      "matchesFocusVisible": true,
+      "ariaLabel": "音乐：轻快节奏",
+      "role": null
+    }
+  },
+  "playing-light-1366": {
+    "rowBg": "rgba(0, 0, 0, 0.06)",
+    "rowRadius": "14px",
+    "playBg": "rgb(29, 29, 31)",
+    "playColor": "rgb(255, 255, 255)",
+    "playBorder": "rgb(29, 29, 31)",
+    "subText": "正在试听 0:43 / 2:31 · 0.1 MB",
+    "subColor": "rgb(110, 110, 115)",
+    "barBox": [
+      964,
+      2
+    ],
+    "barCss": {
+      "h": "2px",
+      "left": "10px",
+      "right": "10px",
+      "bottom": "2px",
+      "bg": "rgba(0, 0, 0, 0.1)",
+      "radius": "1px"
+    },
+    "fillColor": "rgb(29, 29, 31)",
+    "fillTransition": "width 0.12s linear",
+    "fillPct": 28.2
+  },
+  "playing-audio-light-1366": {
+    "duration": 151,
+    "currentTime": 42.8,
+    "paused": false,
+    "err": null
+  },
+  "sel-light-1366": {
+    "rowBg": "rgba(0, 0, 0, 0.06)",
+    "rowOutline": "1px solid rgb(29, 29, 31)",
+    "rowOutlineOffset": "-1px",
+    "ariaPressed": "true",
+    "rowRole": null,
+    "checkBox": [
+      22,
+      22
+    ],
+    "checkBorder": "1px rgb(29, 29, 31)",
+    "checkBg": "rgb(29, 29, 31)",
+    "checkSvgOpacity": "1",
+    "barText": "已选 2 / 4 | 全选 | 打标签 | 删除 | 取消",
+    "barRole": "toolbar",
+    "barBox": [
+      322,
+      46
+    ],
+    "barBg": "rgba(13, 13, 17, 0.92)",
+    "barRadius": "999px",
+    "playingCount": 0,
+    "playBtnCount": 0
+  },
+  "row-dark-1366": {
+    "listRole": null,
+    "rowRole": null,
+    "rowTabindex": "0",
+    "rowAriaLabel": "音乐：轻快节奏",
+    "rowAriaPressed": null,
+    "rowHeight": 54.8,
+    "rowPadding": "9px 10px",
+    "rowGap": "12px",
+    "rowRadius": "14px",
+    "rowBg": "rgba(0, 0, 0, 0)",
+    "rowBgImage": "none",
+    "mainBox": [
+      782.9,
+      36.8
+    ],
+    "playBox": [
+      34,
+      34
+    ],
+    "playRadius": "50%",
+    "playBorder": "1px rgba(255, 255, 255, 0.18)",
+    "playBg": "rgb(19, 19, 23)",
+    "playColor": "rgb(245, 245, 247)",
+    "playTabindex": null,
+    "playAria": "试听",
+    "nameFont": [
+      "13px",
+      "500",
+      "rgb(245, 245, 247)"
+    ],
+    "nameLine": "20.8px",
+    "subFont": [
+      "11px",
+      "normal",
+      "rgb(161, 161, 166)",
+      "2px",
+      "tabular-nums"
+    ],
+    "durFont": [
+      "12px",
+      "rgb(161, 161, 166)",
+      23.1
+    ],
+    "badge": [
+      "11px",
+      "22px",
+      "999px",
+      "rgba(0, 0, 0, 0)",
+      "rgb(245, 245, 247)"
+    ],
+    "moreBox": [
+      30,
+      30
+    ],
+    "cols": "34px 782.922px 46px 23.0781px 30px",
+    "transition": "background 0.16s cubic-bezier(0.2, 0.6, 0.2, 1)"
+  },
+  "hover-dark-1366": {
+    "bg": "rgba(255, 255, 255, 0.08)",
+    "radius": "14px"
+  },
+  "focus-dark-1366": {
+    "reached": true,
+    "focus": {
+      "outline": "2px solid rgba(255, 255, 255, 0.65)",
+      "offset": "-2px",
+      "matchesFocusVisible": true,
+      "ariaLabel": "音乐：轻快节奏",
+      "role": null
+    }
+  },
+  "playing-dark-1366": {
+    "rowBg": "rgba(255, 255, 255, 0.08)",
+    "rowRadius": "14px",
+    "playBg": "rgb(245, 245, 247)",
+    "playColor": "rgb(29, 29, 31)",
+    "playBorder": "rgb(245, 245, 247)",
+    "subText": "正在试听 0:43 / 2:31 · 0.1 MB",
+    "subColor": "rgb(161, 161, 166)",
+    "barBox": [
+      964,
+      2
+    ],
+    "barCss": {
+      "h": "2px",
+      "left": "10px",
+      "right": "10px",
+      "bottom": "2px",
+      "bg": "rgba(255, 255, 255, 0.1)",
+      "radius": "1px"
+    },
+    "fillColor": "rgb(245, 245, 247)",
+    "fillTransition": "width 0.12s linear",
+    "fillPct": 28.1
+  },
+  "playing-audio-dark-1366": {
+    "duration": 151,
+    "currentTime": 42.8,
+    "paused": false,
+    "err": null
+  },
+  "sel-dark-1366": {
+    "rowBg": "rgba(255, 255, 255, 0.08)",
+    "rowOutline": "1px solid rgb(245, 245, 247)",
+    "rowOutlineOffset": "-1px",
+    "ariaPressed": "true",
+    "rowRole": null,
+    "checkBox": [
+      22,
+      22
+    ],
+    "checkBorder": "1px rgb(245, 245, 247)",
+    "checkBg": "rgb(245, 245, 247)",
+    "checkSvgOpacity": "1",
+    "barText": "已选 2 / 4 | 全选 | 打标签 | 删除 | 取消",
+    "barRole": "toolbar",
+    "barBox": [
+      322,
+      46
+    ],
+    "barBg": "rgba(13, 13, 17, 0.92)",
+    "barRadius": "999px",
+    "playingCount": 0,
+    "playBtnCount": 0
+  },
+  "row-light-1024": {
+    "listRole": null,
+    "rowRole": null,
+    "rowTabindex": "0",
+    "rowAriaLabel": "音乐：轻快节奏",
+    "rowAriaPressed": null,
+    "rowHeight": 54.8,
+    "rowPadding": "9px 10px",
+    "rowGap": "12px",
+    "rowRadius": "14px",
+    "rowBg": "rgba(0, 0, 0, 0)",
+    "rowBgImage": "none",
+    "mainBox": [
+      484,
+      36.8
+    ],
+    "playBox": [
+      34,
+      34
+    ],
+    "playRadius": "50%",
+    "playBorder": "1px rgba(0, 0, 0, 0.18)",
+    "playBg": "rgb(255, 255, 255)",
+    "playColor": "rgb(29, 29, 31)",
+    "playTabindex": null,
+    "playAria": "试听",
+    "nameFont": [
+      "13px",
+      "500",
+      "rgb(29, 29, 31)"
+    ],
+    "nameLine": "20.8px",
+    "subFont": [
+      "11px",
+      "normal",
+      "rgb(110, 110, 115)",
+      "2px",
+      "tabular-nums"
+    ],
+    "durFont": [
+      "12px",
+      "rgb(110, 110, 115)",
+      0
+    ],
+    "badge": [
+      "11px",
+      "22px",
+      "999px",
+      "rgba(0, 0, 0, 0)",
+      "rgb(29, 29, 31)"
+    ],
+    "moreBox": [
+      30,
+      30
+    ],
+    "cols": "34px 484px 46px 30px",
+    "transition": "background 0.16s cubic-bezier(0.2, 0.6, 0.2, 1)"
+  },
+  "hover-light-1024": {
+    "bg": "rgba(0, 0, 0, 0.06)",
+    "radius": "14px"
+  },
+  "focus-light-1024": {
+    "reached": true,
+    "focus": {
+      "outline": "2px solid rgba(0, 0, 0, 0.65)",
+      "offset": "-2px",
+      "matchesFocusVisible": true,
+      "ariaLabel": "音乐：轻快节奏",
+      "role": null
+    }
+  },
+  "playing-light-1024": {
+    "rowBg": "rgba(0, 0, 0, 0.06)",
+    "rowRadius": "14px",
+    "playBg": "rgb(29, 29, 31)",
+    "playColor": "rgb(255, 255, 255)",
+    "playBorder": "rgb(29, 29, 31)",
+    "subText": "正在试听 0:42 / 2:31 · 0.1 MB",
+    "subColor": "rgb(110, 110, 115)",
+    "barBox": [
+      630,
+      2
+    ],
+    "barCss": {
+      "h": "2px",
+      "left": "10px",
+      "right": "10px",
+      "bottom": "2px",
+      "bg": "rgba(0, 0, 0, 0.1)",
+      "radius": "1px"
+    },
+    "fillColor": "rgb(29, 29, 31)",
+    "fillTransition": "width 0.12s linear",
+    "fillPct": 28.1
+  },
+  "playing-audio-light-1024": {
+    "duration": 151,
+    "currentTime": 42.7,
+    "paused": false,
+    "err": null
+  },
+  "loading": {
+    "skeleton": {
+      "rows": 3,
+      "ariaBusy": "true",
+      "ariaLabel": "正在加载音乐",
+      "rowH": "54px"
+    },
+    "error": null,
+    "receipt": null
+  },
+  "error": {
+    "skeleton": null,
+    "error": {
+      "role": "alert",
+      "text": "音乐库加载失败：数据库被占用，音乐库读取超时 | 重试"
+    },
+    "receipt": null
+  },
+  "audition-error": {
+    "skeleton": null,
+    "error": null,
+    "receipt": "这首音乐无法试听，文件可能已损坏"
+  },
+  "contrast": {
+    "default": {
+      "bg": [
+        253,
+        253,
+        254
+      ],
+      "size": [
+        1968,
+        110
+      ],
+      "text-2 #6E6E73": 4.99,
+      "text-1 #1D1D1F": 16.56
+    },
+    "hover": {
+      "bg": [
+        238,
+        238,
+        239
+      ],
+      "size": [
+        1968,
+        110
+      ],
+      "text-2 #6E6E73": 4.37,
+      "text-1 #1D1D1F": 14.52
+    },
+    "playing": {
+      "bg": [
+        238,
+        238,
+        239
+      ],
+      "size": [
+        1968,
+        114
+      ],
+      "text-2 #6E6E73": 4.37,
+      "text-1 #1D1D1F": 14.52
+    },
+    "sel": {
+      "bg": [
+        238,
+        238,
+        239
+      ],
+      "size": [
+        1968,
+        110
+      ],
+      "text-2 #6E6E73": 4.37,
+      "text-1 #1D1D1F": 14.52
+    }
+  },
+  "console-errors": [
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/8",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/11",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/9",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/10",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/12",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/7",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/3",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/2",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/5",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/6",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/1",
+    "[light/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/4",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/12",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/11",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/9",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/7",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/8",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/10",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/6",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/5",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/4",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/1",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/3",
+    "[dark/1366] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/2",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/12",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/11",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/10",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/7",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/8",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/6",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/9",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/5",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/4",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/3",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/2",
+    "[light/1024] error: Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:64202/api/thumb/1"
+  ]
+}

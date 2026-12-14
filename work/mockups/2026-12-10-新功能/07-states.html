@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>07 · 关键状态（空/加载/错误/禁用）— WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body class="mk-doc-shell">
+<div class="mk-doc">
+  <h1>关键状态</h1>
+  <p class="lead">空态 / 加载 / 错误 / 禁用 —— 状态不靠颜色，靠形态 + 文字/图标双编码；错误说「发生了什么 + 怎么办」，空态有且只有一个出口。</p>
+
+  <div class="mk-state-grid" style="margin-top:18px">
+    <div class="mk-state-card">
+      <header>音乐库 · 空态</header>
+      <div class="body" id="s-empty"></div>
+    </div>
+    <div class="mk-state-card">
+      <header>音乐库 · 加载</header>
+      <div class="body" id="s-loading"></div>
+    </div>
+    <div class="mk-state-card">
+      <header>音乐库 · 错误（重试）</header>
+      <div class="body" id="s-error"></div>
+    </div>
+    <div class="mk-state-card">
+      <header>BGM · 未选音乐（开关不可开）</header>
+      <div class="body" id="s-bgm"></div>
+    </div>
+    <div class="mk-state-card">
+      <header>字幕 · 生成中（可取消）</header>
+      <div class="body" id="s-asr"></div>
+    </div>
+    <div class="mk-state-card">
+      <header>摘要卡 · 全部默认</header>
+      <div class="body" id="s-sum"></div>
+    </div>
+  </div>
+  <p class="lead" style="margin-top:18px">返回 <a href="00-index.html">样张索引</a></p>
+</div>
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script>
+  var I = M.ICON;
+  document.getElementById('s-empty').innerHTML =
+    '<div class="empty" style="padding:18px 8px">' + I.music +
+    '<div class="t">还没有音乐</div>' +
+    '<div class="d">上传一段音乐当背景音，出片时与原声混音，不会盖掉口播。支持 mp3 / wav / m4a，单文件不超过 50MB。</div>' +
+    '<button type="button" class="btn btn-primary">上传音乐</button></div>';
+
+  var sk = '';
+  for (var i = 0; i < 3; i++) sk += '<div class="skeleton" style="height:46px;border-radius:12px;margin:8px 0"></div>';
+  document.getElementById('s-loading').innerHTML = sk;
+
+  document.getElementById('s-error').innerHTML =
+    '<div class="error-banner" role="alert">' + I.alert +
+    '<span><b>音乐库加载失败：</b>读取本地音乐目录失败，可能被其他程序占用。重试；仍失败请重启应用。</span></div>' +
+    '<div style="margin-top:10px"><button type="button" class="btn btn-sm btn-ghost">重试</button></div>';
+
+  document.getElementById('s-bgm').innerHTML =
+    '<div class="mk-field"><span class="lbl">BGM</span><div class="ctl">' +
+      '<label class="switch" style="opacity:.45"><input type="checkbox" disabled aria-label="BGM"/><span class="track"></span><span class="knob"></span></label>' +
+      '<span class="hint">先选一首音乐才能开启</span></div></div>' +
+    '<div class="mk-track-line in-ctl" style="margin-top:8px">' +
+      '<span class="ico">' + I.music + '</span>' +
+      '<span class="nm"><b>未选择音乐</b><span>从音乐库选一首，或先上传</span></span>' +
+      '<button type="button" class="btn btn-sm btn-primary">选择音乐</button></div>' +
+    '<div class="mk-levels" style="margin-top:10px" aria-disabled="true">' +
+      '<button type="button" class="mk-level dim" disabled>低</button>' +
+      '<button type="button" class="mk-level dim" disabled>中</button>' +
+      '<button type="button" class="mk-level dim" disabled>高</button></div>';
+
+  document.getElementById('s-asr').innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">' +
+      '<span class="badge">识别中</span><span style="font-size:12px;color:var(--text-1)">正在识别字幕 3 / 12 条素材</span></div>' +
+    '<div class="progress" style="width:100%"><div class="fill" style="width:25%"></div></div>' +
+    '<div style="display:flex;justify-content:space-between;margin-top:8px;font:11px var(--font-num);color:var(--text-2)">' +
+      '<span>预计还需 4 分钟（首次较慢，之后走缓存）</span><span>25%</span></div>' +
+    '<div style="margin-top:12px"><button type="button" class="btn btn-sm btn-ghost">取消识别</button></div>';
+
+  document.getElementById('s-sum').innerHTML =
+    '<div class="mk-summary-card" style="border:0;padding:0">' +
+      '<h3>本任务摘要 <span style="font-weight:400;color:var(--text-2);font-size:11px">全部默认</span></h3>' +
+      '<div class="mk-sum-big"><b>12</b><span>条 · 9:16</span></div>' +
+      '<div class="mk-sum-row"><span class="k">命名</span><span class="v mono">收纳盒口播_01_9x16.mp4</span></div>' +
+      '<div class="mk-sum-row"><span class="k">BGM</span><span class="v" style="color:var(--text-2)">未选</span></div>' +
+      '<div class="mk-sum-row"><span class="k">字幕</span><span class="v" style="color:var(--text-2)">关</span></div>' +
+      '<div class="mk-sum-row"><span class="k">水印</span><span class="v" style="color:var(--text-2)">无</span></div>' +
+      '<div class="mk-sum-row"><span class="k">片尾</span><span class="v" style="color:var(--text-2)">无</span></div></div>';
+  M.initAll(document);
+  M.chrome({ label: '07 · 关键状态' });
+</script>
+</body>
+</html>

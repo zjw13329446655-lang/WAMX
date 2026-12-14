@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WAMX · 搜索框聚焦态方案样张（2026-12-11）</title>
+<style>
+  body { margin:0; padding:32px 40px 64px; background:#eef0f2; color:#1d1d1f;
+         font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:17px; margin:34px 0 8px; }
+  p.note { color:#6e6e73; margin:0 0 14px; max-width:1100px; }
+  img { width:100%; display:block; border-radius:14px; box-shadow:0 12px 34px rgba(0,0,0,.12); border:1px solid rgba(0,0,0,.05); }
+  figure { margin:0 0 26px; }
+  figcaption { color:#6e6e73; font-size:12px; margin-top:6px; }
+  table { border-collapse:collapse; background:#fff; border-radius:10px; overflow:hidden; margin:0 0 18px; }
+  th,td { padding:8px 14px; border-bottom:1px solid rgba(0,0,0,.08); text-align:left; font-size:13px; vertical-align:top; }
+  th { background:rgba(0,0,0,.04); font-weight:600; }
+  code { background:rgba(0,0,0,.05); border-radius:4px; padding:1px 5px; font-size:12px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; background:#1d1d1f; color:#fff; margin-left:6px; vertical-align:2px; }
+  ul { max-width:1100px; }
+</style>
+</head>
+<body>
+
+<h1>搜索框「聚焦态」方案样张 <span class="tag">待拍板</span></h1>
+<p class="note">2026-12-11 · 只做样式覆盖，<b>生产代码未改</b>。产品反馈：素材库/音乐库的搜索框聚焦后出现一个「待输入的大黑框」，太丑，想换选中样式。</p>
+<p class="note"><b>原因</b>：全局焦点环规范 <code>:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px }</code> 落在搜索框内部的 <code>&lt;input&gt;</code> 上（透明底、34px 高、8px 圆角）——于是在 220×36 的玻璃胶囊里画出一个深色圆角大框（V0 对照）。<b>改法</b>：焦点环改落在整个搜索胶囊（<code>.search-wrap:focus-within</code>）上，形状变成胶囊 pill；input 自身不再画环。</p>
+<p class="note">截图 1366 宽、2× 裁切；<b>window</b> = <code>?window=1</code> 模拟桌面壁纸（与产品截图同款底），<b>plain</b> = 普通客户端底。每张图第一行是现状对照。</p>
+
+<h2>1. 浅色 · 终态模拟壁纸（window）</h2>
+<figure><img src="compare-light-window.png" alt="浅色·壁纸底：V0/A/B/C/D"><figcaption>V0 现状（input 黑框）→ A 胶囊墨环 → B 墨环 + 品牌绿柔光 → C 淡墨细环 + 玻璃提亮 → D 冷光外扩。</figcaption></figure>
+
+<h2>2. 浅色 · 普通客户端（plain）</h2>
+<figure><img src="compare-light-plain.png" alt="浅色·普通底"><figcaption>普通客户端底：A/B 最清晰；C 的细环在浅色玻璃上偏淡。</figcaption></figure>
+
+<h2>3. 深色 · 终态模拟壁纸（window）</h2>
+<figure><img src="compare-dark-window.png" alt="深色·壁纸底"><figcaption>深色主题：焦点环自动转为白 65%；B 的绿光在深色底上更明显。</figcaption></figure>
+
+<h2>4. 深色 · 普通客户端（plain）</h2>
+<figure><img src="compare-dark-plain.png" alt="深色·普通底"><figcaption>深色普通底：A/B 清晰、C 偏淡、D 居中。</figcaption></figure>
+
+<h2>5. 方案汇总</h2>
+<table>
+  <tr><th>方案</th><th>焦点环（胶囊上）</th><th>玻璃底</th><th>观感 / 风险</th></tr>
+  <tr><td>V0 现状（对照）</td><td>input 上 2px 墨色大框（深色主题白框）</td><td>55%</td><td>形状与胶囊不符，像错误框（产品反馈的问题）</td></tr>
+  <tr><td><b>A 胶囊墨环</b></td><td><code>outline:2px solid var(--focus-ring); offset:2</code></td><td>55%</td><td>形状正确、规范内、清晰；但仍是纯黑（深色主题纯白）环，偏重</td></tr>
+  <tr><td><b>B 墨环 + 品牌绿柔光</b> <span class="tag">推荐</span></td><td><code>outline:1.5px solid var(--focus-ring); offset:1</code> + <code>0 0 0 4px rgba(201,244,91,.28)</code></td><td>55%</td><td>形状正确 + 品牌光晕（rail/dock 同款），「正在输入」的状态感最强；浅色壁纸底上绿光略花</td></tr>
+  <tr><td><b>C 淡墨细环 + 玻璃提亮</b></td><td><code>outline:1.5px solid var(--line-3); offset:1</code></td><td>55% → 68%</td><td>最轻、最接近「无边框」；但焦点可辨识性不足（细环对比度低），a11y 有风险</td></tr>
+  <tr><td><b>D 冷光外扩</b></td><td>无 outline；描边 <code>--text-2</code> + <code>0 0 0 3px var(--accent-bg)</code></td><td>55%</td><td>边界清晰但整体淡，状态感弱于 A/B</td></tr>
+</table>
+
+<h2>6. 约束与影响</h2>
+<ul>
+  <li>只影响 <b>页头工具行的两个搜索框</b>（素材库 / 音乐库）；其他输入框的焦点环不变。</li>
+  <li>键盘 Tab 进入搜索框同样立即出现该聚焦态；点击输入框内部（任意位置）均触发。</li>
+  <li>不改变搜索框尺寸/圆角/玻璃值；不影响 v4.74 的按钮玻璃。</li>
+  <li>深色主题自动用 <code>--focus-ring</code>（白 65%）与绿光；C 的玻璃提亮深色用 <code>rgba(26,26,31,.70)</code>。</li>
+</ul>
+
+<h2>7. 讨论</h2>
+<p class="note">见同目录 README.md：现状根因、推荐方案（B）、实现方式、待拍板问题（含「弹窗内搜索框是否一并改」）。</p>
+
+</body>
+</html>

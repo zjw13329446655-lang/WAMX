@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>05 · BGM 应用范围（四形态 + 二级弹窗）— WAMX 样张</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="stylesheet" href="../../../web/static/tokens.css"/>
+<link rel="stylesheet" href="../../../web/static/style.css"/>
+<link rel="stylesheet" href="mock.css"/>
+<script>try{var t=localStorage.getItem('wamx-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}</script>
+</head>
+<body class="mk-doc-shell">
+<div class="mk-doc">
+  <h1>BGM 应用范围 · 四形态对照</h1>
+  <p class="lead">
+    生产实现里这四种是<b>同一个「应用范围」分段控件的四个选项</b>（抽屉里切换），这里并列展开，方便逐条评审。
+    级联优先级：<b>全局 &lt; 按框架批次 &lt; 单条成片 &lt; 片段</b>；片段级为混音叠加，不替换原声。
+  </p>
+
+  <h2>① 全局 · ② 按框架批次</h2>
+  <div class="mk-two-col">
+    <div class="mk-block">
+      <header><b>① 全局</b><span>一次任务内所有成片统一</span></header>
+      <div class="body" id="scope-global"></div>
+    </div>
+    <div class="mk-block">
+      <header><b>② 按框架批次</b><span>按「已选框架」分组覆盖</span></header>
+      <div class="body" id="scope-batch"></div>
+    </div>
+  </div>
+
+  <h2>③ 单条成片 · ④ 片段 BGM</h2>
+  <div class="mk-two-col">
+    <div class="mk-block">
+      <header><b>③ 单条成片</b><span>按产出序号覆盖某一条</span></header>
+      <div class="body" id="scope-single"></div>
+    </div>
+    <div class="mk-block">
+      <header><b>④ 片段 BGM</b><span>给某个素材片段单独配乐（混音）</span></header>
+      <div class="body" id="scope-clip"></div>
+    </div>
+  </div>
+
+  <h2>音量与淡化（滑杆）</h2>
+  <div class="mk-block">
+    <header><b>全局参数</b><span>滑杆 0–5s，0.1s 步进；默认 淡入 0.3s / 淡出 1.5s</span></header>
+    <div class="body" style="max-width:640px" id="vol-panel"></div>
+  </div>
+
+  <h2>二级弹窗（叠在抽屉之上）</h2>
+  <div class="mk-two-col">
+    <div class="mk-modal">
+      <div class="mk-modal-head"><b>选择音乐</b><button type="button" class="btn btn-icon" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="mk-modal-body">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+          <span class="search-wrap" style="flex:1"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
+            <input class="input" style="border:0;background:transparent" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐"/></span>
+        </div>
+        <div class="mk-pick">
+          <div class="mk-pick-row on"><span class="rd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
+            <span class="nm">夏日轻快 <span style="color:var(--text-2);font-size:11px">· 轻快 / 带货</span></span><span class="dur">02:31</span></div>
+          <div class="mk-pick-row"><span class="rd"></span><span class="nm">城市夜景 <span style="color:var(--text-2);font-size:11px">· 舒缓</span></span><span class="dur">01:12</span></div>
+          <div class="mk-pick-row"><span class="rd"></span><span class="nm">节奏卡点 <span style="color:var(--text-2);font-size:11px">· 卡点 / 带货</span></span><span class="dur">01:45</span></div>
+          <div class="mk-pick-row"><span class="rd"></span><span class="nm">温柔女声 <span style="color:var(--text-2);font-size:11px">· 女声 / 舒缓</span></span><span class="dur">02:10</span></div>
+        </div>
+        <p class="mk-lead" style="margin-top:10px">还没有合适的音乐？<a href="01-music-library.html">去音乐库上传</a></p>
+      </div>
+      <div class="mk-modal-foot"><button type="button" class="btn btn-ghost">取消</button><button type="button" class="btn btn-primary">使用这首</button></div>
+    </div>
+
+    <div class="mk-modal">
+      <div class="mk-modal-head"><b>裁剪音乐</b><button type="button" class="btn btn-icon" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="mk-modal-body">
+        <div class="mk-sec-title" style="margin-bottom:6px"><b>夏日轻快</b><span>原长 02:31</span></div>
+        <div class="mk-range">
+          <div class="track2"></div>
+          <div class="sel" style="left:8%;width:40%"></div>
+          <div class="grip" style="left:8%"></div>
+          <div class="grip" style="left:48%"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font:var(--fs-12) var(--font-num);color:var(--text-2)">
+          <span>取 0:12</span><span>共 00:36</span><span>到 0:48</span>
+        </div>
+        <div class="mk-field" style="grid-template-columns:72px minmax(0,1fr);margin-top:10px">
+          <span class="lbl">起点</span><div class="ctl"><input class="input" style="width:88px" value="0:12" aria-label="起点"/><button type="button" class="btn btn-sm btn-ghost">试听选段</button></div>
+        </div>
+        <div class="mk-field" style="grid-template-columns:72px minmax(0,1fr)">
+          <span class="lbl">终点</span><div class="ctl"><input class="input" style="width:88px" value="0:48" aria-label="终点"/></div>
+        </div>
+        <p class="mk-lead">BGM 短于成片时会自动循环；接缝处加 10ms 软收尾，避免爆音。</p>
+      </div>
+      <div class="mk-modal-foot"><button type="button" class="btn btn-ghost">整首使用</button><button type="button" class="btn btn-primary">确定</button></div>
+    </div>
+  </div>
+
+  <h2>默认值与文案</h2>
+  <table class="mk-table">
+    <thead><tr><th>项</th><th>默认</th><th>可选</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>音量</td><td>中</td><td>低 / 中 / 高</td><td>≈ 8% / 12% / 18%；与原声混音，不替换口播</td></tr>
+      <tr><td>淡入 / 淡出</td><td>0.3s / 1.5s</td><td><b>滑杆 0–5s</b>，0.1s 步进</td><td>拖到 0 显示「无」；淡出按成片总时长（含片尾）计算</td></tr>
+      <tr><td>循环</td><td>开</td><td>开 / 关</td><td>音乐比成片短时循环；长于成片则裁断</td></tr>
+      <tr><td>选曲模式</td><td>固定一首</td><td>固定一首 / 每批随机一首</td><td>全局层设置；批次/单条/片段可各自覆盖</td></tr>
+    </tbody>
+  </table>
+  <p class="mk-lead" style="margin-top:14px">返回 <a href="00-index.html">样张索引</a> · 看容器形态 → <a href="03-pack-B.html">B 全宽页</a> / <a href="04-pack-C.html">C 全屏抽屉</a></p>
+</div>
+<script src="mock-data.js"></script>
+<script src="mock.js"></script>
+<script src="pack.js"></script>
+<script>
+  document.getElementById('scope-global').innerHTML = PACK.scopePanel('global');
+  document.getElementById('scope-batch').innerHTML = PACK.scopePanel('batch');
+  document.getElementById('scope-single').innerHTML = PACK.scopePanel('single');
+  document.getElementById('scope-clip').innerHTML = PACK.scopePanel('clip');
+  document.getElementById('vol-panel').innerHTML = PACK.volPanel();
+  M.initAll(document);
+  M.chrome({ label: '05 · BGM 应用范围（四形态）' });
+</script>
+</body>
+</html>

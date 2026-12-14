@@ -1,0 +1,96 @@
+{
+  "perf": [
+    {
+      "frames": 85,
+      "avg": 16.665882352941175,
+      "p95": 16.700000000000273,
+      "max": 16.799999999999727,
+      "bf": 140,
+      "key": "V0",
+      "label": "V0 现状（对照）"
+    },
+    {
+      "frames": 85,
+      "avg": 16.666705882352943,
+      "p95": 16.700000000000273,
+      "max": 16.800000000000182,
+      "bf": 140,
+      "key": "A",
+      "label": "A 只悬浮卡（内容纸不动）"
+    },
+    {
+      "frames": 84,
+      "avg": 16.66547619047619,
+      "p95": 16.700000000000273,
+      "max": 16.800000000000182,
+      "bf": 144,
+      "key": "B",
+      "label": "B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐）"
+    },
+    {
+      "frames": 84,
+      "avg": 16.666666666666668,
+      "p95": 16.700000000000273,
+      "max": 16.800000000000182,
+      "bf": 144,
+      "key": "C",
+      "label": "C 内置演示壁纸 + 内容纸玻璃 78% + 悬浮卡"
+    },
+    {
+      "frames": 85,
+      "avg": 16.665882352941182,
+      "p95": 16.799999999999727,
+      "max": 16.800000000000182,
+      "bf": 144,
+      "key": "D",
+      "label": "D 只玻璃内容纸（不内置底）"
+    }
+  ],
+  "shots": [
+    [
+      "light-normal",
+      "V0",
+      "work/mockups/2026-12-10-玻璃内容区/shots/V0-light-normal.png"
+    ],
+    [
+      "light-normal",
+      "A",
+      "work/mockups/2026-12-10-玻璃内容区/shots/A-light-normal.png"
+    ],
+    [
+      "light-normal",
+      "B",
+      "work/mockups/2026-12-10-玻璃内容区/shots/B-light-normal.png"
+    ],
+    [
+      "light-normal",
+      "C",
+      "work/mockups/2026-12-10-玻璃内容区/shots/C-light-normal.png"
+    ],
+    [
+      "light-normal",
+      "D",
+      "work/mockups/2026-12-10-玻璃内容区/shots/D-light-normal.png"
+    ],
+    [
+      "light-window",
+      "B",
+      "work/mockups/2026-12-10-玻璃内容区/shots/B-light-window.png"
+    ],
+    [
+      "light-window",
+      "C",
+      "work/mockups/2026-12-10-玻璃内容区/shots/C-light-window.png"
+    ],
+    [
+      "dark-normal",
+      "V0",
+      "work/mockups/2026-12-10-玻璃内容区/shots/V0-dark-normal.png"
+    ],
+    [
+      "dark-normal",
+      "B",
+      "work/mockups/2026-12-10-玻璃内容区/shots/B-dark-normal.png"
+    ]
+  ]
+}

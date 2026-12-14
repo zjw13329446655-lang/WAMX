@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>WAMX · 玻璃内容区 + 悬浮卡 样张 v2</title>
+<style>
+ body{margin:0;padding:32px 40px 64px;background:#eef0f2;color:#1d1d1f;
+      font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif}
+ h1{font-size:24px;margin:0 0 6px} h2{font-size:17px;margin:30px 0 6px}
+ p.note{color:#6e6e73;margin:0 0 10px}
+ img{width:100%;max-width:1440px;display:block;border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.12);border:1px solid rgba(0,0,0,.05)}
+ .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+ figure{margin:0} figcaption{color:#6e6e73;font-size:12px;margin-top:6px}
+ table{border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden}
+ th,td{padding:8px 14px;border-bottom:1px solid rgba(0,0,0,.08);text-align:left;font-size:13px}
+ th{background:rgba(0,0,0,.04);font-weight:600}
+</style></head><body>
+<h1>玻璃内容区 + 悬浮卡片 · 样张 v2</h1>
+<p class="note">2026-12-10 · 只做样式覆盖（生产代码未改）· 1440×900 · 普通浏览器窗口为主（= 正式客户端默认观感）。
+玻璃有没有效果，取决于「内容纸后面有没有东西可透」——所以样张按「底」拆分；详见同目录 README.md。</p>
+
+<h2>主样张（普通客户端模式，浅色）</h2>
+
+        <section class="v">
+          <h2>V0 现状（对照）</h2>
+          <p class="note">内容纸 96% 不透明，卡片平层描边，无阴影。</p>
+          <img src="shots/V0-light-normal.png" alt="V0 现状（对照）">
+        </section>
+        <section class="v">
+          <h2>A 只悬浮卡（内容纸不动）</h2>
+          <p class="note">隔离变量：只让卡片「浮起来」，内容纸仍近不透明。</p>
+          <img src="shots/A-light-normal.png" alt="A 只悬浮卡（内容纸不动）">
+        </section>
+        <section class="v">
+          <h2>B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐）</h2>
+          <p class="note">底是一层极淡的灰绿/暖灰渐变（接近无彩），内容纸 88% 白 + 20px 模糊；卡片 94% 白 + 柔影。</p>
+          <img src="shots/B-light-normal.png" alt="B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐）">
+        </section>
+        <section class="v">
+          <h2>C 内置演示壁纸 + 内容纸玻璃 78% + 悬浮卡</h2>
+          <p class="note">底是 v4.1 预览那套青/橙/紫渐变壁纸（磨砂玻璃最明显），内容纸 78% + 28px 模糊。</p>
+          <img src="shots/C-light-normal.png" alt="C 内置演示壁纸 + 内容纸玻璃 78% + 悬浮卡">
+        </section>
+        <section class="v">
+          <h2>D 只玻璃内容纸（不内置底）</h2>
+          <p class="note">对照：普通窗口/正式客户端没有壁纸，只调透明几乎看不出玻璃；说明「底」是前提。</p>
+          <img src="shots/D-light-normal.png" alt="D 只玻璃内容纸（不内置底）">
+        </section>
+
+<h2>桌面窗预览（有真壁纸时，玻璃上限）</h2>
+<div class="row"><figure><img src="shots/B-light-window.png"><figcaption>B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐） · 桌面窗预览（真壁纸）</figcaption></figure><figure><img src="shots/C-light-window.png"><figcaption>C 内置演示壁纸 + 内容纸玻璃 78% + 悬浮卡 · 桌面窗预览（真壁纸）</figcaption></figure></div>
+
+<h2>深色主题对照</h2>
+<div class="row"><figure><img src="shots/V0-dark-normal.png"><figcaption>V0 现状（对照） · 深色</figcaption></figure><figure><img src="shots/B-dark-normal.png"><figcaption>B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐） · 深色</figcaption></figure></div>
+
+<h2>滚动性能采样（本机 Chromium headless，仅相对参考）</h2>
+<p class="note">程序化滚动素材库 1.4s，统计 rAF 帧间隔；bf = 带 backdrop-filter 的元素数。
+headless 无 GPU，数值只做横向比较；Windows 集显真机需另测。</p>
+<table><tr><th>变体</th><th>采样帧数</th><th>平均帧间隔</th><th>P95</th><th>最大</th><th>bf 元素</th></tr>
+<tr><td>V0 现状（对照）</td><td>85</td><td>16.7 ms</td><td>16.7 ms</td><td>16.8 ms</td><td>140</td></tr><tr><td>A 只悬浮卡（内容纸不动）</td><td>85</td><td>16.7 ms</td><td>16.7 ms</td><td>16.8 ms</td><td>140</td></tr><tr><td>B 内置品牌浅底 + 内容纸玻璃 88% + 悬浮卡（稳妥推荐）</td><td>84</td><td>16.7 ms</td><td>16.7 ms</td><td>16.8 ms</td><td>144</td></tr><tr><td>C 内置演示壁纸 + 内容纸玻璃 78% + 悬浮卡</td><td>84</td><td>16.7 ms</td><td>16.7 ms</td><td>16.8 ms</td><td>144</td></tr><tr><td>D 只玻璃内容纸（不内置底）</td><td>85</td><td>16.7 ms</td><td>16.8 ms</td><td>16.8 ms</td><td>144</td></tr></table>
+
+<h2>讨论与建议</h2>
+<p class="note">见 README.md：前提、风险、DESIGN 规则冲突、推荐方案与需要拍板的问题。</p>
+
+<h2>补充：内容区透明度与筛选栏一致性（P1/P2/P3）</h2>
+<p class="note">P1 完全一致 80% / P2 同材质·内容 86%（推荐）/ P3 双向统一 84%。内容纸 90% 面积被卡片覆盖，正常浏览时三者差异很小；材质一致比数值一致更重要。</p>
+<img src="compare-consistent.png" alt="一致性对照">
+<img src="seam-consistent.png" alt="接缝特写" style="margin-top:14px">
+
+<h2>补充：P1 铺到全部主界面（素材库/框架库/音乐库/任务后台）</h2>
+<p class="note">左 V0 现状 / 右 P1（内容纸 80% + blur24，与筛选栏同款）。抽屉与弹窗建议保持不透明。可读性：浅色 --text-2 最低 4.82（刚过 4.5），深色 6.8+。</p>
+<img src="compare-p1-allpages.png" alt="P1 全站对照">
+<h2>P1 其他状态</h2>
+<div class="row">
+  <figure><img src="shots-p1-allpages/light-task-drawer-p1.png"><figcaption>任务页 · 打开抽屉（抽屉保持不透明）</figcaption></figure>
+  <figure><img src="shots-p1-allpages/dark-lib-p1-dark.png"><figcaption>深色 · 素材库 P1</figcaption></figure>
+</div>
+<p class="note" style="margin-top:24px">大图（2880×1800）见 <a href="大图.html">大图.html</a> 或 <code>大图/</code> 目录。</p>
+<h2>终态：真桌面透显（真实壁纸模拟）+ 小字清理</h2>
+<p class="note">不做假底，终态是透明窗口透出真实桌面壁纸。素色壁纸最好看；鲜艳壁纸要柔化层；花哨壁纸必须加柔化层。小字（任务页「单任务合计 ≤ 100 条」、音乐库总长行）可删，空态文案保留。</p>
+<img src="真桌面透显-四种壁纸对比.png" alt="真桌面透显四种壁纸">
+<img src="小字清理-前后对比.png" alt="小字清理前后" style="margin-top:14px">
+<div class="row" style="margin-top:14px">
+  <figure><img src="真桌面样张/02-真桌面-素色壁纸-任务后台.png"><figcaption>素色壁纸 · 任务后台（P1）</figcaption></figure>
+  <figure><img src="真桌面样张/06-真桌面-鲜艳壁纸+柔化40%-素材库.png"><figcaption>鲜艳壁纸 + 柔化 40% · 素材库</figcaption></figure>
+</div>
+</body></html>

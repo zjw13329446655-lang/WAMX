@@ -1,21 +1,27 @@
-# 虚拟环境 / Python 缓存
+# ============================================================
+# WAMX 仓库忽略规则
+# 原则：源码/文档/测试脚本入库；运行数据、构建产物、截图、缓存、密钥不入库。
+# 详见 work/audit/README.md（测试脚本与回归套件）。
+# ============================================================
+
+# ---------- 虚拟环境 / Python 缓存 ----------
 .venv/
 __pycache__/
 *.pyc
+*.pyo
 *.egg-info/
 
-# 运行数据 / 日志
-work/
+# ---------- 运行数据（真实素材库/成片/日志/模型，绝不入库）----------
 output/
 logs/
 library/
 models/
 
-# 工具二进制 / 字体
+# ---------- 工具二进制 / 字体（按平台下载，不入库）----------
 tools/ffmpeg/
 tools/fonts/
 
-# 构建产物（Tauri / Rust / 分发物）
+# ---------- 构建产物（Tauri / Rust / 分发物）----------
 desktop/tauri/src-tauri/target/
 desktop/tauri/src-tauri/gen/
 desktop/tauri/bundle/server/
@@ -32,14 +38,63 @@ dsh-image-gen/
 # Margin SDK 构建产物（SDK 源码本身要入库）
 vendor/margin-license/sdk/license/target/
 
-# 系统
+# ---------- 系统文件 ----------
 .DS_Store
 *.log
 
-# macOS / PyInstaller 构建中间产物
+# ---------- macOS / PyInstaller 构建中间产物 ----------
 build/
 dist/
 dist-mac-build/
 
-# 桌面壳运行数据（开发态数据根=仓库根时产生）
+# ---------- 桌面壳运行数据（开发态数据根=仓库根时产生）----------
 window-state.json
+
+# ============================================================
+# work/：开发过程产物（约 2.7G）。默认全忽略，白名单放行
+# 「测试脚本 / 回归报告 / 样张源码」，其余（缓存、截图、密钥、工具链、
+# 备份、演示视频、临时库）一律不入库。
+# ============================================================
+work/**
+!work/audit/
+!work/mockups/
+!work/audit/**
+!work/mockups/**
+
+# --- work/ 需显式忽略的大目录 / 私密文件（白名单例外之后仍排除）---
+work/.cache/
+work/.keys/
+work/.ssh/
+work/.toolchain/
+work/.data/
+work/.tmp*/
+work/tmp/
+work/cache/
+work/ui-shots/
+work/*.log
+work/build_windows.b64
+
+# --- work/audit：日志 / 截图 / 缓存 / 真机图分析不入库 ---
+work/audit/logs/
+work/audit/shots/
+work/audit/v482-真机图分析/
+work/audit/__pycache__/
+
+# --- work/mockups：只留 html/md/py/js/css/json 源码，图片不入库 ---
+work/**/*.png
+work/**/*.jpg
+work/**/*.jpeg
+work/**/*.webp
+work/**/*.gif
+
+# --- 白名单内部仍需排除的生成物（必须放在上面的 ! 规则之后）---
+work/**/__pycache__/
+work/**/*.pyc
+work/**/*.log
+work/**/.DS_Store
+work/**/*.mp4
+work/**/*.mov
+work/**/*.wav
+work/**/*.mp3
+work/**/*.m4a
+work/**/*.zip

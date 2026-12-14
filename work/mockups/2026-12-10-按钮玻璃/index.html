@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WAMX · 页头悬浮按钮「玻璃化」方案样张（2026-12-10）</title>
+<style>
+  body { margin:0; padding:32px 40px 64px; background:#eef0f2; color:#1d1d1f;
+         font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:17px; margin:34px 0 8px; }
+  p.note { color:#6e6e73; margin:0 0 14px; max-width:1100px; }
+  img { width:100%; display:block; border-radius:14px; box-shadow:0 12px 34px rgba(0,0,0,.12); border:1px solid rgba(0,0,0,.05); }
+  figure { margin:0 0 26px; }
+  figcaption { color:#6e6e73; font-size:12px; margin-top:6px; }
+  table { border-collapse:collapse; background:#fff; border-radius:10px; overflow:hidden; margin:0 0 18px; }
+  th,td { padding:8px 14px; border-bottom:1px solid rgba(0,0,0,.08); text-align:left; font-size:13px; vertical-align:top; }
+  th { background:rgba(0,0,0,.04); font-weight:600; }
+  code { background:rgba(0,0,0,.05); border-radius:4px; padding:1px 5px; font-size:12px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; background:#1d1d1f; color:#fff; margin-left:6px; vertical-align:2px; }
+</style>
+</head>
+<body>
+
+<h1>页头悬浮按钮「玻璃化」方案样张 <span class="tag">待拍板</span></h1>
+<p class="note">2026-12-10 · 只做样式覆盖，<b>生产代码未改</b>（本轮唯一生产改动是搜索框图标与文字重叠的 bug 修复）。用途：产品反馈「这几个单独悬浮的按钮（搜索框 / 分段 / 扫描 / 多选 / 视图 / 重扫等）白色浮片不太美观，想做成透明玻璃、毛玻璃质感」——本文对比 3 个候选玻璃值 + 现状对照。</p>
+<p class="note">真正的玻璃切面取决于「按钮后面有什么可透」：<b>plain</b> = 普通客户端（不透明窗口，按钮后面是应用底色，差异小）；<b>vivid</b> = 终态模拟（Phase B 透明窗口，按钮后面是桌面壁纸，差异明显）。截图 1366 宽、2× 截图裁切，左上标签为方案代号。</p>
+
+<h2>1. 页头工具行特写（浅色 · 终态模拟壁纸 vivid）</h2>
+<figure><img src="compare-close-light-vivid.png" alt="页头工具行特写（浅色 · 壁纸底）"><figcaption>V0 现状（白 84%）→ B 薄雾玻璃（白 55%）→ C 超薄玻璃（白 34%）→ D 薄雾+描边（白 62%）。主按钮「导入文件」保持墨黑实心，不参与玻璃。</figcaption></figure>
+
+<h2>2. 页头工具行特写（浅色 · 普通客户端 plain）</h2>
+<figure><img src="compare-close-light-plain.png" alt="页头工具行特写（浅色 · 普通底）"><figcaption>普通客户端里按钮后面只有应用底色，B/C/D 与 V0 差异明显变小（C 最轻，但仍是半透白而非「玻璃透壁纸」）。这印证了与内容纸玻璃相同的结论：<b>玻璃质感要等 Phase B 透明窗口才真正成立</b>。</figcaption></figure>
+
+<h2>3. 整屏观感（浅色 · 终态模拟壁纸 vivid）</h2>
+<figure><img src="compare-light-vivid.png" alt="整屏观感（浅色 · 壁纸底）"><figcaption>从上到下：V0 / B / C / D。重点看按钮与内容纸、卡片之间的层次是否协调。</figcaption></figure>
+
+<h2>4. 整屏观感（浅色 · 普通客户端 plain）</h2>
+<figure><img src="compare-light-plain.png" alt="整屏观感（浅色 · 普通底）"><figcaption>真实客户端现状下四者差异很小；B 观感最稳（比现状轻、但不发虚），C 明显更轻更透。</figcaption></figure>
+
+<h2>5. 深色主题对照</h2>
+<figure><img src="compare-close-dark-vivid.png" alt="页头工具行特写（深色 · 壁纸底）"><figcaption>深色主题 · 壁纸底：V0 / B / C / D。</figcaption></figure>
+<figure><img src="compare-close-dark-plain.png" alt="页头工具行特写（深色 · 普通底）"><figcaption>深色主题 · 普通客户端。</figcaption></figure>
+
+<h2>6. 方案汇总</h2>
+<table>
+  <tr><th>方案</th><th>浅色按钮底</th><th>深色按钮底</th><th>模糊</th><th>边框 / 高光</th><th>观感</th></tr>
+  <tr><td>V0 现状（对照）</td><td><code>rgba(255,255,255,.84)</code></td><td><code>rgba(26,26,31,.84)</code></td><td>blur(18px) saturate(140%)</td><td><code>--line-1</code> + 浮片阴影</td><td>白色浮片，扎实但偏重</td></tr>
+  <tr><td>B 薄雾玻璃 <span class="tag">推荐试</span></td><td><code>rgba(255,255,255,.55)</code></td><td><code>rgba(26,26,31,.55)</code></td><td>blur(24px) saturate(150%)</td><td>白 55% 边 + 内高光白 55%</td><td>明显变轻、能透出壁纸色；文字仍稳</td></tr>
+  <tr><td>C 超薄玻璃（最透）</td><td><code>rgba(255,255,255,.34)</code></td><td><code>rgba(26,26,31,.34)</code></td><td>blur(30px) saturate(165%)</td><td>白 65% 边 + 内高光白 65%</td><td>最「毛玻璃」，壁纸上很漂亮；搜索框 placeholder 变淡</td></tr>
+  <tr><td>D 薄雾 + 描边</td><td><code>rgba(255,255,255,.62)</code></td><td><code>rgba(26,26,31,.62)</code></td><td>blur(24px) saturate(150%)</td><td><code>--line-2</code> 描边（0,0,0,.18）</td><td>比现状轻一点、边界最清晰，但玻璃感弱</td></tr>
+</table>
+
+<h2>7. 边界与约束（所有方案一致）</h2>
+<ul>
+  <li><b>主按钮不参与玻璃</b>：「导入文件 / 上传音乐 / 添加候选 / 新建任务 / 下一步」保持墨黑实心（一屏一个主操作）。</li>
+  <li><b>抽屉 / 弹窗内按钮不参与</b>：抽屉与弹窗保持不透明，内部按钮不动。</li>
+  <li><b>深色主题按钮底同步</b>（B/C/D 各有一套深色值）；品牌绿仍只做选中/微光，不做按钮底色。</li>
+  <li>影响范围：所有页面的页头工具浮片（素材库 / 框架库 / 音乐库 / 任务后台），以及页头里的搜索框、分段控件、幽灵按钮、图标按钮。</li>
+</ul>
+
+<h2>8. 讨论</h2>
+<p class="note">见同目录 README.md：推荐方案（B）、可读性风险（搜索框 placeholder / 图标按钮）、实现方式与需要产品拍板的问题。</p>
+
+</body>
+</html>

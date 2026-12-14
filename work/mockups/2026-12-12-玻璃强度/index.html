@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WAMX · 玻璃强度三档 × 材质模拟（2026-12-12 · 待拍板）</title>
+<style>
+  body { margin:0; padding:32px 40px 64px; background:#eef0f2; color:#1d1d1f;
+         font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:38px 0 8px; padding-top:16px; border-top:2px solid #d8dade; }
+  p.note { color:#6e6e73; margin:0 0 12px; max-width:1120px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:20px; margin:12px 0; }
+  figure { margin:0; }
+  img { width:100%; display:block; border-radius:10px; box-shadow:0 16px 40px rgba(0,0,0,.16); border:1px solid rgba(0,0,0,.06); }
+  figcaption { color:#6e6e73; font-size:12px; margin-top:8px; }
+  table { border-collapse:collapse; background:#fff; border-radius:10px; overflow:hidden; margin:0 0 16px; width:100%; }
+  th,td { padding:8px 12px; border-bottom:1px solid rgba(0,0,0,.08); text-align:left; font-size:13px; vertical-align:top; }
+  th { background:rgba(0,0,0,.04); font-weight:600; white-space:nowrap; }
+  code { background:rgba(0,0,0,.05); border-radius:4px; padding:1px 5px; font-size:12px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; background:#1d1d1f; color:#fff; margin-left:6px; vertical-align:2px; }
+  .rec { background:#1d1d1f; color:#f5f5f7; padding:10px 14px; border-radius:10px; margin:0 0 16px; font-size:13px; }
+  .rec b { color:#DDFC8E; }
+  .ok { color:#1a7f37; font-weight:600; }
+  .bad { color:#b3261e; font-weight:600; }
+  ul { max-width:1120px; }
+</style>
+</head>
+<body>
+
+<h1>玻璃强度三档 × Mica / Acrylic 模拟<span class="tag">样张 · 待拍板</span></h1>
+<p class="note">2026-12-12 · 底 = <b>产品提供的真实蓝壁纸</b>；Mica / Acrylic 为<b>近似模拟</b>（非真机 DWM 实拍）；只读真实页面 + 注入，<b>生产代码未改动</b>。可复跑 <code>make_shots.py</code>（临时端口 + 临时空库，不碰 8765）。</p>
+
+<div class="rec"><b>一句话：</b>真机现在看不到玻璃，是「减少透明=实底」把整窗切成不透明；关掉后玻璃也只有当前叠法的 ≈12% 壁纸可见度。要明显毛玻璃 = <b>默认材质改 Acrylic + 降低外壳系不透明度</b>；代价是纸面 <code>--text-2</code> 对比度从 4.8 掉到 4.2–4.4，需在「A 观感优先（S2 + 副标加深一档）」与「B 文字最稳（S2b 只透外壳）」之间拍板。</div>
+
+<h2>一、你的现状（实底）vs 外壳玻璃（S2b + Acrylic）</h2>
+<div class="grid">
+  <figure><img src="shots/compare-现状vs外壳玻璃.png" alt="现状 vs S2b"><figcaption>同一张蓝壁纸：左 = 现在（减少透明开：纸/标题带/浮片全不透明、四角直角）；右 = S2b 只透外壳（纸 0.80 保正文；侧栏 0.72 / 浮片 0.42 / 柔化 0.22 + Acrylic）。</figcaption></figure>
+</div>
+
+<h2>二、5 档 × 材质对比网格（主图）</h2>
+<div class="grid">
+  <figure><img src="shots/compare-3档-材质.png" alt="档位 × 材质对比网格"><figcaption>行 = 档位（内容纸 / 侧栏 / 页头浮片 / 柔化层），列 = 材质近似。橙框 = 推荐 S2+Acrylic；S2b 为「只透外壳、正文最稳」的补充方案。</figcaption></figure>
+</div>
+
+<h2>三、材质近似（壁纸 → 材质）</h2>
+<div class="grid">
+  <figure><img src="materials/wallpaper-cover-1366x800.jpg" alt="壁纸"><figcaption><b>底</b>：真实蓝壁纸按 cover 裁到窗口尺寸 1366×800。</figcaption></figure>
+  <figure><img src="materials/mica-light.jpg" alt="Mica 近似"><figcaption><b>Mica 近似</b>：blur 78 + 去饱和 85% + 向 #f3f4f7 混 68% + 压对比 → 近不透明淡色面（Win11 Mica 本质如此）。</figcaption></figure>
+  <figure><img src="materials/acrylic-light.jpg" alt="Acrylic 近似"><figcaption><b>Acrylic 近似</b>：blur 22 + 去饱和 20% + 向白混 46% + 细噪声 → 模糊窗后桌面，才是「透」。</figcaption></figure>
+</div>
+
+<h2>四、档位参数（四个玻璃 token）</h2>
+<table>
+  <tr><th>档位</th><th>内容纸<br><code>--glass-sheet-bg</code></th><th>侧栏<br><code>--glass-panel-bg</code></th><th>页头浮片<br><code>--glass-chip-bg</code></th><th>柔化层<br><code>--wash-bg</code></th><th>说明</th></tr>
+  <tr><td>S0 现状</td><td>.80</td><td>.80</td><td>.55</td><td>.40</td><td>当前生产值（关掉减少透明后即此观感）</td></tr>
+  <tr><td>S1 保守</td><td>.72</td><td>.72</td><td>.48</td><td>.30</td><td>轻度玻璃，纸面仍很白</td></tr>
+  <tr><td><b>S2 明显 ★</b></td><td><b>.65</b></td><td>.65</td><td>.42</td><td>.22</td><td>纸面能看出壁纸色，最接近「毛玻璃」</td></tr>
+  <tr><td>S3 很强</td><td>.58</td><td>.58</td><td>.35</td><td>.12</td><td>最透，但低对比文字过不了门槛</td></tr>
+  <tr><td><b>S2b 只透外壳</b></td><td><b>.80</b></td><td>.72</td><td>.42</td><td>.22</td><td>不动内容纸：正文对比度不降，玻璃落在外壳/侧栏/浮片</td></tr>
+</table>
+
+<h2>五、对比度实测（浅色 · 元素框取色）</h2>
+<table>
+  <tr><th>档位 | 材质</th><th>纸面实测</th><th>--text-1 / 纸</th><th>--text-2 / 纸</th><th>正文门槛 4.5</th></tr>
+  <tr><td>S0 | Mica</td><td>#f7f8f9</td><td>15.83</td><td>4.77</td><td class="ok">✓</td></tr>
+  <tr><td>S0 | Acrylic</td><td>#f0f6fd</td><td>15.47</td><td>4.66</td><td class="ok">✓</td></tr>
+  <tr><td>S1 | Mica</td><td>#f3f4f6</td><td>15.29</td><td>4.61</td><td class="ok">✓</td></tr>
+  <tr><td>S1 | Acrylic</td><td>#e8f0fc</td><td>14.67</td><td>4.42</td><td class="bad">✗ 边缘</td></tr>
+  <tr><td><b>S2 | Mica</b></td><td>#eff0f2</td><td>14.76</td><td>4.45</td><td class="bad">✗ 边缘</td></tr>
+  <tr><td><b>S2 | Acrylic ★</b></td><td>#dfebfb</td><td>13.96</td><td>4.21</td><td class="bad">✗ 需配合加深 --text-2</td></tr>
+  <tr><td>S3 | Mica</td><td>#eaebee</td><td>14.12</td><td>4.25</td><td class="bad">✗</td></tr>
+  <tr><td>S3 | Acrylic</td><td>#d5e4fa</td><td>13.07</td><td>3.94</td><td class="bad">✗</td></tr>
+  <tr><td><b>S2b | Mica</b></td><td>#f6f6f8</td><td>15.59</td><td>4.70</td><td class="ok">✓</td></tr>
+  <tr><td><b>S2b | Acrylic</b></td><td>#edf3fd</td><td>15.10</td><td>4.55</td><td class="ok">✓</td></tr>
+</table>
+<p class="note">说明：<code>--text-2</code>（#6e6e73）在纯白上只有 4.82，纸面一透就没有余量；这也是当前设计把纸定在 80% 的原因。若选 S2/S3，需把玻璃态 <code>--text-2</code> 加深到 <code>#696969</code>（S2）/ <code>#656565</code>（S3）才能回到 4.5。模拟材质的蓝比真机可能更重（真机 Acrylic 有更强 tint），真机需实拍复核。</p>
+
+<h2>六、更多大图</h2>
+<div class="grid">
+  <figure><img src="shots/hero-S2-acrylic.png" alt="S2 + Acrylic"><figcaption><b>S2 + Acrylic</b>：观感目标（纸 0.65）。空态文字仍可读，但副标对比度 4.21。</figcaption></figure>
+  <figure><img src="shots/hero-S2b-acrylic.png" alt="S2b + Acrylic"><figcaption><b>S2b + Acrylic（推荐 B）</b>：纸 0.80 保正文，玻璃落在标题带/侧栏/浮片/留白。</figcaption></figure>
+  <figure><img src="shots/hero-S2-mica.png" alt="S2 + Mica"><figcaption><b>S2 + Mica</b>：Mica 近不透明，即使纸降到 0.65 也几乎看不出壁纸 —— 所以「默认 Acrylic」是关键。</figcaption></figure>
+  <figure><img src="shots/00-现状-实底.png" alt="现状实底"><figcaption><b>现状（减少透明开）</b>：纸/标题带/浮片全实底、四角直角 —— 真机截图就是这样。</figcaption></figure>
+  <figure><img src="shots/detail-S2-acrylic.png" alt="细节"><figcaption><b>细节</b>（S2+Acrylic）：标题带 0.55 玻璃、搜索胶囊、侧栏面板、纸缘的色。</figcaption></figure>
+</div>
+
+<h2>七、建议与待拍板</h2>
+<table>
+  <tr><th>#</th><th>问题</th><th>建议</th></tr>
+  <tr><td>1</td><td>玻璃强度选哪档？</td><td><b>A 观感优先 = S2（纸 .65）+ 配合 --text-2 加深一档</b>；<b>B 文字最稳 = S2b（只透外壳）</b>（推荐先上 B，或 A 但必须过对比度复核）</td></tr>
+  <tr><td>2</td><td>默认材质</td><td><b>Acrylic</b>（Mica 出不来玻璃感）；保留 <code>WAMX_MATERIAL=mica|acrylic|blur</code> 排障开关</td></tr>
+  <tr><td>3</td><td>是否接受 S2 需把玻璃态副标文字加深（#6e6e73 → #696969）</td><td>可接受则 S2；不接受则 S2b</td></tr>
+  <tr><td>4</td><td>深色主题是否同批做</td><td>建议同批出第二轮样张（深色纸 80% 在深壁纸上更容易看出玻璃）</td></tr>
+  <tr><td>5</td><td>减少透明开关行为</td><td>保持「实底 + 直角」不变（无障碍兜底）</td></tr>
+</table>
+
+<h2>八、真机验证步骤（实现后）</h2>
+<ul>
+  <li>左轨底部 <b>设置 → 减少透明：关</b>（<code>localStorage wamx-transparency</code> 跨版本保留，容易忘）；</li>
+  <li>Windows「设置 → 个性化 → 颜色 → 透明效果」保持开（关掉会让 WebView2 报 <code>prefers-reduced-transparency: reduce</code>，整窗实底、Mica 也失效）；</li>
+  <li>便携版分别用 <code>set WAMX_MATERIAL=acrylic</code> 与 <code>=mica</code> 各起一次截图对比；</li>
+  <li>回传：截图 + <code>out\portable\logs\desktop-shell.log</code> 的「窗口材质 glass=… material=…」行。</li>
+</ul>
+
+<h2>九、局限</h2>
+<ul>
+  <li>Mica / Acrylic 是<b>近似模拟</b>：真机由 DWM 采样系统壁纸 + 主题 tint 绘制，强度/色偏有差异；以真机 <code>WAMX_MATERIAL</code> 实拍为准。</li>
+  <li>只做浅色主题；页面为空素材库（对齐真机截图）；卡片仍是 93% 白（未参与本轮调整）。</li>
+  <li>截图 2× DPR；壁纸按 cover 居中裁切，与真机分辨率/窗口位置无关。</li>
+</ul>
+
+</body>
+</html>
