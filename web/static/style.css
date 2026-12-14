@@ -222,6 +222,11 @@ label.btn { cursor: pointer; }
 .task-row .t-status.is-running { background: var(--accent); color: var(--on-accent); }
 .task-row .t-status.is-error, .task-row .t-status.is-cancelled, .task-row .t-status.is-interrupted { background: var(--text-1); color: var(--bg-1); }
 .task-row .t-status.is-pending { background: transparent; color: var(--text-2); border: 1px dashed var(--line-2); }
+/* v4.86（P0-A2）：部分完成 / 正在取消——只复用现有单色状态语言（勾选/旋转图标 + 文字双编码） */
+.task-row .t-status.is-partial { background: var(--accent-bg); color: var(--text-1); box-shadow: inset 0 0 0 1px var(--line-2); }
+.task-row .t-status.is-cancelling { background: var(--accent); color: var(--on-accent); }
+.progress.partial .fill { background: var(--text-1); }
+.progress.cancelling .fill { background: var(--text-2); }
 
 /* v4.50 成片页头：打开成片文件夹（不新增视觉语言，复用 ghost 小按钮） */
 .tabs-wrap { position: relative; }

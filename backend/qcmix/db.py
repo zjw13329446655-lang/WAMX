@@ -26,7 +26,9 @@ BACKUP_KEEP = 5
 # v3 = 音乐库（music / music_tags 表 + library/music/）
 #      v3 内还顺带补了任务级配置列：tasks.music（S5 BGM）、tasks.subtitle（S6/S7 字幕）
 # v4 = 标签分域（tags.scope = media | music；音乐标签与素材标签互不相通）
-SCHEMA_VERSION = 4
+# v5 = 任务状态如实（P0-A2）：tasks.planned（计划数，提交后不变）、skipped、failed
+#      total 语义 = 计划数；实际产出看 results 行数 / 收尾计数
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS folders(
@@ -108,6 +110,9 @@ CREATE TABLE IF NOT EXISTS tasks(
   status TEXT DEFAULT 'pending',
   progress REAL DEFAULT 0,
   total INTEGER DEFAULT 0,
+  planned INTEGER DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
   done INTEGER DEFAULT 0,
   log TEXT DEFAULT '',
   output_dir TEXT,

@@ -429,7 +429,7 @@ const app = createApp({
       return this.trimDlg.cand ? "/api/media/" + this.trimDlg.cand.media_id + "/file" : "";
     },
     taskRunning() {
-      return this.taskList.filter(t => t.status === "pending" || t.status === "running").length;
+      return this.taskList.filter(t => t.status === "pending" || t.status === "running" || t.status === "cancelling").length;
     },
     taskLogLines() {
       const raw = (this.taskLogItem && this.taskLogItem.log) || "";
@@ -528,7 +528,7 @@ const app = createApp({
       const s = { pending: 0, running: 0, error: 0, done: 0 };
       for (const t of this.taskList) {
         if (t.status === "pending") s.pending++;
-        else if (t.status === "running") s.running++;
+        else if (t.status === "running" || t.status === "cancelling") s.running++;
         else if (t.status === "error" || t.status === "cancelled" || t.status === "interrupted") s.error++;
         else if (t.status === "done") s.done++;
       }
@@ -537,6 +537,7 @@ const app = createApp({
     taskFilteredList() {
       if (this.taskStatusFilter === "all") return this.taskList;
       if (this.taskStatusFilter === "error") return this.taskList.filter(t => t.status === "error" || t.status === "cancelled" || t.status === "interrupted");
+      if (this.taskStatusFilter === "running") return this.taskList.filter(t => t.status === "running" || t.status === "cancelling");
       return this.taskList.filter(t => t.status === this.taskStatusFilter);
     },
     /* v4.30：黑卡当前内容 —— 紧凑（数字）/ 展开（状态 + 进度 + 入口）/ 回执（一行结果） */
@@ -4076,16 +4077,19 @@ const app = createApp({
         this.taskList = d;
         /* v4.30：记本次出片起点（推算黑卡预计时间）；清理已结束任务 */
         const runningIds = {};
-        d.forEach(t => { if (t.status === "running") runningIds[t.id] = 1; });
+        d.forEach(t => { if (t.status === "running" || t.status === "cancelling") runningIds[t.id] = 1; });
         Object.keys(this._bcRunSince).forEach(id => { if (!runningIds[id]) delete this._bcRunSince[id]; });
-        d.forEach(t => { if (t.status === "running" && !this._bcRunSince[t.id]) this._bcRunSince[t.id] = Date.now(); });
+        d.forEach(t => { if ((t.status === "running" || t.status === "cancelling") && !this._bcRunSince[t.id]) this._bcRunSince[t.id] = Date.now(); });
         if (prev) {
-          const justDone = d.find(t => t.status === "done" && prev[t.id] && prev[t.id] !== "done");
+          const justDone = d.find(t => (t.status === "done" || t.status === "partial")
+            && prev[t.id] && prev[t.id] !== "done" && prev[t.id] !== "partial");
           if (justDone) {
             this.taskDoneNow = justDone.id;
             clearTimeout(this._doneT);
             this._doneT = setTimeout(() => { this.taskDoneNow = null; }, 1300);
-            this.bcSetReceipt("「" + justDone.name + "」出片完成 · " + (justDone.result_count || 0) + " 条", "task");
+            const plan = justDone.planned || justDone.total || 0;
+            this.bcSetReceipt("「" + justDone.name + "」出片" + (justDone.status === "partial" ? "部分完成" : "完成")
+              + " · " + (justDone.result_count || 0) + (plan ? "/" + plan : "") + " 条", "task");
           }
           const justFailed = d.find(t => (t.status === "error" || t.status === "cancelled") && prev[t.id] && prev[t.id] !== "error" && prev[t.id] !== "cancelled");
           if (justFailed) {
@@ -4140,9 +4144,9 @@ const app = createApp({
     },
     taskFailReason(t) {
       const lines = ((t && t.log) || "").split(/\r?\n/).filter(Boolean);
-      const line = lines.find(l => /\[(失败|错误|中断)\]/.test(l));
+      const line = lines.find(l => /\[(失败|错误|中断|取消|部分完成)\]/.test(l));
       if (!line) return "任务未完成，查看日志";
-      const m = line.match(/\[(失败|错误|中断)\]\s*(.*)$/);
+      const m = line.match(/\[(失败|错误|中断|取消|部分完成)\]\s*(.*)$/);
       return (m ? m[2] : line).replace(/\s+/g, " ").slice(0, 90);
     },
     async copyTaskLog() {
@@ -4183,10 +4187,26 @@ const app = createApp({
       } catch (e) { return ""; }
     },
     taskStatus(t) {
-      return { pending: "排队中", running: "出片中", done: "已出片", error: "失败", cancelled: "已取消", interrupted: "已中断" }[t.status] || t.status;
+      return {
+        pending: "排队中", running: "出片中", cancelling: "正在取消…",
+        done: "已出片", partial: "部分完成", error: "失败",
+        cancelled: "已取消", interrupted: "已中断",
+      }[t.status] || t.status;
     },
     taskBadgeClass(t) {
-      return { pending: "amber", running: "blue", done: "green", error: "red", cancelled: "amber", interrupted: "amber" }[t.status] || "gray";
+      return {
+        pending: "amber", running: "blue", cancelling: "blue",
+        done: "green", partial: "amber", error: "red",
+        cancelled: "amber", interrupted: "amber",
+      }[t.status] || "gray";
+    },
+    /* A2：计划数以 planned 为准（旧任务回退 total），产出看 results 行数 */
+    taskPlanned(t) { return (t && (t.planned || t.total)) || 0; },
+    taskProduced(t) { return (t && t.result_count) || 0; },
+    taskCounts(t) {
+      const y = this.taskPlanned(t), s = (t && t.skipped) || 0, f = (t && t.failed) || 0;
+      return "已生成 " + this.taskProduced(t) + " / 计划 " + y
+        + (s || f ? " · 跳过 " + s + " · 失败 " + f : "");
     },
     taskHasFixed(t) {
       try {
@@ -4246,8 +4266,13 @@ const app = createApp({
         okText: "确认取消",
       });
       if (!ok) return;
-      try { await this.api("/api/tasks/" + t.id + "/cancel", { method: "POST" }); this.showToast("已请求取消", "ok"); }
-      catch (e) { this.showToast(this.errText(e), "err"); }
+      try {
+        await this.api("/api/tasks/" + t.id + "/cancel", { method: "POST" });
+        const row = this.taskList.find(x => x.id === t.id);
+        if (row) row.status = row.status === "running" ? "cancelling" : "cancelled";
+        this.showToast(row && row.status === "cancelling" ? "正在取消…" : "已取消", "ok");
+        await this.taskLoadList(true);
+      } catch (e) { this.showToast(this.errText(e), "err"); }
     },
     async taskOpenFolder(t) {
       try { await this.api("/api/tasks/" + t.id + "/results/open", { method: "POST" }); }

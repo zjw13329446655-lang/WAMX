@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import uuid
+import os
 from pathlib import Path
 from typing import Any
 
@@ -606,19 +607,35 @@ def upload(files: list[UploadFile] = File(...), folder: int | None = None, kind:
         for f in files:
             if not f.filename:
                 continue
-            dest = db.UPLOAD_DIR / Path(f.filename).name
-            with dest.open("wb") as out:
-                while chunk := f.file.read(1024 * 1024):
-                    out.write(chunk)
+            # A1：先写唯一临时文件 → 探测/写库成功 → 再换成正式唯一名。
+            # 旧实现直接写 UPLOAD_DIR/<原文件名>：同名导入会覆盖库内旧文件，
+            # 失败分支还会把旧文件删掉（但 DB 行仍在），是公测前修的 P0。
+            original = Path(f.filename).name
+            tmp = db.UPLOAD_DIR / f".upload-{uuid.uuid4().hex}.part"
+            final: Path | None = None
             try:
-                ids.append(library.import_file(conn, dest, folder_id=folder, kind=kind))
+                with tmp.open("wb") as out:
+                    while chunk := f.file.read(1024 * 1024):
+                        out.write(chunk)
+                final = library.unique_media_path(db.UPLOAD_DIR, original)
+                os.replace(tmp, final)
+                ids.append(library.import_file(
+                    conn, final, folder_id=folder, kind=kind,
+                    name=Path(original).stem or final.stem,
+                ))
                 conn.commit()
             except Exception as e:
-                # 失败的文件不留在库里，并把原因回给前端（以前只 print 到控制台）
+                # 失败的文件不留在库里，并把原因回给前端；只清理本次上传产生的东西
+                # （临时文件 / 刚起名的 final），绝不碰库内已存在的旧文件。
                 try:
-                    dest.unlink()
+                    tmp.unlink(missing_ok=True)
                 except OSError:
                     pass
+                if final is not None:
+                    try:
+                        final.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 conn.rollback()
                 errors.append({"name": f.filename or "", "reason": library._human_error(e)})
         conn.commit()
@@ -1472,11 +1489,12 @@ def task_create(body: TaskIn):
         subtitle_cfg = _norm_subtitle(body.subtitle)
         name = body.name.strip() or f"任务 {total} 条"
         cur = conn.execute(
-            "INSERT INTO tasks (name, config, total, output_dir, music, subtitle) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tasks (name, config, total, planned, output_dir, music, subtitle) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 name,
                 _json.dumps([it.model_dump() for it in body.items]),
+                total,
                 total,
                 output_dir,
                 _json.dumps(music_cfg, ensure_ascii=False),
@@ -1509,7 +1527,7 @@ def naming_preview(tpl: str = "", framework: str = "", ratio: str = "9:16", seq:
 def tasks_summary():
     with db.connect() as conn:
         running = conn.execute(
-            "SELECT COUNT(*) AS c FROM tasks WHERE status IN ('pending','running')"
+            "SELECT COUNT(*) AS c FROM tasks WHERE status IN ('pending','running','cancelling')"
         ).fetchone()["c"]
         results = conn.execute("SELECT COUNT(*) AS c FROM results").fetchone()["c"]
         return ok({"running": running, "results": results})
@@ -1543,11 +1561,16 @@ def task_cancel(tid: int):
         t = conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()
         if t is None:
             raise err("任务不存在", 404)
-        if t["status"] in ("pending", "running"):
+        if t["status"] == "pending":
+            # 还没开始渲染：直接取消（worker 取到后会看到 cancelled 直接返回）
             conn.execute(
                 "UPDATE tasks SET status='cancelled', finished_at=datetime('now','localtime') WHERE id = ?",
                 (tid,),
             )
+            conn.commit()
+        elif t["status"] == "running":
+            # 正在渲染：先置中间态，渲染循环检测后收尾（不被收尾的 done 覆盖）
+            conn.execute("UPDATE tasks SET status='cancelling' WHERE id = ?", (tid,))
             conn.commit()
         return ok()
 

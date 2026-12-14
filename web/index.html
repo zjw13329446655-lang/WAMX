@@ -1112,8 +1112,8 @@
                 <div class="task-row" v-for="t in taskFilteredList" :key="t.id" v-clickable
                      :class="{fail: t.status==='error' || t.status==='cancelled' || t.status==='interrupted', on: taskSel && taskSel.id===t.id, 'done-now': taskDoneNow===t.id}" :aria-pressed="!!(taskSel && taskSel.id===t.id)" @click="taskSelect(t)">
                   <span class="t-status" :class="'is-' + t.status">
-                    <svg v-if="t.status==='done'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-                    <svg v-else-if="t.status==='running'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="spin-svg" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3"/></svg>
+                    <svg v-if="t.status==='done' || t.status==='partial'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                    <svg v-else-if="t.status==='running' || t.status==='cancelling'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="spin-svg" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3"/></svg>
                     <svg v-else-if="t.status==='error' || t.status==='cancelled' || t.status==='interrupted'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
                     <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>
                   </span>
@@ -1126,21 +1126,22 @@
                     <button type="button" class="t-reason" v-if="t.status==='error' || t.status==='cancelled' || t.status==='interrupted'" :title="taskFailReason(t)" @click.stop="openTaskLog(t)">
                       ⚠ {{taskFailReason(t)}}
                     </button>
-                    <button type="button" class="t-reason" v-else-if="t.status==='done' && t.total > 0 && t.result_count < t.total" @click.stop="openTaskLog(t)">
-                      产出 {{t.result_count}}/{{t.total}} 条 · 查看日志
+                    <button type="button" class="t-reason" v-else-if="t.status==='partial' || (t.status==='done' && taskPlanned(t) > 0 && taskProduced(t) < taskPlanned(t))" :title="taskCounts(t)" @click.stop="openTaskLog(t)">
+                      {{taskCounts(t)}} · 查看日志
                     </button>
                   </div>
                   <div class="t-actions">
                     <button type="button" class="btn btn-icon t-log" title="查看日志" :aria-label="'查看日志：' + t.name" @click.stop="openTaskLog(t)">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
                     </button>
-                    <button v-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" @click.stop="taskCancel(t)">取消</button>
+                    <button v-if="t.status==='cancelling'" class="btn btn-sm btn-ghost" disabled aria-busy="true">正在取消…</button>
+                    <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" @click.stop="taskCancel(t)">取消</button>
                     <button v-else-if="t.status==='interrupted'" class="btn btn-sm btn-ghost" @click.stop="taskRerun(t)">重跑</button>
                     <button v-else class="btn btn-sm btn-ghost" @click.stop="taskOpenFolder(t)">打开文件夹</button>
                   </div>
                   <div class="t-foot">
                     <div class="t-progress">
-                      <div class="progress" :class="(t.status==='error' || t.status==='cancelled' || t.status==='interrupted') ? 'fail' : t.status">
+                      <div class="progress" :class="(t.status==='error' || t.status==='cancelled' || t.status==='interrupted') ? 'fail' : (t.status==='partial' ? 'partial' : (t.status==='cancelling' ? 'cancelling' : t.status))">
                         <div class="fill" :style="{width: (t.progress*100)+'%'}"></div>
                       </div>
                       <span class="txt">{{Math.round(t.progress*100)}}%</span>

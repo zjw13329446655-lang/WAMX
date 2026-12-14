@@ -188,15 +188,20 @@ def _fast_copy_concat(segs: list[dict], out_path: Path) -> bool:
     目标多 0.09–0.15s（音视频帧边界/priming），达不到裁剪要求的 0.1s 精度。因此渲染层
     对**带裁剪的输出默认禁用本快路径**（走重编码），这里保留 inpoint 能力 + 时长校验，
     供以后「关键帧对齐」放开时直接启用。
+
+    P0-A3：流拷贝完全不重编码，各段音轨布局必须一致，否则可能整条无音轨/时间戳错乱；
+    成功后再用 ffprobe 自检「应有音轨」「时长对得上」，不符则删文件回退重编码。
     """
     lines: list[str] = []
     expected = 0.0
     trimmed = False
+    expect_audio = False
     for c in segs:
         path = Path(c["abs_path"]).resolve()
         lines.append(f"file '{str(path).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'")
         ti, to, eff = _seg_trim(c)
         expected += eff
+        expect_audio = expect_audio or _audio_sig(path) is not None
         if ti is not None and to is not None:
             trimmed = True
             lines.append(f"inpoint {ti:.3f}")
@@ -213,18 +218,74 @@ def _fast_copy_concat(segs: list[dict], out_path: Path) -> bool:
         utils.run(cmd)
     except RuntimeError:
         return False  # 混合编码等场景，回退重编码
+    # P0-A3 落盘自检：有音轨的素材拼出来不能没音轨；时长要能对上（流拷贝不重编码）
+    try:
+        info = utils.probe(out_path)
+        streams = info.get("streams") or []
+        has_video = any(s.get("codec_type") == "video" for s in streams)
+        out_audio = any(s.get("codec_type") == "audio" for s in streams)
+        actual = float((info.get("format") or {}).get("duration") or 0)
+    except Exception:
+        has_video, out_audio, actual = False, False, 0.0
+    ok = has_video and (out_audio or not expect_audio)
+    if ok and expected > 0:
+        ok = abs(actual - expected) <= max(0.35, expected * 0.02)
     if trimmed and expected > 0:
+        # 关键帧对齐精度：带 inpoint/outpoint 时仍按 0.15s 卡（原行为）
+        ok = ok and abs(actual - expected) <= 0.15
+    if not ok:
         try:
-            actual = utils.duration(out_path)
-        except Exception:
-            return False
-        if abs(actual - expected) > 0.15:
-            try:
-                out_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            return False
+            out_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
     return True
+
+
+#: 音轨布局签名缓存：(路径, mtime, size) → (codec, sample_rate, channels) 或 None（无音轨）。
+#: 整批出片时同一素材只会 ffprobe 一次；文件变更后 mtime/size 变化自然失效。
+_AUDIO_SIG_CACHE: dict[tuple[str, float, int], tuple | None] = {}
+
+
+def _audio_sig(path: Path) -> tuple | None:
+    """读音轨布局签名；无音轨返回 None。用于判断流拷贝是否安全（P0-A3）。"""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime, st.st_size)
+    if key in _AUDIO_SIG_CACHE:
+        return _AUDIO_SIG_CACHE[key]
+    try:
+        info = utils.probe(Path(path))
+    except Exception:
+        sig = None
+    else:
+        a = next((s for s in info.get("streams", []) if s.get("codec_type") == "audio"), None)
+        sig = None if a is None else (
+            str(a.get("codec_name") or ""),
+            int(a.get("sample_rate") or 0),
+            int(a.get("channels") or 0),
+        )
+    if len(_AUDIO_SIG_CACHE) > 1024:
+        _AUDIO_SIG_CACHE.clear()
+    _AUDIO_SIG_CACHE[key] = sig
+    return sig
+
+
+def _fast_audio_ok(segs: list[dict]) -> bool:
+    """流拷贝前置校验：有音/无音混拼、或音轨编码/采样率/声道不一致 → 禁用快路径。
+
+    混拼时流拷贝可能产出「整条无音轨」的哑片（无音轨段在前时），或时间戳错乱；
+    交给重编码路径用 anullsrc 补静音、统一 aac/44100/stereo 才稳。
+    """
+    sigs = [_audio_sig(Path(c["abs_path"])) for c in segs]
+    known = [s for s in sigs if s is not None]
+    if not known:
+        return True
+    if len(known) != len(sigs):
+        return False
+    return len(set(known)) == 1
 
 
 def _same_ratio(iw: int, ih: int, tw: int, th: int) -> bool:
@@ -962,7 +1023,7 @@ def recover_interrupted() -> int:
     """
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT id FROM tasks WHERE status IN ('pending', 'running')"
+            "SELECT id FROM tasks WHERE status IN ('pending', 'running', 'cancelling')"
         ).fetchall()
         for r in rows:
             _log(conn, r["id"], "[中断] 上次关闭应用时任务未完成，已停止；可重跑")
@@ -982,8 +1043,12 @@ def _worker() -> None:
             run_task(tid)
         except Exception as e:
             with db.connect() as conn:
+                # 取消/收尾期间出的异常不能让状态从 cancelled 变成 error
                 conn.execute(
-                    "UPDATE tasks SET status='error', log = log || ? WHERE id = ?",
+                    "UPDATE tasks SET status = CASE WHEN status IN ('cancelled','cancelling') "
+                    "THEN 'cancelled' ELSE 'error' END, "
+                    "finished_at = CASE WHEN status IN ('cancelled','cancelling') THEN finished_at "
+                    "ELSE datetime('now','localtime') END, log = log || ? WHERE id = ?",
                     (f"\n[错误] 任务异常终止: {e}", tid),
                 )
                 conn.commit()
@@ -1001,7 +1066,8 @@ def _log(conn: sqlite3.Connection, task_id: int, msg: str) -> None:
 
 def _is_cancelled(conn: sqlite3.Connection, task_id: int) -> bool:
     row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    return row is None or row["status"] == "cancelled"
+    # cancelling = 用户已点取消、渲染循环还没走到检查点：同样视为要停
+    return row is None or row["status"] in ("cancelled", "cancelling")
 
 
 def _load_framework(conn: sqlite3.Connection, fid: int) -> dict:
@@ -1037,6 +1103,42 @@ def _vary_label(vary: dict) -> str:
     return " · ".join(bits)
 
 
+def _verify_output(path: Path, *, expected_dur: float, width: int, height: int,
+                   fps: float, expect_audio: bool) -> None:
+    """P0-A3 落库前媒体自检：画幅 / 时长 / 应有音轨，任一不符抛 RuntimeError。
+
+    调用方捕获后删除坏片、把本条计入 ``failed``（A2），不静默产出坏片。
+    时长容差取「≥0.15s 且 ≥3 帧」：编码器/音频 priming 的正常误差，按 1 帧卡会误杀。
+    """
+    info = utils.probe(path)
+    streams = info.get("streams") or []
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if v is None:
+        raise RuntimeError("成片自检失败：没有视频流")
+    vw, vh = int(v.get("width") or 0), int(v.get("height") or 0)
+    if width > 0 and height > 0 and (vw, vh) != (int(width), int(height)):
+        raise RuntimeError(f"成片自检失败：画幅 {vw}x{vh} ≠ 目标 {width}x{height}")
+    if expect_audio and a is None:
+        raise RuntimeError("成片自检失败：素材有音轨/启用了 BGM，成片却没有音轨")
+    actual = float((info.get("format") or {}).get("duration") or 0)
+    tol = max(0.15, 3.0 / max(float(fps or 0), 1.0))
+    if expected_dur > 0 and abs(actual - expected_dur) > tol:
+        raise RuntimeError(
+            f"成片自检失败：时长 {actual:.2f}s 与预期 {expected_dur:.2f}s 相差超过 {tol:.2f}s"
+        )
+    if a is not None:
+        try:
+            adur = float(a.get("duration") or 0)
+        except (TypeError, ValueError):
+            adur = 0.0
+        atol = max(0.30, 4.0 / max(float(fps or 0), 1.0))
+        if adur > 0 and expected_dur > 0 and abs(adur - expected_dur) > atol:
+            raise RuntimeError(
+                f"成片自检失败：音轨时长 {adur:.2f}s 与成片预期 {expected_dur:.2f}s 不一致"
+            )
+
+
 def _render(
     segs: list[dict],
     out_path: Path,
@@ -1058,7 +1160,7 @@ def _render(
     subtitle_style: dict | None = None,
     subtitle_block: dict | None = None,
     speed: float = 1.0,
-) -> None:
+) -> str:
     """拼接成片（v4.55 渲染地基；C1 增画面填充 + 音量归一）。
 
     - 输入统一归一：scale + pad 到目标尺寸、fps、SAR=1、yuv420p——混分辨率/混帧率不再失败；
@@ -1078,6 +1180,7 @@ def _render(
     - 片头/片尾允许不同分辨率；无音轨时用 anullsrc 补静音；
     - 只有「无滤镜 + 无片头片尾 + 源尺寸/帧率一致」才走流拷贝快路径，其余走归一重编码；
     - 两条路径都剥离元数据（-map_metadata -1）。
+    - 返回实际走的路径：``"copy"``（流拷贝）/ ``"reencode"``（归一重编码），供日志与验收断言。
     """
     try:
         speed = float(speed)
@@ -1114,6 +1217,9 @@ def _render(
         cw, ch = _media_dims(cta["path"])
         srcs.append((Path(cta["path"]), False, float(cta["seconds"]), cw, ch, True, None, None))
     total_dur = sum(float(d or 0) for _p, _has, d, *_ in srcs) or 1.0
+    # P0-A3：水印/BGM 的裁剪与淡出都按「变速后的成片时长」算。total_dur 是变速前的素材总长，
+    # slow motion（speed<1）时成片更长；仍用 total_dur 会让水印/BGM 提前结束、画面被截断。
+    final_dur = total_dur / speed if speed > 0 else total_dur
     # S6 遮挡：只作用在素材段（片头/片尾/CTA 是包装素材，不该被原片字幕遮挡盖住）。
     # srcs 顺序 = [片头?] + segs + [片尾?] + [CTA?]，所以素材段是连续的一段下标。
     occlude_from = 1 if intro else 0
@@ -1130,7 +1236,8 @@ def _render(
             mid = c.get("media_id")
             if mid is not None and int(mid) in clip_by_media:
                 clip_seg[seg_offset + j] = clip_by_media[int(mid)]
-                bgm_windows.append((timeline, timeline + eff))
+                # 成片时间轴 = 变速后：全局 BGM 在片段窗口让位的位置也要 /speed
+                bgm_windows.append((timeline / speed, (timeline + eff) / speed))
             timeline += eff
     has_bgm = bool(bgm and (bgm.get("path") or clip_seg))
     # 边界：全静音输入经 anullsrc 补齐后整条无音可归一，loudnorm 会算出 -inf/NaN 让 AAC 编码失败，
@@ -1148,10 +1255,11 @@ def _render(
             uniform = False
             break
     trimmed_any = any(_seg_trim(c)[0] is not None for c in segs)
-    if not (vf_chain or af_chain or audio_norm or intro or outro or watermark or cta
-            or trimmed_any or has_bgm or subtitle_srt or subtitle_block) and uniform:
+    if (not (vf_chain or af_chain or audio_norm or intro or outro or watermark or cta
+             or trimmed_any or has_bgm or subtitle_srt or subtitle_block)
+            and uniform and _fast_audio_ok(segs)):
         if _fast_copy_concat(segs, out_path):
-            return
+            return "copy"
 
     # 重编码路径：每个输入先归一（尺寸/帧率/SAR/像素格式 + 音轨补齐），再 concat，最后套全局差异化滤镜
     inputs: list[str] = []
@@ -1286,9 +1394,9 @@ def _render(
             fade_out = float(bgm.get("fade_out") or 0.0)
             if fade_in > 0:
                 bsteps.append(f"afade=t=in:st=0:d={fade_in:g}")
-            bsteps.append(f"atrim=0:{total_dur:.3f}")
+            bsteps.append(f"atrim=0:{final_dur:.3f}")
             if fade_out > 0:
-                bsteps.append(f"afade=t=out:st={max(0.0, total_dur - fade_out):.3f}:d={fade_out:g}")
+                bsteps.append(f"afade=t=out:st={max(0.0, final_dur - fade_out):.3f}:d={fade_out:g}")
             chains.append(f"[{bgm_main_idx}:a]{','.join(bsteps)}[bgm]")
             chains.append(
                 f"{orig}[bgm]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[amix]"
@@ -1313,8 +1421,8 @@ def _render(
                 if iw_wm and ih_wm else wm_w)
         wm_idx = null_i
         # 必须给有限时长：无限 -loop 输入会让编码器永不结束（实测输出文件无限增长）；
-        # overlay 用 shortest=1 由主片收尾，水印输入留 2s 余量避免截断。
-        inputs += ["-loop", "1", "-t", f"{total_dur + 2.0:.3f}",
+        # 输入时长按变速后的成片时长 +2s 余量，overlay 用 eof_action=pass 由主片收尾。
+        inputs += ["-loop", "1", "-t", f"{final_dur + 2.0:.3f}",
                    "-i", str(watermark["path"])]
         alpha = min(1.0, max(0.1, watermark["opacity"] / 100.0))
         chains.append(
@@ -1322,7 +1430,10 @@ def _render(
             f"colorchannelmixer=aa={alpha:.3f}[wm]"
         )
         wx, wy = _wm_xy(watermark["position"], w, h, wm_w, wm_h)
-        chains.append(f"{vmap}[wm]overlay={wx}:{wy}:shortest=1:format=auto,format=yuv420p[vwm]")
+        # P0-A3：水印结束不能让主片提前收尾（shortest=1 会把慢放成片截到水印长度）。
+        # eof_action=pass：水印输入结束后继续透传主画面；主片自然收尾。
+        chains.append(f"{vmap}[wm]overlay={wx}:{wy}:eof_action=pass:shortest=0:format=auto,"
+                      f"format=yuv420p[vwm]")
         vmap = "[vwm]"
     cmd = [
         utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
@@ -1336,6 +1447,7 @@ def _render(
         str(out_path),
     ]
     utils.run(cmd)
+    return "reencode"
 
 
 def _pick_slot_candidate(slot: dict, ratio: str, swap: str, group: str,
@@ -1403,7 +1515,16 @@ def _target_canvas(segs: list[dict], fw: dict, ratio: str,
 def run_task(task_id: int) -> None:
     with db.connect() as conn:
         t = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if t is None or t["status"] == "cancelled":
+        if t is None:
+            return
+        if t["status"] in ("cancelled", "cancelling"):
+            # 排队期间就被取消：worker 取到后直接收尾，不进入渲染
+            conn.execute(
+                "UPDATE tasks SET status='cancelled', "
+                "finished_at=COALESCE(finished_at, datetime('now','localtime')) WHERE id = ?",
+                (task_id,),
+            )
+            conn.commit()
             return
         config = json.loads(t["config"])
         try:
@@ -1422,10 +1543,21 @@ def run_task(task_id: int) -> None:
         except IndexError:
             subtitle_raw = None
         subtitle_cfg = _subtitle_cfg(subtitle_raw)
-        conn.execute(
-            "UPDATE tasks SET status='running', log='' WHERE id = ?", (task_id,)
+        # 条件更新：读状态与置 running 之间用户可能刚点了取消（cancelling），不能覆盖
+        cur = conn.execute(
+            "UPDATE tasks SET status='running', log='', skipped=0, failed=0 "
+            "WHERE id = ? AND status NOT IN ('cancelled','cancelling')",
+            (task_id,),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            conn.execute(
+                "UPDATE tasks SET status='cancelled', "
+                "finished_at=COALESCE(finished_at, datetime('now','localtime')) WHERE id = ?",
+                (task_id,),
+            )
+            conn.commit()
+            return
 
     out_dir = task_output_root(t) / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1446,6 +1578,8 @@ def run_task(task_id: int) -> None:
         planned += it["count"] * len(it.get("ratios") or [])
     processed = 0
     produced = 0
+    skipped = 0
+    failed = 0
     bgm_missing_logged: set[str] = set()
 
     # S6：遮挡配置 → 渲染描述（crop 不贴边时降级纯色条并记日志，整任务只记一次）
@@ -1454,6 +1588,11 @@ def run_task(task_id: int) -> None:
     subtitle_style = _subtitle_gen_style(subtitle_cfg)
     transcripts: dict[str, dict] = {}
     with db.connect() as conn:
+        # 计划数在开跑时钉死：之后 total/planned 不再随产出变化（A2）
+        conn.execute(
+            "UPDATE tasks SET planned = ?, total = ? WHERE id = ?",
+            (planned, planned, task_id),
+        )
         _log(conn, task_id, f"[开始] 计划产出 {planned} 条")
         if block_note:
             _log(conn, task_id, f"[字幕] {block_note}")
@@ -1499,9 +1638,15 @@ def run_task(task_id: int) -> None:
                 seq += 1
                 with db.connect() as conn:
                     if _is_cancelled(conn, task_id):
+                        _log(conn, task_id,
+                             f"[取消] 已停止出片：生成 {produced} / 计划 {planned} 条"
+                             f"（跳过 {skipped} · 失败 {failed}），已产出的成片保留")
                         conn.execute(
-                            "UPDATE tasks SET status='cancelled', finished_at=datetime('now','localtime') WHERE id = ?",
-                            (task_id,),
+                            "UPDATE tasks SET status='cancelled', total=?, planned=?, "
+                            "skipped=?, failed=?, done=?, progress=?, "
+                            "finished_at=datetime('now','localtime') WHERE id = ?",
+                            (planned, planned, skipped, failed, processed,
+                             round(processed / max(planned, 1), 3), task_id),
                         )
                         conn.commit()
                         shutil.rmtree(subs_dir, ignore_errors=True)
@@ -1532,6 +1677,7 @@ def run_task(task_id: int) -> None:
                     ratio=ratio, item=item_i + 1,
                 )
                 if missing_slot:
+                    skipped += 1
                     with db.connect() as conn:
                         _log(conn, task_id, f"[跳过] {base_stem}: 槽位「{missing_slot}」{missing_why}")
                         conn.commit()
@@ -1596,7 +1742,7 @@ def run_task(task_id: int) -> None:
                                 with db.connect() as conn:
                                     _log(conn, task_id, f"[字幕] {name}: 字幕生成失败，已跳过：{e}")
                                     conn.commit()
-                        _render(
+                        render_mode = _render(
                             segs, out_path, vf_chain=vf_chain, af_chain=af_chain,
                             intro=intro, outro=outro,
                             intro_has_audio=intro_has_audio, outro_has_audio=outro_has_audio,
@@ -1606,6 +1752,25 @@ def run_task(task_id: int) -> None:
                             subtitle_srt=subtitle_srt, subtitle_style=subtitle_style_used,
                             subtitle_block=subtitle_block, speed=speed,
                         )
+                        # P0-A3 落库前媒体自检：画幅/时长（±1 帧级别）/应有音轨，坏片不落库
+                        expected_dur = (
+                            sum(float(s.get("eff_duration") or 0) for s in segs)
+                            + float(intro_dur or 0) + float(outro_dur or 0)
+                            + (float(cta["seconds"]) if cta else 0.0)
+                        ) / (speed if speed > 0 else 1.0)
+                        try:
+                            _verify_output(
+                                out_path, expected_dur=expected_dur,
+                                width=int(w or 0), height=int(h or 0),
+                                fps=float(target[2]), expect_audio=bool(audio_any or bgm),
+                            )
+                        except Exception:
+                            # 坏片不留在成片目录、不落 results；计入 failed 后继续下一条
+                            try:
+                                out_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                            raise
                         dur = utils.duration(out_path)
                         opt_label = _option_label(
                             opts, fill_applied=fill_used, audio_applied=audio_norm_used,
@@ -1654,7 +1819,9 @@ def run_task(task_id: int) -> None:
                             produced += 1
                             trim_used = any(x.get("trim_in") is not None for x in segs)
                             sub_label = f"字幕（{cue_count} 句）" if cue_count else ""
+                            path_label = "流拷贝" if render_mode == "copy" else ""
                             bits = " · ".join(x for x in (vary_label, opt_label,
+                                                          path_label,
                                                           "裁剪" if trim_used else "",
                                                           sub_label) if x)
                             _log(conn, task_id, f"[完成] {name} ({dur:.1f}s)" + (f" · {bits}" if bits else ""))
@@ -1664,6 +1831,7 @@ def run_task(task_id: int) -> None:
                                 _log(conn, task_id, f"[音量] {name}: 本条无音轨，已跳过音量归一")
                             conn.commit()
                     except Exception as e:
+                        failed += 1
                         with db.connect() as conn:
                             _log(conn, task_id, f"[失败] {name}: {e}")
                             conn.commit()
@@ -1687,16 +1855,45 @@ def run_task(task_id: int) -> None:
                 processed += 1
                 with db.connect() as conn:
                     conn.execute(
-                        "UPDATE tasks SET done = ?, progress = ? WHERE id = ?",
-                        (processed, round(processed / max(planned, 1), 3), task_id),
+                        "UPDATE tasks SET done = ?, progress = ?, skipped = ?, failed = ? WHERE id = ?",
+                        (processed, round(processed / max(planned, 1), 3),
+                         skipped, failed, task_id),
                     )
                     conn.commit()
 
     with db.connect() as conn:
-        _log(conn, task_id, f"[结束] 产出 {produced} 条，处理 {processed}/{planned}")
+        row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        cur_status = row["status"] if row else ""
+        _log(conn, task_id, f"[结束] 产出 {produced} 条，处理 {processed}/{planned}"
+             f"（跳过 {skipped} · 失败 {failed}）")
+        if cur_status in ("cancelled", "cancelling"):
+            # A2：取消态不被收尾的 done 覆盖
+            _log(conn, task_id,
+                 f"[取消] 任务已取消：生成 {produced} / 计划 {planned} 条，已产出的成片保留")
+            final_status = "cancelled"
+        elif planned > 0 and produced == planned and skipped == 0 and failed == 0:
+            final_status = "done"
+        elif produced > 0:
+            final_status = "partial"
+            _log(conn, task_id,
+                 f"[部分完成] 已生成 {produced}/{planned} 条（跳过 {skipped} · 失败 {failed}），"
+                 f"缺失原因见上方 [跳过]/[失败] 日志")
+        else:
+            final_status = "error"
+            if skipped and not failed:
+                detail = (f"无可用候选或全部跳过：生成 0/{planned} 条（跳过 {skipped}），"
+                          f"查看上方 [跳过] 日志里的槽位/候选原因")
+            elif failed and not skipped:
+                detail = (f"出片失败：{failed} 条渲染未通过自检/编码失败，0 条产出，"
+                          f"查看上方 [失败] 日志")
+            else:
+                detail = f"无成片：跳过 {skipped} · 失败 {failed}，查看上方日志"
+            _log(conn, task_id, f"[失败] {detail}")
         conn.execute(
-            "UPDATE tasks SET status='done', total=?, finished_at=datetime('now','localtime') WHERE id = ?",
-            (produced, task_id),
+            "UPDATE tasks SET status=?, total=?, planned=?, skipped=?, failed=?, done=?, progress=?, "
+            "finished_at=datetime('now','localtime') WHERE id = ?",
+            (final_status, planned, planned, skipped, failed, processed,
+             round(processed / max(planned, 1), 3), task_id),
         )
         conn.commit()
     # S7：字幕 SRT 全部是渲染中间产物，任务结束统一清目录（每条成片渲染后已单独删）

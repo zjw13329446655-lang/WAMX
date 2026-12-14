@@ -183,6 +183,34 @@ def import_file(
     )
 
 
+def unique_media_path(dir_path: Path, filename: str) -> Path:
+    """在 ``dir_path`` 下给上传文件分配一个不冲突的落盘路径（A1）。
+
+    同名不复用、不覆盖：``名字.mp4`` → ``名字_2.mp4`` → ``名字_3.mp4`` …
+    判断按**大小写不敏感**（macOS/Windows 默认文件系统不区分大小写；Linux 上也保持
+    行为一致，避免同一素材换机器后互相覆盖）。``conn`` 不参与判断：文件名唯一之后
+    ``media.abs_path`` 自然唯一，同名再次导入会得到新行、新文件。
+    """
+    dir_path = Path(dir_path)
+    name = Path(filename or "").name.strip() or "视频.mp4"
+    stem = Path(name).stem or "视频"
+    suffix = Path(name).suffix or ".mp4"
+    existing: set[str] = set()
+    if dir_path.is_dir():
+        try:
+            existing = {p.name.lower() for p in dir_path.iterdir()}
+        except OSError:
+            existing = set()
+    n = 1
+    while True:
+        candidate = dir_path / (f"{stem}{suffix}" if n == 1 else f"{stem}_{n}{suffix}")
+        if candidate.name.lower() not in existing:
+            return candidate
+        n += 1
+        if n > 999:
+            raise ValueError("同名文件过多，请先整理资源库 media 目录")
+
+
 def _human_error(e: Exception) -> str:
     """把底层异常翻译成用户能看懂的一句话。"""
     msg = str(e).strip() or e.__class__.__name__
@@ -486,6 +514,19 @@ def migrate() -> None:
                 ).fetchall()
                 for i, r in enumerate(rows):
                     conn.execute("UPDATE tags SET sort_order = ? WHERE id = ?", (i, r["id"]))
+        # ---- v5（P0-A2）：任务计划数 + 跳过/失败计数 ----
+        # planned = 提交时算出的计划产出（total 同义保持兼容）；旧任务只能拿 total 回填
+        # （旧版收尾会把 total 改成实际产出，历史行无法还原原计划数，不谎称能还原）。
+        tcols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
+        for col, ddl in (
+            ("planned", "INTEGER"),
+            ("skipped", "INTEGER NOT NULL DEFAULT 0"),
+            ("failed", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in tcols:
+                conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
+        if "planned" not in tcols:
+            conn.execute("UPDATE tasks SET planned = total WHERE planned IS NULL")
         conn.commit()
 
 
