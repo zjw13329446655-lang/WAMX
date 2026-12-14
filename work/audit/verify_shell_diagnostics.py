@@ -293,6 +293,21 @@ def test_sidecar_crash_runtime() -> None:
         check("壳启动后本地服务就绪", ready, str(port))
         if not ready:
             return
+        # 等壳自身的启动健康检查先通过，再模拟崩溃：
+        # 否则可能撞上「启动期 sidecar 退出」分支（报「没有就绪」），
+        # 而不是 W1 的「意外退出」监控分支（两者共享 30s 启动窗口，属测试竞态）。
+        early_log = data / "logs" / "desktop-shell.log"
+        shell_ready = False
+        end = time.time() + 10
+        while time.time() < end:
+            if early_log.is_file() and "健康检查通过" in early_log.read_text(errors="replace"):
+                shell_ready = True
+                break
+            time.sleep(0.1)
+        check("壳自身健康检查已通过（再模拟崩溃）", shell_ready,
+              "desktop-shell.log 含「健康检查通过」")
+        if not shell_ready:
+            return
         pid = None
         for _ in range(30):
             try:
