@@ -369,6 +369,20 @@ def test_sidecar_crash_recovery() -> None:
         check(ready, "壳启动后本地服务就绪（/api/health 200）", str(port))
         if not ready:
             return
+        # 等壳自身的启动健康检查先通过，再模拟崩溃：
+        # 否则可能撞上壳的「启动期 sidecar 退出」分支（报「没有就绪」），
+        # 而不是 W1 的「意外退出」监控分支（两者共享 30s 启动窗口，属测试竞态）。
+        crash_log = data / "logs" / "desktop-shell.log"
+        shell_ready = False
+        end = time.time() + 10
+        while time.time() < end:
+            if crash_log.is_file() and "健康检查通过" in crash_log.read_text(errors="replace"):
+                shell_ready = True
+                break
+            time.sleep(0.1)
+        check(shell_ready, "壳自身健康检查已通过（再模拟崩溃）", "desktop-shell.log 含「健康检查通过」")
+        if not shell_ready:
+            return
         # 只取 LISTEN 的进程（普通 lsof -ti 会把客户端连接也算进来，会杀错进程）
         pid = None
         for _ in range(20):
@@ -386,7 +400,7 @@ def test_sidecar_crash_recovery() -> None:
             return
         os.kill(pid, signal.SIGKILL)  # 模拟崩溃
         time.sleep(3.0)
-        shell_log = data / "logs" / "desktop-shell.log"
+        shell_log = crash_log
         text = shell_log.read_text(errors="replace") if shell_log.is_file() else ""
         check("本地服务意外退出" in text, "壳日志记录「本地服务意外退出」",
               text.strip().splitlines()[-1][:120] if text.strip() else "no log")

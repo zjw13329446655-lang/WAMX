@@ -583,11 +583,11 @@ def test_temp_db() -> None:
     print("[结构] 临时库 tasks.subtitle 列 + user_version=3", flush=True)
     source = (ROOT / "backend" / "qcmix" / "db.py").read_text(encoding="utf-8")
     match = re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", source)
-    # v4.65 起 SCHEMA_VERSION=4（标签分域），本脚本原先硬编码 3 已过时，改为跟当前值核对
-    check("结构：SCHEMA_VERSION 为当前值（v4.65 起 = 4）",
-          int(match.group(1)) if match else None, 4)
+    # v0.9.6 起 SCHEMA_VERSION=5（P0-A2 任务状态），跟当前值核对，避免硬编码过时
+    check("结构：SCHEMA_VERSION 为当前值（v0.9.6 起 = 5）",
+          int(match.group(1)) if match else None, 5)
     info = temp_db_info()
-    check("结构：临时库 user_version=当前 SCHEMA_VERSION（4）", info["version"], 4)
+    check("结构：临时库 user_version=当前 SCHEMA_VERSION（5）", info["version"], 5)
     check("结构：tasks 有 subtitle 列", "subtitle" in info["tasks_cols"], True)
 
 
