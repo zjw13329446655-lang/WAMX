@@ -15,6 +15,19 @@
 | v4.73 | `verify_v463_s8_ui.py` / `verify_v465.py` / `v466` / `v467` / `v468` | 快速档：页头搜索框布局修复（页头 svg/input 两行样式），已跑 `verify_v472.py` 155/155 + `s3` 125 / `s4s5` 125 / `v469` 40 / `v470` 31 | ✅ 已由 v4.74 标准档全量补跑（2026-12-10 全绿），清单清空 |
 | v4.71 | `verify_v463_s3_ui.py` / `s4s5` / `s8` / `verify_v465.py` / `v466` / `v467` / `v468` / `v469` | 快速档：仅滚动条宽度样式微调（10→6px），已跑 `verify_v470.py` 31/31 | ✅ 已由 v4.72 标准档全量补跑（2026-12-10 全绿），清单清空 |
 
+## 参考：最后一次全量（2026-12-14 · 应用 0.9.5 退出修复 + 应用内自更新，24 套）
+
+0.9.5 追加批次「退出卡顿修复 + Windows 应用内自更新」（壳退出路径/Job Object、后端下载器+3 API、壳 apply_update +
+PowerShell helper、更新进度卡 UI、DESIGN v4.85）为标准档，全量已跑（临时实例/临时库，不碰真实 library）：
+
+- 首轮 **23/24 EXIT 0**；`verify_v463_s3_ui` 失败原因是**测试前置**：脚本默认连开发机 8765，而当时 8765 已停。
+  已修脚本：无 `WAMX_BASE_URL` 且 8765 不可用时**自动起临时实例**（真实库快照，跑完销毁），复跑 **125/125**。
+- 其余 23 套：`update_core` 88、`update_gate` 50、`onboarding` 11、`shell_diagnostics` 83、`update_shell` 24、
+  `desktop_shell` 42、`mac_tauri` 31、`v483` 159、`v482` 51、`v479` 62、`v474` 135、`v472` 155、`s4s5` 125、`s8` 91、
+  `v465` 35、`v466` 20、`v467` 15、`v468` 41、`v469` 40、`v470` 31、`v475` 75、`v476` 101、`v477` 53
+- 日志 `work/audit/logs/v0.9.5-selfupdate-regression.log`（+ `tmp-s3.log` 复跑）；报告 `work/audit/v0.9.5-quit-and-selfupdate-report.md`
+- 注：本轮只进源码，**dist-kit / dist-mac 仍是改动前产物**；等 UI 改版后统一重打（且 kit 目录已含新的 program zip 步骤，zip 未重出）
+
 ## 参考：最后一次全量（2026-12-14 · 应用 0.9.5 启动失败诊断，24 套全绿）
 
 0.9.5 追加批次「启动失败诊断 + Windows Selector 事件循环」（壳 + 后端 + 新增 diagnostics 模块 + 3 个 Tauri 命令，动壳/接口）为标准档，
