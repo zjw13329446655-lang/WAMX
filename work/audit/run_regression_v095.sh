@@ -1,9 +1,9 @@
 #!/bin/bash
 # =============================================================================
-# WAMX 0.9.5 标准档全量回归 runner（默认 24 套，串行）
+# WAMX 0.9.5 标准档全量回归 runner（默认 28 套，串行）
 #
 # 用法（详见 work/audit/README.md）：
-#   bash work/audit/run_regression_v095.sh                        # 默认 24 套
+#   bash work/audit/run_regression_v095.sh                        # 默认 28 套
 #   WAMX_SUITES="verify_v467 verify_v468" bash ...               # 只跑指定的（逗号/空格分隔，可带 .py）
 #   WAMX_SKIP_SUITES="verify_mac_tauri" bash ...                 # 从选择集中排除
 #   WAMX_TAGS="backend" bash ...                                 # 按标签过滤：backend | ui | mac
@@ -61,6 +61,10 @@ DEFAULT_SUITES="
   verify_v475
   verify_v476
   verify_v477
+  verify_build_info
+  verify_p0_import
+  verify_p0_task_status
+  verify_p0_av
 "
 
 # ---------------------------------------------------------------------------
@@ -72,7 +76,8 @@ DEFAULT_SUITES="
 tags_of() {
   case "$1" in
     verify_update_core | verify_c1 | verify_c2 | verify_c3 | verify_b | verify_music | \
-      verify_bgm | verify_asr | verify_sub | verify_ratio)
+      verify_bgm | verify_asr | verify_sub | verify_ratio | verify_build_info | \
+      verify_p0_import | verify_p0_av)
       echo "backend" ;;
     verify_update_shell | verify_desktop_shell | verify_mac_tauri | verify_license_shell)
       echo "mac" ;;
@@ -80,6 +85,7 @@ tags_of() {
       verify_v463_s3_ui | verify_v463_s4s5_ui | verify_v463_s8_ui | \
       verify_v465 | verify_v466 | verify_v467 | verify_v468 | verify_v469 | verify_v470 | \
       verify_v472 | verify_v474 | verify_v475 | verify_v476 | verify_v477 | \
+      verify_p0_task_status | \
       verify_v479 | verify_v480 | verify_v482 | verify_v483 | \
       verify_b_ui | verify_c1_ui | verify_c2_ui | verify_c3_ui)
       echo "ui" ;;
@@ -186,13 +192,20 @@ if [ -n "$(git status --porcelain 2>/dev/null | head -1)" ]; then GIT_DIRTY="dir
 PY_VER="$("$PY" -V 2>&1 | head -1)"
 
 FFMPEG_BIN=""
-if [ -n "${QCMIX_FFMPEG_DIR:-}" ] && [ -x "${QCMIX_FFMPEG_DIR}/ffmpeg" ]; then
-  FFMPEG_BIN="${QCMIX_FFMPEG_DIR}/ffmpeg"
+ffmpeg_in_dir() { # $1=目录；兼容 Windows 的 ffmpeg.exe
+  for cand in "$1/ffmpeg" "$1/ffmpeg.exe"; do
+    if [ -x "$cand" ]; then echo "$cand"; return 0; fi
+  done
+  return 1
+}
+if [ -n "${QCMIX_FFMPEG_DIR:-}" ]; then
+  FFMPEG_BIN="$(ffmpeg_in_dir "$QCMIX_FFMPEG_DIR" || true)"
 fi
 if [ -z "$FFMPEG_BIN" ]; then
-  PLATFORM_TAG="$("$PY" -c 'import platform,sys; print(f"{sys.platform}-{platform.machine().lower()}")' 2>/dev/null || true)"
-  if [ -n "$PLATFORM_TAG" ] && [ -x "$ROOT/tools/ffmpeg/$PLATFORM_TAG/ffmpeg" ]; then
-    FFMPEG_BIN="$ROOT/tools/ffmpeg/$PLATFORM_TAG/ffmpeg"
+  # 与 backend/qcmix/utils.platform_tag() 同口径：Windows → win-amd64，macOS → darwin-arm64
+  PLATFORM_TAG="$("$PY" -c 'import platform,sys; print(("win-" if sys.platform.startswith("win") else sys.platform + "-") + platform.machine().lower())' 2>/dev/null || true)"
+  if [ -n "$PLATFORM_TAG" ]; then
+    FFMPEG_BIN="$(ffmpeg_in_dir "$ROOT/tools/ffmpeg/$PLATFORM_TAG" || true)"
   fi
 fi
 if [ -z "$FFMPEG_BIN" ]; then

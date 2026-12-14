@@ -1,9 +1,9 @@
 # work/audit · WAMX 验收脚本与回归套件
 
-> 本目录是 WAMX 的**验收 / 回归测试集**：40 个 `verify_*.py`、1 个临时实例启动器
+> 本目录是 WAMX 的**验收 / 回归测试集**：44 个 `verify_*.py`、1 个临时实例启动器
 > （`launch_c1_ui_server.py`）、3 个设计出图工具（`make_*`）、各轮交接报告（`*.md`）。
 >
-> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **24 套**；失败或**缺套件**都非 0 退出）。
+> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **28 套**；失败或**缺套件**都非 0 退出）。
 > - 运行产物（`logs/`、`shots/`、`__pycache__/`、`work/.cache/`、`work/ui-shots/`）**不入库**；
 >   报告 `.md` 与脚本入库（`.gitignore` 对 `work/` 走白名单，见仓库根 `.gitignore`）。
 
@@ -34,7 +34,7 @@ export QCMIX_FFMPEG_DIR=/path/to/ffmpeg-dir
 ### 1.2 跑法
 
 ```bash
-# 全量 24 套（约 15–25 分钟，M1 Pro 实测粗估）
+# 全量 28 套（约 16–26 分钟，M1 Pro 实测粗估）
 bash work/audit/run_regression_v095.sh
 
 # 单套（直接跑，脚本自己起临时实例/临时库）
@@ -59,7 +59,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 项 | 说明 |
 |---|---|
 | 退出码 | `0` = 全部通过；`非 0` = **失败套件数（含缺套件）**。缺 `.py` 会打印「缺套件 <name>」并记为失败，**不静默跳过**。 |
-| 默认套件 | 24 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
+| 默认套件 | 28 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
 | 过滤 | `WAMX_SUITES`（逗号或空格）→ 覆盖默认集；`WAMX_SKIP_SUITES` → 从选择集排除；`WAMX_TAGS`（`backend`/`ui`/`mac`，可逗号/竖线/空格多选）→ 按标签过滤。 |
 | 日志头 | 日期、`git rev-parse HEAD`（+ 工作树是否 dirty）、`uname -sm`、Python 版本、ffmpeg 首行版本、选择集。 |
 | 计时 | 每套记录 `EXIT <code> <耗时>s`；末尾打印 PASS/FAIL/缺套件与总耗时。 |
@@ -72,7 +72,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 
 ---
 
-## 2. 默认 24 套（`run_regression_v095.sh`）
+## 2. 默认 28 套（`run_regression_v095.sh`）
 
 依赖简写：`Py` = 纯 Python（临时库 + 临时端口），`PW` = Playwright（chromium），`FF` = ffmpeg/ffprobe，
 `壳` = 已构建 Tauri 壳，`.app` = `dist-mac/WAMX.app`。耗时为本机（Mac arm64）粗估，打 ⏱ 的是实测。
@@ -103,6 +103,10 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 22 | `verify_v475` | 搜索框聚焦态（冷光外扩）+ 页头/弹窗两处焦点语言一致 | PW | ~40s | ui |
 | 23 | `verify_v476` | 6 项 UI 待定：CTA/BGM 卡组宽、镜像两档、全部关闭按钮等 | PW | ~50s | ui |
 | 24 | `verify_v477` | 比例过滤放宽（跨比例自动填充开关）+ payload/可访问性 + 出片 | PW | ~35s | ui |
+| 25 | `verify_build_info` | 构建溯源：字段/注入优先级/git fallback/`--write`/`--expect-commit`/manifest build 对象 | Py | ⏱ 8s | backend |
+| 26 | `verify_p0_import` | A1 同名导入保护：A/B/坏文件/大小写/无 `.part`/重扫幂等 | Py + FF | ~10s | backend |
+| 27 | `verify_p0_task_status` | A2 任务状态：迁移 v4→v5 / 全跳过 / 部分 / 渲染中取消 / UI 文案 | PW + FF | ~25s | ui |
+| 28 | `verify_p0_av` | A3 音画：混音轨 / 慢放+水印 / BGM 时长 / 落库自检 / 快路径 | Py + FF | ~40s | backend |
 
 **注意**：壳相关套件（5/6/7）在无壳/非 macOS 上会打 `SKIP` 行并仍 EXIT 0（SKIP 不是失败）；
 macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKIP_SINGLE_INSTANCE=1` 兜底，
@@ -110,7 +114,7 @@ macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKI
 
 ---
 
-## 3. 其他可用套件（不在默认 24 套，按需单跑或加进 `WAMX_SUITES`）
+## 3. 其他可用套件（不在默认 28 套，按需单跑或加进 `WAMX_SUITES`）
 
 | 套件 | 测什么 | 依赖 | 预计耗时 | 标签 |
 |---|---|---|---|---|
@@ -127,7 +131,8 @@ macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKI
 | `verify_license_shell` | 壳层授权真实链路（debug 壳 + 本地假授权服务，不联网） | 壳 | ~30s | mac |
 
 > `verify_p0_import` / `verify_p0_task_status` / `verify_p0_av`（P0 修复验收）与 `verify_build_info`（构建溯源）
-> 由其他任务陆续新增，**暂不纳入默认集**；落地后可用 `WAMX_SUITES=<名字>` 单跑。
+> 已纳入默认集（#25–28）。只想跑 P0 批次：`WAMX_SUITES="verify_p0_import verify_p0_task_status verify_p0_av"`；
+> CI 无 Playwright 时用 `WAMX_TAGS=backend`（`verify_p0_task_status` 是 ui 标签，会被排除）。
 
 ## 4. 已废弃（保留文件仅作历史回归，不要纳入默认集）
 
