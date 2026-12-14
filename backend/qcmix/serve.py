@@ -2,6 +2,10 @@
 
 用法：python -m qcmix.serve   （或双击 start.command / start_windows.bat）
 桌面壳托管（Tauri v2）：WAMX_SIDECAR=1 python -m qcmix.serve（只跑服务，不开浏览器/窗口）
+
+事件循环（2026-12-14）：Windows 上 uvicorn 默认用 Proactor 事件循环，部分机器/安全软件环境
+会报 WinError 10014（AcceptEx 路径），表现为壳「本地服务 30 秒未就绪」。这里默认在 Windows
+切 WindowsSelectorEventLoopPolicy；`WAMX_LOOP=proactor` 可回退旧行为（排障用）。
 """
 from __future__ import annotations
 
@@ -19,6 +23,40 @@ from .api import app
 from .utils import DATA_ROOT
 
 LOG_KEEP_DAYS = 7
+
+
+def loop_kind(platform: str | None = None) -> str:
+    """事件循环策略：selector / proactor / default（platform 参数只为测试注入）。"""
+    forced = (os.environ.get("WAMX_LOOP") or "").strip().lower()
+    if forced in ("proactor", "selector"):
+        return forced
+    plat = platform if platform is not None else sys.platform
+    return "selector" if plat.startswith("win") else "default"
+
+
+def configure_event_loop(platform: str | None = None) -> str:
+    """按平台设置事件循环策略，返回实际生效的名字（启动日志里打印，真机排障用）。
+
+    Windows 默认 Proactor；个别机器/安全软件下 AcceptEx 会报 WinError 10014，
+    所以默认切 Selector（不支持 asyncio 子进程，但本项目没有用——ffmpeg 是同步 subprocess）。
+    """
+    kind = loop_kind(platform)
+    if kind == "proactor":
+        return "proactor"
+    if kind != "selector":
+        return "default"
+    try:
+        import asyncio
+
+        policy_cls = getattr(asyncio, "WindowsSelectorEventLoopPolicy", None)
+        if policy_cls is None:
+            # 非 Windows：没有这个策略类，保持默认（macOS/Linux 的默认循环本来就是 selector 家族）
+            return "default"
+        asyncio.set_event_loop_policy(policy_cls())
+        return "selector"
+    except Exception as exc:  # 切循环失败不能影响启动
+        print(f"事件循环切换失败，回退默认：{exc}")
+        return "default"
 
 
 def _force_utf8_stdio() -> None:
@@ -243,6 +281,8 @@ def _port_from_env() -> int:
 def main() -> None:
     _force_utf8_stdio()
     log_path = _setup_file_log()
+    loop_used = configure_event_loop()
+    print(f"asyncio 事件循环：{loop_used}（WAMX_LOOP={os.environ.get('WAMX_LOOP') or 'auto'}）")
 
     host = "127.0.0.1"
     port = int(os.environ.get("QCMIX_PORT", "8765"))
