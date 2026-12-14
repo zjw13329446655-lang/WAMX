@@ -15,6 +15,12 @@
 // 开发（macOS/Windows）直接 cargo run：自动找仓库里的 .venv Python 后端；
 // 生产：sidecar 二进制放 <应用根>/server/（PyInstaller onedir），或由 WAMX_SIDECAR_BIN 指定。
 // 排障：WAMX_GLASS=brand 强制品牌浅底（不试材质）、=native 强制尝试材质（失败自动降级）。
+// v0.9.5 追加（启动失败自助排查，详见 diagnostics.rs）：
+//   - 启动/健康检查失败时，错误页展示「现象 + 指引 + sidecar 日志尾部」，并落 logs/error-report.json；
+//   - 壳日志（sidecar 启动/退出码/健康检查过程）全部写 logs/desktop-shell.log（Windows GUI 没有控制台）；
+//   - sidecar 一旦退出就立刻给结论（端口被占 exit=2 不再干等 30 秒）；
+//   - 错误页按钮：重启应用 / 打开日志文件夹 / 换端口重试（用户主动点）/ 关闭应用；
+//   - 事件循环由 sidecar 侧决定（Windows 默认 Selector，WAMX_LOOP=proactor 回退）。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::{self, OpenOptions};
@@ -30,12 +36,16 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, 
 
 // v0.9.2 Margin 激活码 / 试用期授权接入层（SDK 在 vendor/margin-license/sdk/license，不改其源码）
 mod licensing;
+// v0.9.5 启动失败诊断（错误页 / 日志尾部 / error-report.json）
+mod diagnostics;
 
 const DEFAULT_PORT: u16 = 8765;
 // v4.82 满窗形态：窗口 = 卡片，尺寸直接等于内容尺寸（不再为留缝放大）。
 // 圆角（30）、卡片描边、标题带与窗口按钮全部由页面绘制，窗口四角透桌面。
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_POLL: Duration = Duration::from_millis(250);
+/// v0.9.5 追加：健康检查期间每 5s 落一行进度日志（Windows GUI 没有控制台，只能靠文件）。
+const HEALTH_LOG_EVERY: Duration = Duration::from_secs(5);
 const WINDOW_TITLE: &str = "WAMX";
 
 /// 界面是否真的加载完成（只认 http://127.0.0.1 的页面；占位页不算）。
@@ -299,6 +309,24 @@ pub(crate) fn log_shell(data_root: &Path, message: &str) {
     {
         let _ = writeln!(file, "{} [shell] {message}", timestamp());
     }
+}
+
+/// 壳数据根（setup 极早期还没写进 ShellState 时回退到解析结果）。
+fn shell_data_root(app: &tauri::AppHandle) -> PathBuf {
+    if let Some(state) = app.try_state::<ShellState>() {
+        if let Ok(guard) = state.data_root.lock() {
+            if let Some(root) = guard.as_ref() {
+                return root.clone();
+            }
+        }
+    }
+    resolve_data_root()
+}
+
+/// 壳日志：控制台 + `<数据根>/logs/desktop-shell.log`。
+/// Windows GUI 打包后没有控制台（eprintln 无处可看），关键路径必须走这里。
+fn shell_log(app: &tauri::AppHandle, message: &str) {
+    log_shell(&shell_data_root(app), message);
 }
 
 fn timestamp() -> String {
@@ -595,8 +623,62 @@ fn license_meta(app: tauri::AppHandle) -> Result<LicenseMetaDto, String> {
 /// v0.9.5 W1：错误页「重启应用」——重新拉起当前可执行文件（退出时会走清理链杀 sidecar）。
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
-    eprintln!("[shell] 用户点击重启应用");
+    shell_log(&app, "用户点击「重启应用」");
     app.restart();
+}
+
+/// v0.9.5 追加：错误页「换端口重试」——用户主动换端口（不做自动换端口，避免单实例复用语义变复杂）。
+#[tauri::command]
+fn restart_app_with_port(app: tauri::AppHandle, port: u16) {
+    if !(1024..=65535).contains(&port) {
+        shell_log(&app, &format!("换端口重试被拒绝：端口 {port} 不合法"));
+        return;
+    }
+    shell_log(&app, &format!("用户点击「换端口重试」→ {port}"));
+    std::env::set_var("WAMX_PORT", port.to_string());
+    std::env::remove_var("QCMIX_PORT");
+    app.restart();
+}
+
+/// v0.9.5 追加：错误页「打开日志文件夹」——打开 `<数据根>/logs`（error-report.json 也在这里）。
+#[tauri::command]
+fn open_logs_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = shell_data_root(&app).join("logs");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建日志目录失败：{e}"))?;
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(&dir);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("explorer");
+        c.arg(&dir);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(&dir);
+        c
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("打开日志文件夹失败：{e}"))?;
+    shell_log(&app, &format!("打开日志文件夹：{}", dir.display()));
+    Ok(dir.display().to_string())
+}
+
+/// v0.9.5 追加：错误页「关闭应用」——frameless 窗口没有系统关闭按钮，给一个明确出口。
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    shell_log(&app, "用户点击错误页「关闭应用」");
+    app.exit(0);
 }
 
 fn main() {
@@ -608,7 +690,10 @@ fn main() {
             license_activate,
             license_meta,
             open_license_url,
-            restart_app
+            restart_app,
+            restart_app_with_port,
+            open_logs_dir,
+            quit_app
         ])
         // v0.9.0 热更新一期：原生提示框 + 打开下载页
         .plugin(tauri_plugin_dialog::init())
@@ -632,7 +717,7 @@ fn main() {
             // v0.9.5 W1：macOS 应用菜单（编辑菜单让 Cmd+C/V/A 等系统快捷键可用）
             #[cfg(target_os = "macos")]
             if let Err(err) = setup_app_menu(app.handle()) {
-                eprintln!("[shell] 应用菜单安装失败：{err}");
+                shell_log(app.handle(), &format!("应用菜单安装失败：{err}"));
             }
 
             let data_root = resolve_data_root();
@@ -679,17 +764,17 @@ fn main() {
             // v4.79：透明窗口是「透真实桌面」的前提——页面根透明后，系统材质（Mica/Acrylic/
             // Vibrancy）才看得见；材质失败时页面改铺内置品牌浅底，窗口透明与否都不影响观感。
             .transparent(true)
-            .on_page_load(|_window, payload| {
+            .on_page_load(|window, payload| {
                 let is_app_url = payload.url().scheme() == "http";
                 match payload.event() {
                     tauri::webview::PageLoadEvent::Started => {
-                        eprintln!("[shell] 页面开始加载: {}", payload.url());
+                        shell_log(window.app_handle(), &format!("页面开始加载: {}", payload.url()));
                     }
                     tauri::webview::PageLoadEvent::Finished => {
                         if is_app_url {
                             PAGE_LOADED.store(true, Ordering::SeqCst);
                         }
-                        eprintln!("[shell] 页面加载完成: {}", payload.url());
+                        shell_log(window.app_handle(), &format!("页面加载完成: {}", payload.url()));
                     }
                 }
             })
@@ -779,26 +864,53 @@ fn main() {
 
 fn launch(ctx: Launch) {
     let app = ctx.window.app_handle().clone();
+    let data_root = ctx.data_root.clone();
 
     let mut cmd = match build_sidecar_command(&ctx.resource_root, &ctx.data_root, ctx.port) {
         Ok(cmd) => cmd,
         Err(err) => {
-            eprintln!("[shell] {err}");
-            show_error(&ctx.window, &err);
+            shell_log(&app, &format!("启动失败：{err}"));
+            let mut report = diagnostics::ErrorReport::new(
+                "WAMX 启动失败",
+                "找不到本地服务程序，无法启动。",
+            );
+            report.detail = err;
+            report.hints = vec![
+                "安装包可能不完整：重新安装 WAMX（或重新解压便携版），确认安装目录下有 server/wamx-server".to_string(),
+                "企业安全软件可能隔离了 wamx-server.exe：把安装目录加入白名单后重试".to_string(),
+                "仍失败：点「打开日志文件夹」，把 logs 目录打包发给我们".to_string(),
+            ];
+            let report = report.with_logs(&data_root);
+            diagnostics::show_error(&ctx.window, &data_root, &report);
             return;
         }
     };
 
+    shell_log(
+        &app,
+        &format!(
+            "启动 sidecar（端口 {}；资源根 {}；数据根 {}）",
+            ctx.port,
+            ctx.resource_root.display(),
+            data_root.display()
+        ),
+    );
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
             let msg = format!("无法启动本地服务：{err}");
-            eprintln!("[shell] {msg}");
-            show_error(&ctx.window, &msg);
+            shell_log(&app, &msg);
+            let mut report = diagnostics::ErrorReport::new("WAMX 启动失败", msg.clone());
+            report.hints = vec![
+                "安装包可能不完整或被杀软隔离：重新安装 / 加入白名单".to_string(),
+                "点「打开日志文件夹」把 logs 目录打包发给我们".to_string(),
+            ];
+            let report = report.with_logs(&data_root);
+            diagnostics::show_error(&ctx.window, &data_root, &report);
             return;
         }
     };
-    eprintln!("[shell] sidecar 已启动 pid={}", child.id());
+    shell_log(&app, &format!("sidecar 已启动 pid={}", child.id()));
     // v0.9.5 W1（Windows）：把 sidecar 放进 Job Object，壳崩溃时系统连带清理进程树
     #[cfg(windows)]
     let sidecar = Sidecar {
@@ -813,11 +925,6 @@ fn launch(ctx: Launch) {
         }
     }
 
-    // v0.9.5 W1：本地服务意外退出 → 主窗口错误页 + 「重启应用」按钮（冒烟模式跳过，避免自动退出误报）
-    if !smoke_enabled() {
-        spawn_sidecar_watch(app.clone());
-    }
-
     if smoke_enabled() {
         let handle = app.clone();
         std::thread::spawn(move || {
@@ -827,24 +934,79 @@ fn launch(ctx: Launch) {
         });
     }
 
-    let deadline = Instant::now() + HEALTH_TIMEOUT;
+    // ── 等本地服务就绪：sidecar 一旦退出就立刻给结论（端口被占 exit=2 不再干等 30 秒）──
+    let started = Instant::now();
+    let deadline = started + HEALTH_TIMEOUT;
+    let mut next_log = started + HEALTH_LOG_EVERY;
+    let mut passed = false;
     loop {
         if health_ok(ctx.port) {
+            passed = true;
             break;
         }
-        if Instant::now() >= deadline {
-            eprintln!("[shell] 本地服务 30 秒内未就绪，结束 sidecar");
-            shutdown(&app);
-            show_error(
-                &ctx.window,
-                &format!(
-                    "本地服务 30 秒内没有就绪（端口 {}）。请查看 logs/ 下的运行日志。",
-                    ctx.port
-                ),
+        if let Some(code) = take_sidecar_exit(&app) {
+            let code_text = code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "未知".to_string());
+            shell_log(
+                &app,
+                &format!("本地服务启动失败：sidecar 已退出（exit={code_text}），不再等待"),
             );
+            let report = diagnostics::startup_error_report(
+                &data_root,
+                ctx.port,
+                code,
+                HEALTH_TIMEOUT.as_secs(),
+                false,
+            );
+            diagnostics::show_error(&ctx.window, &data_root, &report);
             return;
         }
+        if Instant::now() >= deadline {
+            break;
+        }
+        if Instant::now() >= next_log {
+            let elapsed = started.elapsed().as_secs();
+            shell_log(
+                &app,
+                &format!("健康检查等待中（已 {elapsed}s，端口 {} 尚未返回 200）", ctx.port),
+            );
+            next_log = Instant::now() + HEALTH_LOG_EVERY;
+        }
         std::thread::sleep(HEALTH_POLL);
+    }
+    if !passed {
+        shell_log(
+            &app,
+            &format!(
+                "本地服务 {} 秒内未就绪（端口 {}），结束 sidecar 并显示错误页",
+                HEALTH_TIMEOUT.as_secs(),
+                ctx.port
+            ),
+        );
+        shutdown(&app);
+        let report = diagnostics::startup_error_report(
+            &data_root,
+            ctx.port,
+            None,
+            HEALTH_TIMEOUT.as_secs(),
+            true,
+        );
+        diagnostics::show_error(&ctx.window, &data_root, &report);
+        return;
+    }
+    shell_log(
+        &app,
+        &format!(
+            "健康检查通过（端口 {}，耗时 {:.1}s）",
+            ctx.port,
+            started.elapsed().as_secs_f64()
+        ),
+    );
+
+    // v0.9.5：服务就绪后才启动崩溃监控——启动期失败由上面的阻塞式错误页处理，避免双份错误页。
+    if !smoke_enabled() {
+        spawn_sidecar_watch(app.clone());
     }
 
     let url = format!(
@@ -866,7 +1028,13 @@ fn launch(ctx: Launch) {
             }
             Err(err) => {
                 log_shell(&ctx.data_root, &format!("URL 解析失败：{err}"));
-                show_error(&ctx.window, &format!("界面地址无效：{url}"));
+                let mut report = diagnostics::ErrorReport::new(
+                    "WAMX 界面地址无效",
+                    format!("无法把窗口导航到本地界面：{url}"),
+                );
+                report.detail = format!("{err}");
+                let report = report.with_logs(&data_root);
+                diagnostics::show_error(&ctx.window, &data_root, &report);
                 return;
             }
         }
@@ -889,10 +1057,20 @@ fn launch(ctx: Launch) {
         log_shell(&ctx.data_root, &format!("第 {attempt} 次加载未完成，准备重载"));
     }
     write_smoke_state(&ctx.data_root, ctx.glass, ctx.material, &url);
-    show_error(
-        &ctx.window,
-        &format!("界面加载失败（{url}）。本地服务可能在启动过程中退出，请查看 logs/ 下的日志后重启应用。"),
-    );
+    {
+        let mut report = diagnostics::ErrorReport::new(
+            "WAMX 界面加载失败",
+            format!("界面连续 3 次没有加载完成（{url}）。"),
+        );
+        report.detail = "本地服务可能已退出，或被安全软件拦截了本地回环请求。".to_string();
+        report.hints = vec![
+            "点「重启应用」再试一次".to_string(),
+            "点「打开日志文件夹」，把 logs 目录打包发给我们".to_string(),
+            "Windows 安全软件/企业代理可能拦截 127.0.0.1 访问：把 WAMX 加入白名单".to_string(),
+        ];
+        let report = report.with_logs(&data_root);
+        diagnostics::show_error(&ctx.window, &data_root, &report);
+    }
 }
 
 fn wait_page_loaded(timeout: Duration) -> bool {
@@ -913,7 +1091,7 @@ fn shutdown(app: &tauri::AppHandle) {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut slot) = state.sidecar.lock() {
             if let Some(mut sidecar) = slot.take() {
-                eprintln!("[shell] 结束 sidecar pid={}", sidecar.child.id());
+                shell_log(app, &format!("结束 sidecar pid={}", sidecar.child.id()));
                 sidecar.kill_tree();
             }
         }
@@ -934,13 +1112,16 @@ fn build_sidecar_command(resource_root: &Path, data_root: &Path, port: u16) -> R
             ));
         }
     } else if let Some(exe) = sidecar_exe(resource_root) {
-        eprintln!("[shell] 使用 sidecar：{}", exe.display());
+        log_shell(data_root, &format!("使用 sidecar：{}", exe.display()));
         Command::new(exe)
     } else if let Some((python, root)) = dev_python() {
-        eprintln!(
-            "[shell] 开发模式：{} -m qcmix.serve（cwd={}）",
-            python.display(),
-            root.display()
+        log_shell(
+            data_root,
+            &format!(
+                "开发模式：{} -m qcmix.serve（cwd={}）",
+                python.display(),
+                root.display()
+            ),
         );
         let mut dev = Command::new(python);
         dev.args(["-m", "qcmix.serve"]).current_dir(&root);
@@ -1244,23 +1425,24 @@ fn health_ok(port: u16) -> bool {
     }
 }
 
-fn show_error(window: &WebviewWindow, message: &str) {
-    let text = serde_json::to_string(message).unwrap_or_else(|_| "\"启动失败\"".to_string());
-    let js = format!(
-        r#"try {{
-          document.body.innerHTML = '<div style="max-width:560px;margin:0 auto;padding:18vh 40px 0;font:14px/1.8 -apple-system,BlinkMacSystemFont,\"Microsoft YaHei\",sans-serif">' +
-            '<h2 style="font-size:18px;margin:0 0 12px">WAMX 启动失败</h2>' +
-            '<p style="margin:0 0 10px;white-space:pre-wrap">{}</p>' +
-            '<p style="margin:20px 0 0"><button id="wamx-restart" style="height:34px;padding:0 18px;border:0;border-radius:17px;background:#1d1d1f;color:#fff;font-size:13px;cursor:pointer">重启应用</button></p>' +
-            '<p style="margin:14px 0 0;opacity:.6;font-size:12px">若反复出现，请查看 logs/ 下的运行日志。</p></div>' +
-            'document.getElementById(\"wamx-restart\").onclick = function() {{ try {{ window.__TAURI__.core.invoke(\"restart_app\"); }} catch (e) {{}} }};';
-        }} catch (e) {{}}"#,
-        text.trim_matches('"')
-    );
-    let _ = window.eval(&js);
+/// v0.9.5 W1：监控 sidecar 子进程；意外退出（非正常关窗/重启）→ 窗口显示错误页。
+/// 启动期（健康检查阶段）看 sidecar 是否已退出：Some(退出码) 表示已退出（None=还在跑）。
+fn take_sidecar_exit(app: &tauri::AppHandle) -> Option<Option<i32>> {
+    let state = app.try_state::<ShellState>()?;
+    let mut slot = state.sidecar.lock().ok()?;
+    let sidecar = slot.as_mut()?;
+    match sidecar.child.try_wait() {
+        Ok(Some(status)) => {
+            let code = status.code();
+            *slot = None;
+            Some(code)
+        }
+        _ => None,
+    }
 }
 
 /// v0.9.5 W1：监控 sidecar 子进程；意外退出（非正常关窗/重启）→ 窗口显示错误页。
+/// v0.9.5 追加：错误页带日志尾部 + 指引，并落 logs/error-report.json。
 fn spawn_sidecar_watch(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -1273,30 +1455,47 @@ fn spawn_sidecar_watch(app: tauri::AppHandle) {
         {
             return;
         }
-        let mut failure: Option<String> = None;
+        let mut exited: Option<Option<i32>> = None;
         if let Ok(mut slot) = state.sidecar.lock() {
             match slot.as_mut() {
                 None => return, // 已被正常清理
                 Some(sidecar) => match sidecar.child.try_wait() {
                     Ok(Some(status)) => {
-                        let code = status.code().unwrap_or(-1);
+                        exited = Some(status.code());
                         *slot = None;
-                        failure = Some(format!(
-                            "本地服务意外退出（exit={code}）。应用需要重启后才能继续使用。"
-                        ));
                     }
                     Ok(None) => {}
                     Err(err) => {
-                        failure = Some(format!("无法监控本地服务：{err}"));
+                        shell_log(&app, &format!("监控本地服务失败：{err}"));
                     }
                 },
             }
         }
-        if let Some(message) = failure {
-            eprintln!("[shell] {message}");
-            log_shell(&resolve_data_root(), &format!("{message}（显示错误页）"));
+        if let Some(code) = exited {
+            let data_root = shell_data_root(&app);
+            let message = format!(
+                "本地服务意外退出（exit={}）。应用需要重启后才能继续使用。",
+                code.unwrap_or(-1)
+            );
+            shell_log(&app, &format!("{message}（显示错误页）"));
+            let mut report = diagnostics::ErrorReport::new("WAMX 本地服务已停止", message);
+            report.detail = format!(
+                "端口 {}；数据根 {}；进程退出码 {}",
+                resolve_port(),
+                data_root.display(),
+                code.map(|c| c.to_string())
+                    .unwrap_or_else(|| "未知".to_string())
+            );
+            report.hints = vec![
+                "点「重启应用」重新拉起本地服务（已产出的成片记录都会保留）".to_string(),
+                "反复出现：点「打开日志文件夹」，把 logs 目录（含 error-report.json）打包发给我们"
+                    .to_string(),
+                "Windows 安全软件可能拦截/结束了 wamx-server.exe：把安装目录加入白名单后重试"
+                    .to_string(),
+            ];
+            let report = report.with_logs(&data_root);
             if let Some(window) = app.get_webview_window("main") {
-                show_error(&window, &message);
+                diagnostics::show_error(&window, &data_root, &report);
             }
             return;
         }

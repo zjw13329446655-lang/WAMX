@@ -1,15 +1,16 @@
 #!/bin/bash
-# WAMX 0.9.5 标准档全量回归（23 套，串行）
+# WAMX 0.9.5 标准档全量回归（24 套，串行）
 # 用法：bash work/audit/run_regression_v095.sh
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 1
-LOG="$ROOT/work/audit/logs/v0.9.5-mac-platform-regression.log"
+LOG="$ROOT/work/audit/logs/v0.9.5-final-regression.log"
 mkdir -p "$(dirname "$LOG")"
 : > "$LOG"
 SUITES=(
   verify_update_core
   verify_update_gate
   verify_onboarding
+  verify_shell_diagnostics
   verify_update_shell
   verify_desktop_shell
   verify_mac_tauri

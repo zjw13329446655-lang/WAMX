@@ -5,6 +5,10 @@
 > 相关：交接 `docs/交接-新会话-2026-12-11-Tauri公测路线.md`；壳工程 `desktop/tauri/`；报告 `work/audit/v4.78-tauri-w0-report.md`。
 
 > 2026-12-13：应用版本升到 **0.9.2**（强制更新 + Margin 激活码/试用期，见 `docs/热更新一期.md`、`docs/授权-Margin-接入.md`）；Windows 构建机新手指引 = `docs/Windows-构建机-上手指南.md`（check-env.ps1 + build.ps1 三步走）。
+>
+> 2026-12-14（0.9.5 追加）：**启动失败自助排查**——错误页带「现象 + 指引 + sidecar 日志尾部」，按钮（重启应用/打开日志文件夹/换端口重试/关闭应用），并落 `logs/error-report.json`；
+> sidecar 启动失败时不再干等 30 秒；壳日志全量落 `logs/desktop-shell.log`（Windows GUI 无控制台）；Windows 默认 Selector 事件循环（`WAMX_LOOP=proactor` 可回退）。
+> 排查手册见 **`docs/排障-启动失败与日志.md`**。
 
 ## 1. 目标产物与目录布局
 
@@ -132,9 +136,11 @@ CI（若改用 GitHub Actions）：`desktop/tauri/ci/windows-build.yml`（手动
 - **进程树兜底**：当前壳用 `taskkill /T /F`（Windows）/ 进程组 SIGTERM→SIGKILL（macOS）结束 sidecar；
   W1 计划换 `tauri-plugin-shell` 的 `set_process_group(true)`（Windows Job Object 语义更稳），
   并处理「出片中强退」时 ffmpeg 子进程的回收。
-- **日志桥接**（v4.79 起部分完成）：壳自身日志已写 `logs/desktop-shell.log`，sidecar stdout/stderr 仍进
-  `logs/desktop-sidecar.log`，应用日志 `logs/wamx-*.log`；W1 还需「打开日志目录」入口。
-- **异常恢复**：sidecar 异常退出时目前只显示错误页；W1 加「重启服务」按钮。
+- **日志桥接（0.9.5 完成）**：壳日志（含 sidecar 启动/退出码/健康检查过程）→ `logs/desktop-shell.log`；
+  sidecar stdout/stderr → `logs/desktop-sidecar.log`（含实际事件循环）；后端日志 → `logs/wamx-*.log`；
+  错误页诊断 → `logs/error-report.json`。错误页有「打开日志文件夹」按钮。
+- **异常恢复（0.9.5 完成）**：sidecar 异常退出 → 错误页（带日志尾部/指引）+「重启应用」；
+  启动期 sidecar 退出会立刻给结论（端口被占 exit=2 不再等 30 秒）。细节见 `docs/排障-启动失败与日志.md`。
 - **安装器/更新**：W3 接对象存储 manifest + minisign 校验（不签名仍必须校验更新包）。
 - **代码签名**：暂不做（接受 SmartScreen 警告）；公测后评估 OV/EV。
 - **macOS**：本壳在 macOS 上可用 `cargo run` 跑通（W0 验证）；**v4.79 已实现 macOS Vibrancy 透明窗口**，

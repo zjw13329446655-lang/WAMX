@@ -26,6 +26,9 @@
     "allow-license-activate",
     "allow-license-meta",
     "allow-open-license-url",
-    "allow-restart-app"
+    "allow-restart-app",
+    "allow-restart-app-with-port",
+    "allow-open-logs-dir",
+    "allow-quit-app"
   ]
 }
