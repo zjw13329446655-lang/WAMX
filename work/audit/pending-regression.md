@@ -15,6 +15,28 @@
 | v4.73 | `verify_v463_s8_ui.py` / `verify_v465.py` / `v466` / `v467` / `v468` | 快速档：页头搜索框布局修复（页头 svg/input 两行样式），已跑 `verify_v472.py` 155/155 + `s3` 125 / `s4s5` 125 / `v469` 40 / `v470` 31 | ✅ 已由 v4.74 标准档全量补跑（2026-12-10 全绿），清单清空 |
 | v4.71 | `verify_v463_s3_ui.py` / `s4s5` / `s8` / `verify_v465.py` / `v466` / `v467` / `v468` / `v469` | 快速档：仅滚动条宽度样式微调（10→6px），已跑 `verify_v470.py` 31/31 | ✅ 已由 v4.72 标准档全量补跑（2026-12-10 全绿），清单清空 |
 
+## 参考：最后一次全量（2026-12-14 · v0.9.6 P0 修复与工程化，28 套全绿）
+
+本批（A1 导入保护 / A2 任务状态 / A3 音画 / A6a 测试入库+runner / A6b 构建溯源 / A6c CI 文档）为标准档，
+全量已跑（临时实例/临时库，不碰真实 library 与 8765；runner 已改为失败非零退出）：
+
+- **28 套 EXIT 0 / 0 FAIL / 缺套件 0**，总耗时 844s：
+  `update_core` **88/88**、`update_gate` 50、`onboarding` 11、`shell_diagnostics` **84/84**、`update_shell` 24、
+  `desktop_shell` **43/43**、`mac_tauri` 31、`v483` 159、`v482` 51、`v479` 62、`v474` 135、`v472` 155、
+  `s3` 125、`s4s5` 125、`s8` 91、`v465` 35、`v466` 20、`v467` 15、`v468` 41、`v469` 40、`v470` 31、
+  `v475` 75、`v476` 101、`v477` 53、**`build_info` 58/58**、**`p0_import` 24/24**、**`p0_task_status` 34/34**、**`p0_av` 33/33**
+- 新增 4 套（#25–28）：`verify_build_info`、`verify_p0_import`、`verify_p0_task_status`（ui 标签）、`verify_p0_av`；
+  runner 默认集 24 → **28 套**，日志头写日期/HEAD/平台/Python/ffmpeg，`exit $fail` 真实退出码。
+- 本轮前两次全量各出现 1–2 个失败，均为**测试自身问题**（非产品回归），已修并复跑全绿：
+  ① `verify_desktop_shell` / `verify_shell_diagnostics` 崩溃恢复用例：杀 sidecar 时撞上壳「启动期 sidecar 退出」分支
+  （报「没有就绪」而非 W1「意外退出」）——改为先等壳日志「健康检查通过」再模拟崩溃；
+  ② `verify_v465` / `verify_sub` 硬编码 `user_version=4`，A2 升到 5 后过时——期望值同步到 5。
+- 渲染旧套件单独复跑（A3 改动后）：`verify_c3` / `verify_c1` / `verify_c2` / `verify_bgm` 全部 EXIT 0。
+- 日志 `work/audit/logs/v0.9.5-final-regression.log`；报告 `work/audit/v0.9.6-p0-fix-report.md`
+- 干净检出：worktree 全量 **28/28 EXIT 0**（835s）；全新 clone 子集 6/6（夹具库生效）。详见报告 §5.1；
+  **本轮不升版（0.9.5）、不重打 dmg/kit**；Windows 真机清单待出包后执行。
+- 清单状态：截至本轮无待补跑项。
+
 ## 参考：最后一次全量（2026-12-14 · 应用 0.9.5 退出修复 + 应用内自更新，24 套）
 
 0.9.5 追加批次「退出卡顿修复 + Windows 应用内自更新」（壳退出路径/Job Object、后端下载器+3 API、壳 apply_update +
