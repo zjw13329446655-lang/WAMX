@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-shell="tauri" data-frame="frameless" data-glass="brand">
+<head>
+<meta charset="utf-8">
+<title>WAMX · 应用内自更新（静态样张 · 2026-12-14）</title>
+<link rel="stylesheet" href="../../../web/static/tokens.css">
+<link rel="stylesheet" href="../../../web/static/style.css">
+<style>
+  /* 样张专用：只画状态卡，不接真实逻辑 */
+  body { margin: 0; background: #e9e9ec; }
+  .mock-stage {
+    position: relative; width: 1366px; height: 800px; margin: 0 auto;
+    overflow: hidden; background: var(--bg-1);
+  }
+  /* 模拟主界面背景被阻塞层压暗（实际是 blur 内容纸） */
+  .mock-bg {
+    position: absolute; inset: 0; padding: 32px 40px; box-sizing: border-box;
+    filter: blur(6px); opacity: .55;
+  }
+  .mock-bg .line { height: 14px; border-radius: 7px; background: var(--line-2); margin: 0 0 14px; }
+  .mock-bg .line.w40 { width: 40%; } .mock-bg .line.w60 { width: 60%; } .mock-bg .line.w28 { width: 28%; }
+  .mock-bg .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 28px; }
+  .mock-bg .card-ph { height: 180px; border-radius: var(--r-4); background: var(--card-float-bg); border: 1px solid var(--line-1); }
+
+  /* 进度卡（实现时会进 style.css，这里先定稿视觉） */
+  .update-card { width: min(var(--modal-w-sm), 92%); }
+  .upd-progress { width: 100%; display: flex; flex-direction: column; gap: var(--s-2); }
+  .upd-bar { height: 8px; border-radius: 4px; background: var(--line-1); overflow: hidden; }
+  .upd-bar > i { display: block; height: 100%; width: 42%; border-radius: 4px; background: var(--text-1); transition: width var(--t-base); }
+  .upd-meta { display: flex; justify-content: space-between; font-size: var(--fs-12); color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .upd-note { margin: 0; font-size: var(--fs-12); color: var(--text-2); line-height: 1.6; }
+  .upd-actions { display: flex; gap: var(--s-3); align-items: center; justify-content: center; flex-wrap: wrap; }
+  .upd-link { background: none; border: 0; padding: 0; font-size: var(--fs-12); color: var(--text-2); text-decoration: underline; cursor: pointer; }
+  .upd-link:hover { color: var(--text-1); }
+  .upd-err { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-3); border-radius: var(--r-3); background: rgba(196, 43, 28, .06); border: 1px solid rgba(196, 43, 28, .18); color: var(--danger, #c42b1c); font-size: var(--fs-12); line-height: 1.6; text-align: left; }
+  .upd-err b { font-weight: 600; }
+  .upd-dots { display: inline-flex; gap: 5px; align-items: center; }
+  .upd-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); opacity: .35; animation: updBlink 1.2s infinite ease-in-out; }
+  .upd-dots i:nth-child(2) { animation-delay: .2s; }
+  .upd-dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes updBlink { 0%, 100% { opacity: .25; transform: scale(.85); } 40% { opacity: .95; transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .upd-dots i { animation: none; opacity: .6; } .upd-bar > i { transition: none; } }
+  .mock-panel { position: absolute; left: 0; right: 0; bottom: 12px; display: flex; gap: 8px; justify-content: center; z-index: 60; }
+  .mock-panel button { font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+  .mock-panel button[aria-pressed="true"] { background: #1d1d1f; color: #fff; border-color: #1d1d1f; }
+</style>
+</head>
+<body>
+<div class="mock-stage">
+  <div class="mock-bg">
+    <div class="line w40"></div><div class="line w60"></div><div class="line w28"></div>
+    <div class="cards"><div class="card-ph"></div><div class="card-ph"></div><div class="card-ph"></div>
+      <div class="card-ph"></div><div class="card-ph"></div><div class="card-ph"></div></div>
+  </div>
+
+  <!-- ① 发现新版（强制） -->
+  <div class="license-gate update-gate" data-state="available" role="alertdialog" aria-modal="true" aria-label="WAMX 需要更新">
+    <section class="license-card update-card">
+      <div class="update-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>
+      </div>
+      <h2 class="update-title">WAMX 需要更新</h2>
+      <p class="update-text">当前版本 v0.9.5，最新版本 v0.9.6。</p>
+      <p class="update-text">此版本为强制更新，更新后才能继续使用。</p>
+      <p class="update-notes">本次更新：修复退出卡顿；应用内自更新；若干细节优化。</p>
+      <div class="upd-actions">
+        <button type="button" class="btn btn-primary update-download">立即更新（约 38 MB）</button>
+      </div>
+      <p class="update-hint">下载完成后会自动安装并重启，素材库与成片不受影响。</p>
+    </section>
+  </div>
+
+  <!-- ② 下载中 -->
+  <div class="license-gate update-gate" data-state="downloading" role="alertdialog" aria-modal="true" aria-label="正在下载更新">
+    <section class="license-card update-card">
+      <h2 class="update-title">正在下载更新 v0.9.6</h2>
+      <div class="upd-progress">
+        <div class="upd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" aria-label="下载进度"><i style="width:42%"></i></div>
+        <div class="upd-meta"><span>42%</span><span>16.1 MB / 38.3 MB · 2.4 MB/s</span></div>
+      </div>
+      <p class="upd-note">请保持应用开启，下载完成后会自动安装并重启；此过程不影响素材库与成片。</p>
+      <button type="button" class="upd-link">网络太慢？改为手动下载</button>
+    </section>
+  </div>
+
+  <!-- ③ 校验中 -->
+  <div class="license-gate update-gate" data-state="verifying" role="alertdialog" aria-modal="true" aria-label="正在校验更新包">
+    <section class="license-card update-card">
+      <h2 class="update-title">正在校验更新包</h2>
+      <div class="upd-progress">
+        <div class="upd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-label="校验进度"><i style="width:100%"></i></div>
+        <div class="upd-meta"><span>100%</span><span>38.3 MB / 38.3 MB</span></div>
+      </div>
+      <p class="upd-note">正在核对文件大小与 SHA-256 签名，确认更新包完整（约需几秒）。</p>
+    </section>
+  </div>
+
+  <!-- ④ 安装中 -->
+  <div class="license-gate update-gate" data-state="installing" role="alertdialog" aria-modal="true" aria-label="正在安装更新">
+    <section class="license-card update-card">
+      <h2 class="update-title">正在安装 v0.9.6</h2>
+      <p class="update-text">应用即将自动重启，请稍候。</p>
+      <p class="upd-note"><span class="upd-dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在替换程序文件（约 5–20 秒）</p>
+      <p class="update-hint">如果 60 秒内没有自动重启，请手动重新打开 WAMX。</p>
+    </section>
+  </div>
+
+  <!-- ⑤ 失败（可重试 + 打开下载页兜底） -->
+  <div class="license-gate update-gate" data-state="failed" role="alertdialog" aria-modal="true" aria-label="更新失败">
+    <section class="license-card update-card">
+      <h2 class="update-title">更新没有完成</h2>
+      <div class="upd-err"><span aria-hidden="true">⚠</span><span><b>下载中断：</b>网络连接在 62% 处断开。已下载的临时文件已清理，不会影响当前版本。</span></div>
+      <div class="upd-actions">
+        <button type="button" class="btn btn-primary update-download">重试更新</button>
+        <button type="button" class="btn btn-ghost">打开下载页</button>
+      </div>
+      <p class="update-hint">反复失败请把「设置 → 更多 → 打开日志文件夹」里的 logs 发给我们。</p>
+    </section>
+  </div>
+
+  <!-- ⑥ 可选更新（非强制，浮层不阻塞） -->
+  <div class="modal upd-optional" data-state="optional" role="dialog" aria-modal="true" aria-label="WAMX 有新版本">
+    <section class="license-card update-card">
+      <h2 class="update-title">WAMX 有新版本 v0.9.6</h2>
+      <p class="update-text">当前版本 v0.9.5。可以现在更新，也可以稍后再说。</p>
+      <p class="update-notes">本次更新：修复退出卡顿；应用内自更新；若干细节优化。</p>
+      <div class="upd-actions">
+        <button type="button" class="btn btn-primary update-download">立即更新</button>
+        <button type="button" class="btn btn-ghost">稍后</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="mock-panel" role="group" aria-label="切换状态">
+    <button data-go="available">① 发现新版</button>
+    <button data-go="downloading">② 下载中</button>
+    <button data-go="verifying">③ 校验中</button>
+    <button data-go="installing">④ 安装中</button>
+    <button data-go="failed">⑤ 失败</button>
+    <button data-go="optional">⑥ 可选更新</button>
+  </div>
+</div>
+<script>
+  const states = ["available", "downloading", "verifying", "installing", "failed", "optional"];
+  function show(state) {
+    states.forEach((s) => {
+      document.querySelectorAll('[data-state]').forEach((el) => {
+        el.style.display = el.getAttribute("data-state") === state ? "" : "none";
+      });
+    });
+    document.querySelectorAll(".mock-panel button").forEach((b) => {
+      b.setAttribute("aria-pressed", b.getAttribute("data-go") === state ? "true" : "false");
+    });
+  }
+  document.querySelectorAll(".mock-panel button").forEach((b) => {
+    b.onclick = () => show(b.getAttribute("data-go"));
+  });
+  // 供截图脚本使用：?state=downloading
+  const q = new URLSearchParams(location.search);
+  show(q.get("state") || "available");
+</script>
+</body>
+</html>

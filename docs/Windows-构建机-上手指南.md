@@ -50,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 **成功口径**：
 
-- 产物：`out\WAMX_0.9.5_x64-setup.exe` + `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
+- 产物：`out\WAMX_0.9.5_x64-setup.exe`（安装器）+ `out\wamx-program-0.9.5.zip`（**应用内自更新包**，约 30–40MB）+ `out\portable\WAMX.exe` + `out\BUILD-INFO.txt`
 - `build-log.txt` 末尾出现类似：`冒烟通过：页面加载成功、退出码 0、sidecar 已清理`
 - 失败也没关系：**把 `build-log.txt` 发回**，里面每一步都有明确原因。
 
@@ -111,7 +111,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -SkipPrereq
 
 1. `build-log.txt`（**最重要**，成功/失败都发）
 2. `env-report.txt`（跑了自检就发）
-3. `out\BUILD-INFO.txt`
+3. `out\WAMX_0.9.5_x64-setup.exe` + **`out\wamx-program-0.9.5.zip`**（应用内自更新用；没有它客户端只能打开下载页）
+4. `out\BUILD-INFO.txt`
 4. `out\portable\logs\wamx-*.log`、`out\portable\logs\desktop-shell.log`
 5. 窗口截图（浅/深）+ 更新弹窗截图
 
