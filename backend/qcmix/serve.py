@@ -18,7 +18,7 @@ import webbrowser
 
 import uvicorn
 
-from . import db, library, tasks
+from . import build_info, db, library, tasks
 from .api import app
 from .utils import DATA_ROOT
 
@@ -281,6 +281,8 @@ def _port_from_env() -> int:
 def main() -> None:
     _force_utf8_stdio()
     log_path = _setup_file_log()
+    # A6b 构建溯源：启动日志第一行（同时进控制台与 logs/wamx-*.log），排障时先看这行
+    print(build_info.log_line())
     loop_used = configure_event_loop()
     print(f"asyncio 事件循环：{loop_used}（WAMX_LOOP={os.environ.get('WAMX_LOOP') or 'auto'}）")
 

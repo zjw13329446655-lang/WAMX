@@ -12,6 +12,35 @@ from PyInstaller.utils.hooks import (
 
 HERE = os.path.abspath(os.getcwd())
 
+
+def _ensure_build_info():
+    """A6b 兜底：构建脚本没预生成 BUILD-INFO 时，打包前自己生成一次（失败只告警）。"""
+    staging = os.path.join(HERE, "work", ".cache", "build-info")
+    if os.path.exists(os.path.join(staging, "BUILD-INFO.json")):
+        return
+    import subprocess
+    import sys as _sys
+    env = dict(os.environ)
+    backend = os.path.join(HERE, "backend")
+    env["PYTHONPATH"] = backend + ((os.pathsep + env["PYTHONPATH"]) if env.get("PYTHONPATH") else "")
+    try:
+        subprocess.run([_sys.executable, "-m", "qcmix.build_info", "--write", staging],
+                       cwd=HERE, env=env, check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:  # noqa: BLE001 —— 构建溯源不能阻断打包
+        print("WARN: BUILD-INFO 自动生成失败（包内将不含构建溯源）：%s" % exc)
+
+
+def _build_info_datas():
+    """A6b 构建溯源（2026-12-14）：BUILD-INFO 存在才打进 _internal/（缺失不报错）。"""
+    _ensure_build_info()
+    out = []
+    for name in ("BUILD-INFO.json", "BUILD-INFO.txt"):
+        path = os.path.join(HERE, "work", ".cache", "build-info", name)
+        if os.path.exists(path):
+            out.append((path, "."))
+    return out
+
 hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("faster_whisper")
@@ -50,6 +79,7 @@ datas = (
     collect_data_files("faster_whisper")
     + collect_data_files("ctranslate2")
     + collect_data_files("onnxruntime")
+    + _build_info_datas()
 )
 binaries = (
     collect_dynamic_libs("ctranslate2")

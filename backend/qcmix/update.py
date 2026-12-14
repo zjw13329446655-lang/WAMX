@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import minisign
+from .build_info import build_info as _build_info
 from .utils import DATA_ROOT
 from .version import CHANNEL_DEFAULT, __version__
 
@@ -403,6 +404,9 @@ def check_for_update(force: bool = False) -> dict:
 
 
 def version_info() -> dict:
+    # A6b 构建溯源（2026-12-14）：build_* / model 是可加字段（旧页面/旧客户端忽略未知
+    # 字段，旧字段语义不变）；数据来源与优先级见 backend/qcmix/build_info.py。
+    build = _build_info()
     return {
         "version": __version__,
         "channel": channel(),
@@ -410,6 +414,11 @@ def version_info() -> dict:
         "manifest_url": manifest_url(),
         "update_disabled": _env_on("WAMX_UPDATE_DISABLE") or _env_on("WAMX_DISABLE_UPDATE"),
         "ttl": _ttl(),
+        "build_id": build["build_id"],
+        "build_commit": build["build_commit"],
+        "build_time": build["build_time"],
+        "build_platform": build["build_platform"],
+        "model": build["model"],
     }
 
 # ── 应用内自更新下载器（2026-12-14，方案 A：程序 zip 增量替换）─────────────

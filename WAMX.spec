@@ -36,11 +36,44 @@ excludes = [
     "matplotlib", "tkinter", "PyQt5", "PySide6", "IPython", "pytest",
 ]
 
+# A6b 构建溯源（2026-12-14）：构建脚本会先把 BUILD-INFO.json/txt 生成到
+# work/.cache/build-info/（python -m qcmix.build_info --write …），这里把它**存在才加**
+# 进 _internal/（运行时 qcmix.build_info 用 sys._MEIPASS 找到它）。
+# 兜底：构建脚本没预生成时（kit 的 build.ps1 / CI 直接调 pyinstaller），打包前自己生成一次
+# ——CI 有 git checkout 时能拿到真实 commit；kit 无 .git 时 commit 为空但平台/时间可查。
+# 任何失败都只告警，不阻塞打包（与旧流程向后兼容）。
+def _ensure_build_info():
+    staging = os.path.join(HERE, "work", ".cache", "build-info")
+    if os.path.exists(os.path.join(staging, "BUILD-INFO.json")):
+        return
+    import subprocess
+    import sys as _sys
+    env = dict(os.environ)
+    backend = os.path.join(HERE, "backend")
+    env["PYTHONPATH"] = backend + ((os.pathsep + env["PYTHONPATH"]) if env.get("PYTHONPATH") else "")
+    try:
+        subprocess.run([_sys.executable, "-m", "qcmix.build_info", "--write", staging],
+                       cwd=HERE, env=env, check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:  # noqa: BLE001 —— 构建溯源不能阻断打包
+        print("WARN: BUILD-INFO 自动生成失败（包内将不含构建溯源）：%s" % exc)
+
+
+def _build_info_datas():
+    _ensure_build_info()
+    out = []
+    for name in ("BUILD-INFO.json", "BUILD-INFO.txt"):
+        path = os.path.join(HERE, "work", ".cache", "build-info", name)
+        if os.path.exists(path):
+            out.append((path, "."))
+    return out
+
+
 a = Analysis(
     ["run_wamx.py"],
     pathex=[HERE, os.path.join(HERE, "backend")],
     binaries=[],
-    datas=[],
+    datas=_build_info_datas(),
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

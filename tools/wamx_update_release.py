@@ -16,6 +16,9 @@ manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 
       "notes": "修复…",
       "min_supported": "0.1.0",
       "mandatory": true,
+      "build": {"build_id": "0.9.5+88a538cd42cb", "build_commit": "88a538c…",
+                "build_time": "2026-12-14T07:30:00Z", "build_platform": "macos-arm64",
+                "model": "whisper-medium", "dirty": false, "version": "0.9.5"},
       "files": [
         {"kind": "installer", "platform": "windows-x86_64",
          "name": "WAMX_0.9.5_x64-setup.exe", "size": 123, "sha256": "…",
@@ -25,6 +28,9 @@ manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 
          "path": "releases/stable/0.9.5/WAMX-0.9.5-arm64.dmg"}
       ]
     }
+
+    `build` 是 A6b 构建溯源（2026-12-14）追加的 additive 字段：旧客户端忽略；
+    取值优先用产物目录里的 BUILD-INFO.json（包内真值），否则回退发布机源码 HEAD。
 
     客户端（backend/qcmix/update.py）按自身平台挑 installer；旧 manifest 没有 platform 时
     只兼容 Windows（Mac 客户端不会去打开 .exe）。产物识别规则：
@@ -40,7 +46,7 @@ manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 
     .venv/bin/python tools/wamx_update_release.py build \
         --artifacts dist-release/0.9.0 \
         --version 0.9.0 --channel stable --notes "首个公测版" \
-        --out releases
+        --out releases --expect-commit $(git rev-parse HEAD)
 然后按 `<out>/UPLOAD.md` 里的 coscli 命令上传（需要对象存储密钥，仓库里不放）。
 """
 from __future__ import annotations
@@ -56,6 +62,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from qcmix import minisign  # noqa: E402
+from qcmix.build_info import build_info as current_build_info  # noqa: E402
 from qcmix.version import __version__ as CODE_VERSION  # noqa: E402
 
 DEFAULT_KEY = ROOT / "work" / ".keys" / "wamx-update-secret.json"
@@ -75,6 +82,12 @@ PLATFORM_MACOS = "macos-aarch64"
 #: 默认双平台（2026-12-14 产品拍板：0.9.5 起 Windows + Mac 同版发布）；
 #: 单平台发布加 --allow-missing-platform 显式放宽。
 DEFAULT_PLATFORMS = f"{PLATFORM_WINDOWS},{PLATFORM_MACOS}"
+
+#: manifest `build` 对象保留字段（A6b：包内能查到的构建溯源信息）
+BUILD_META_FIELDS = (
+    "build_id", "build_commit", "build_time", "build_platform", "model",
+    "dirty", "version",
+)
 
 
 def classify_artifact(name: str) -> tuple[str, str] | None:
@@ -108,8 +121,42 @@ def collect_files(artifacts: Path) -> list[dict]:
     return out
 
 
+# ── 构建溯源（A6b，2026-12-14）────────────────────────────────────────────
+def find_artifact_build_info(artifacts: Path) -> Path | None:
+    """在产物目录里找 BUILD-INFO.json（构建脚本随包/随产物生成时用它作为「包内真值」）。"""
+    for path in sorted(artifacts.rglob("BUILD-INFO.json")):
+        if path.is_file():
+            return path
+    return None
+
+
+def collect_build_meta(artifacts: Path) -> tuple[dict, str]:
+    """返回 (build 溯源 dict, 来源说明)。
+
+    优先级：产物目录里的 BUILD-INFO.json（包内真值）＞ 发布机源码 HEAD（qcmix.build_info）。
+    `--expect-commit` 校验的就是这里返回的 build_commit —— 发布前核对「包内 commit == 期望」。
+    """
+    path = find_artifact_build_info(artifacts)
+    if path is not None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and str(data.get("build_commit") or "").strip():
+                return data, f"产物 BUILD-INFO（{path.relative_to(artifacts)}）"
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            print(f"⚠️ 无法解析 {path}：{exc}（回退到发布机源码 HEAD）")
+    info = current_build_info()
+    source = "发布机源码（git HEAD）" if info.get("build_commit") else "发布机源码（无 git）"
+    return info, source
+
+
+def manifest_build(meta: dict) -> dict:
+    """manifest 里的 `build` 对象（additive：旧客户端忽略未知字段）。"""
+    return {key: meta[key] for key in BUILD_META_FIELDS if key in meta}
+
+
 def build_manifest(version: str, channel: str, notes: str, min_supported: str,
-                   files: list[dict], mandatory: bool = True) -> dict:
+                   files: list[dict], mandatory: bool = True,
+                   build: dict | None = None) -> dict:
     def pub(item: dict) -> dict:
         entry = {"kind": item["kind"]}
         plat = str(item.get("platform") or "").strip()
@@ -120,7 +167,7 @@ def build_manifest(version: str, channel: str, notes: str, min_supported: str,
                       "path": f"releases/{channel}/{version}/{item['name']}"})
         return entry
 
-    return {
+    manifest = {
         "schema": SCHEMA,
         "channel": channel,
         "version": version,
@@ -129,8 +176,11 @@ def build_manifest(version: str, channel: str, notes: str, min_supported: str,
         # 强制更新（2026-12-13 产品拍板）：默认 true；客户端据此去掉「稍后」
         "mandatory": bool(mandatory),
         "min_supported": min_supported,
-        "files": [pub(f) for f in files],
     }
+    if build:
+        manifest["build"] = build
+    manifest["files"] = [pub(f) for f in files]
+    return manifest
 
 
 def cmd_build(args) -> int:
@@ -143,6 +193,23 @@ def cmd_build(args) -> int:
         print(f"版本不一致：--version {args.version} 与 backend/qcmix/version.py 的 {CODE_VERSION} 不同。")
         print("先改 backend/qcmix/version.py、tauri.conf.json、pyproject.toml，或加 --allow-version-mismatch 明确放行。")
         return 2
+
+    # A6b 构建溯源：--expect-commit 不一致 → 拒绝发布（打印两边值，避免把非预期源码的包发出去）
+    build_meta, build_source = collect_build_meta(artifacts)
+    if args.expect_commit:
+        want = str(args.expect_commit).strip().lower()
+        have = str(build_meta.get("build_commit") or "").strip().lower()
+        if not have:
+            print(f"build_commit 校验失败 → 拒绝发布：构建信息里没有 build_commit（来源：{build_source}）")
+            print(f"  --expect-commit：{want}")
+            print("  产物目录缺少 BUILD-INFO.json 且发布机不是 git 工作区；请先按构建脚本生成 BUILD-INFO。")
+            return 2
+        if have != want:
+            print("build_commit 不一致 → 拒绝发布：")
+            print(f"  构建信息（{build_source}）：{have}")
+            print(f"  --expect-commit           ：{want}")
+            return 2
+        print(f"build_commit 校验通过：{have}（来源：{build_source}）")
 
     files = collect_files(artifacts)
     if not files:
@@ -171,7 +238,7 @@ def cmd_build(args) -> int:
     if args.notes_file:
         notes = Path(args.notes_file).read_text(encoding="utf-8")
     manifest = build_manifest(args.version, args.channel, notes, args.min_supported, files,
-                              mandatory=args.mandatory)
+                              mandatory=args.mandatory, build=manifest_build(build_meta))
     body = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
     key = json.loads(Path(args.key).read_text(encoding="utf-8"))
@@ -241,6 +308,7 @@ def cmd_build(args) -> int:
 
     print("== 发布包已生成 ==")
     print("版本：", args.version, "通道：", args.channel)
+    print("构建：", build_meta.get("build_id", "?"), f"（commit {build_meta.get('build_commit') or '?'}，来源：{build_source}）")
     print("manifest：", out / "manifest.json")
     print("签名：", out / "manifest.json.minisig")
     for f in files:
@@ -272,6 +340,9 @@ def main() -> int:
     b.add_argument("--out", default=str(ROOT / "releases"))
     b.add_argument("--base-url",
                    default="https://wamx-release-1556589447.cos.ap-chengdu.myqcloud.com")
+    b.add_argument("--expect-commit", default="",
+                   help="要求构建对应的 git commit 与 BUILD-INFO/仓库 HEAD 完全一致（不一致拒绝发布，"
+                        "防止「包内源码不是预期提交」）")
     b.add_argument("--allow-version-mismatch", action="store_true")
     b.set_defaults(func=cmd_build)
     args = ap.parse_args()

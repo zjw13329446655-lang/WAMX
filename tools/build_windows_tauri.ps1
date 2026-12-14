@@ -18,14 +18,79 @@ Set-Location $Root
 
 Write-Host "== WAMX Tauri Windows 构建 ==" -ForegroundColor Cyan
 
+# ── 构建溯源（A6b，2026-12-14）：生成 BUILD-INFO 并随包分发 ──────────────────
+# build_id = {版本}+{commit[:12]}，同一提交重打两次 build_commit/build_id 一致。
+# 落盘两处：work\.cache\build-info\（WAMX.spec 在 PyInstaller 阶段打进 server\_internal\）
+#          与 dist\wamx-server\（sidecar 同目录，运行时 build_info() 优先读这里）。
+# 离线补打可用环境变量 WAMX_BUILD_COMMIT / WAMX_BUILD_TIME 覆盖注入值。
+$BuildInfoDir = Join-Path $Root "work\.cache\build-info"
+if (-not $env:WAMX_BUILD_PLATFORM) { $env:WAMX_BUILD_PLATFORM = "windows-amd64" }
+if (-not $env:WAMX_BUILD_MODEL) {
+  $env:WAMX_BUILD_MODEL = $(if (Test-Path (Join-Path "models" $Model)) { $Model } else { "none" })
+}
+if (-not $env:WAMX_BUILD_TIME) {
+  $env:WAMX_BUILD_TIME = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+$FfmpegExe = "tools\ffmpeg\win-amd64\ffmpeg.exe"
+if (-not $env:WAMX_BUILD_FFMPEG -and (Test-Path $FfmpegExe)) {
+  $env:WAMX_BUILD_FFMPEG = (& $FfmpegExe -version 2>$null | Select-Object -First 1)
+}
+
+function Write-BuildInfo {
+  # 生成 BUILD-INFO.json/txt 到 staging 目录（不写源码树：work\.cache\ 已被 gitignore）
+  $py = Join-Path $Root ".venv\Scripts\python.exe"
+  if (-not (Test-Path $py)) {
+    Write-Warning "缺少 .venv\Scripts\python.exe：本次构建不含 BUILD-INFO（构建溯源不可用）"
+    return
+  }
+  $oldPyPath = $env:PYTHONPATH
+  $env:PYTHONPATH = (Join-Path $Root "backend")
+  try {
+    & $py -m qcmix.build_info --write $BuildInfoDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "qcmix.build_info 退出码 $LASTEXITCODE" }
+  } catch {
+    throw "BUILD-INFO 生成失败（拒绝继续：否则包内无法溯源）：$($_.Exception.Message)"
+  } finally {
+    if ($null -eq $oldPyPath) {
+      Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+    } else {
+      $env:PYTHONPATH = $oldPyPath
+    }
+  }
+  $info = Get-Content (Join-Path $BuildInfoDir "BUILD-INFO.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+  Write-Host "      BUILD-INFO：$($info.build_id)（$($info.build_platform)，模型 $($info.model)）"
+}
+
+function Copy-BuildInfoToSidecar {
+  # BUILD-INFO 放到 sidecar 可执行文件旁（安装器会把 server\ 整个复制进包）
+  $target = "dist\wamx-server"
+  if (-not (Test-Path $target)) {
+    Write-Warning "dist\wamx-server 不存在：BUILD-INFO 未复制到 sidecar 旁（构建溯源不可用）"
+    return
+  }
+  $copied = 0
+  foreach ($name in @("BUILD-INFO.json", "BUILD-INFO.txt")) {
+    $src = Join-Path $BuildInfoDir $name
+    if (Test-Path $src) { Copy-Item -Force $src (Join-Path $target $name); $copied++ }
+  }
+  if ($copied -eq 0) {
+    Write-Warning "BUILD-INFO 未生成：$target\ 里没有构建溯源文件"
+  } else {
+    Write-Host "      BUILD-INFO 已复制到 $target\（随 server\ 资源进安装器）"
+  }
+}
+
 Write-Host "[1/5] 构建 sidecar（PyInstaller onedir，无控制台）"
 if ($SkipPyInstaller) {
   if (-not (Test-Path "dist\wamx-server\wamx-server.exe")) { throw "dist\wamx-server 不存在，去掉 -SkipPyInstaller 重新构建" }
   Write-Host "      复用 dist\wamx-server"
+  Write-BuildInfo
 } else {
   if (-not (Test-Path ".venv")) { py -3.11 -m venv .venv }
   & .venv\Scripts\python -m pip install -U pip wheel
   & .venv\Scripts\python -m pip install -e . pyinstaller
+  # staging 必须在 PyInstaller 之前生成：WAMX.spec 条件性把它打进 server\_internal\
+  Write-BuildInfo
   $env:WAMX_EXE_NAME = "wamx-server"
   $env:WAMX_CONSOLE = "0"
   & .venv\Scripts\pyinstaller --noconfirm --clean WAMX.spec
@@ -33,6 +98,7 @@ if ($SkipPyInstaller) {
   Remove-Item Env:WAMX_CONSOLE -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path "dist\wamx-server\wamx-server.exe")) { throw "sidecar 构建产物缺失：dist\wamx-server\wamx-server.exe" }
+Copy-BuildInfoToSidecar
 
 Write-Host "[2/5] 组装 bundle 资源（server/web/tools/models）"
 $Bundle = Join-Path $Root "desktop\tauri\bundle"

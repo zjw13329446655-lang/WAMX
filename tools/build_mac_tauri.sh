@@ -56,6 +56,31 @@ export PATH="$CARGO_HOME/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then echo "缺少 cargo（work/.toolchain）"; exit 1; fi
 echo "OK：Python / PyInstaller / ffmpeg bundle / cargo 就绪"
 
+# ── [1.5/6] 构建溯源（A6b）：一次生成 BUILD-INFO，随 .app / dmg 一起进包 ──────
+# 落盘两处（运行时 build_info() 按优先级查找）：
+#   1. work/.cache/build-info/ —— WAMX.spec 在 PyInstaller 阶段打进 server/_internal/；
+#   2. dist/wamx-server/       —— sidecar 可执行文件旁（随 .app/Contents/Resources/server 进包）。
+# 同一提交重打两次：build_commit/build_id 一致（build_time 允许不同）；可手工设置
+# WAMX_BUILD_COMMIT/WAMX_BUILD_TIME 覆盖（离线构建/补打场景）。
+BUILD_INFO_DIR="$ROOT/work/.cache/build-info"
+mkdir -p "$BUILD_INFO_DIR"
+export WAMX_BUILD_PLATFORM="${WAMX_BUILD_PLATFORM:-macos-arm64}"
+if [ "$WITH_MODEL" = 1 ] && [ -d "$ROOT/models/whisper-medium" ]; then
+  export WAMX_BUILD_MODEL="${WAMX_BUILD_MODEL:-whisper-medium}"
+else
+  export WAMX_BUILD_MODEL="${WAMX_BUILD_MODEL:-none}"
+fi
+export WAMX_BUILD_TIME="${WAMX_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+export WAMX_BUILD_FFMPEG="${WAMX_BUILD_FFMPEG:-$("$BUNDLE/bin/ffmpeg" -version 2>/dev/null | head -1 || true)}"
+PYTHONPATH="$ROOT/backend" "$PY" -m qcmix.build_info --write "$BUILD_INFO_DIR" >/dev/null \
+  || { echo "BUILD-INFO 生成失败（包内将无法溯源，拒绝继续）"; exit 1; }
+BUILD_ID="$("$PY" - "$BUILD_INFO_DIR/BUILD-INFO.json" <<'EOF'
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["build_id"])
+EOF
+)"
+echo "OK：BUILD-INFO ${BUILD_ID}（模型：$([ "$WITH_MODEL" = 1 ] && echo 随包 || echo 不含)）"
+
 # ── [2/6] 打 sidecar（PyInstaller onedir，无控制台）────────────────────────
 if [ "$SKIP_SIDECAR" = 1 ] && [ -x "$ROOT/dist/wamx-server/wamx-server" ]; then
   echo "== [2/6] 复用已有 sidecar：dist/wamx-server =="
@@ -71,6 +96,8 @@ mkdir -p "$PYINSTALLER_CONFIG_DIR"
 fi
 SIDECAR="$ROOT/dist/wamx-server/wamx-server"
 [ -x "$SIDECAR" ] || { echo "sidecar 产物不存在：$SIDECAR"; exit 1; }
+# BUILD-INFO 同时放到 sidecar 可执行文件旁（运行时优先读这里；确保 .app 里有，进而进 dmg）
+cp "$BUILD_INFO_DIR/BUILD-INFO.json" "$BUILD_INFO_DIR/BUILD-INFO.txt" "$ROOT/dist/wamx-server/"
 echo "OK：sidecar $(du -h "$SIDECAR" | cut -f1)"
 
 # ── [3/6] 编壳（release）──────────────────────────────────────────────────
