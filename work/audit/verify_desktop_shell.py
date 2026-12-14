@@ -202,6 +202,7 @@ def skip_if_external_running() -> bool:
 
 def run_shell_smoke(extra_env: dict | None = None) -> tuple[subprocess.Popen, str, Path]:
     """起一次 Tauri 壳（smoke 模式，页面就绪 1.5s 后自动退出），返回 (proc, log_text, smoke_json)。"""
+    CACHE.mkdir(parents=True, exist_ok=True)   # verify_update_shell 会 import 本函数，不能依赖 main() 先建目录
     bin_path = find_tauri_bin()
     assert bin_path, "Tauri 壳二进制不存在"
     port = free_port()
@@ -326,6 +327,7 @@ def _lingering_sidecar(log: Path) -> str:
 
 def run_shell_plain(extra_env: dict | None = None) -> tuple[subprocess.Popen, Path, Path, int]:
     """起一次 Tauri 壳（常规模式，不自动退出），返回 (proc, data_root, log, port)。"""
+    CACHE.mkdir(parents=True, exist_ok=True)
     bin_path = find_tauri_bin()
     assert bin_path, "Tauri 壳二进制不存在"
     port = free_port()

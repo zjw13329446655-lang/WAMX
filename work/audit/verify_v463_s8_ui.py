@@ -97,18 +97,23 @@ def prepare_library() -> None:
         shutil.rmtree(LIB)
     LIB.mkdir(parents=True)
     src_db = ROOT / "library" / "library.db"
-    s = sqlite3.connect(src_db)
-    d = sqlite3.connect(LIB / "library.db")
-    try:
-        with d:
-            s.backup(d)
-    finally:
-        s.close()
-        d.close()
-    for name in ["media", ".thumbs", ".segments", ".covers", "assets", "music"]:
-        p = ROOT / "library" / name
-        if p.is_dir():
-            shutil.copytree(p, LIB / name, dirs_exist_ok=True)
+    if src_db.is_file():
+        s = sqlite3.connect(src_db)
+        d = sqlite3.connect(LIB / "library.db")
+        try:
+            with d:
+                s.backup(d)
+        finally:
+            s.close()
+            d.close()
+        for name in ["media", ".thumbs", ".segments", ".covers", "assets", "music"]:
+            p = ROOT / "library" / name
+            if p.is_dir():
+                shutil.copytree(p, LIB / name, dirs_exist_ok=True)
+    else:
+        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库（2 条片段 + 框架/候选）
+        from fixtures.seed_library import seed_minimal_library
+        seed_minimal_library(LIB)
     (LIB / "music").mkdir(exist_ok=True)
     if OUT.exists():
         shutil.rmtree(OUT)

@@ -107,6 +107,10 @@ def _prepare_library(lib: Path, out: Path) -> None:
             src = ROOT / "library" / name
             if src.is_dir():
                 shutil.copytree(src, lib / name)
+    else:
+        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库，保证同一套件可复现
+        from fixtures.seed_library import seed_minimal_library
+        seed_minimal_library(lib)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)

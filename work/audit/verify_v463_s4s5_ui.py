@@ -115,18 +115,23 @@ def prepare_library() -> None:
         shutil.rmtree(LIB)
     LIB.mkdir(parents=True)
     src_db = ROOT / "library" / "library.db"
-    s = sqlite3.connect(src_db)
-    d = sqlite3.connect(LIB / "library.db")
-    try:
-        with d:
-            s.backup(d)
-    finally:
-        s.close()
-        d.close()
-    for name in ["media", ".thumbs", ".segments", ".covers", "assets"]:
-        p = ROOT / "library" / name
-        if p.is_dir():
-            shutil.copytree(p, LIB / name)
+    if src_db.is_file():
+        s = sqlite3.connect(src_db)
+        d = sqlite3.connect(LIB / "library.db")
+        try:
+            with d:
+                s.backup(d)
+        finally:
+            s.close()
+            d.close()
+        for name in ["media", ".thumbs", ".segments", ".covers", "assets"]:
+            p = ROOT / "library" / name
+            if p.is_dir():
+                shutil.copytree(p, LIB / name)
+    else:
+        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库（2 条片段 + 框架/候选）
+        from fixtures.seed_library import seed_minimal_library
+        seed_minimal_library(LIB)
     (LIB / "music").mkdir(exist_ok=True)
     # v4.65：真实库里可能有用户自己的音乐，清空临时副本的音乐表，保证种子 3 首可预测
     md = sqlite3.connect(LIB / "library.db")
