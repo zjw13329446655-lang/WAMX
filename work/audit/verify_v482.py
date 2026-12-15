@@ -430,6 +430,7 @@ def test_material_corners(browser) -> None:
         for glass in ("native", "brand"):
             pg.goto(BASE + "/?frame=frameless&glass=" + glass, wait_until="networkidle")
             wait_ready(pg)
+            pg.locator("#splash").wait_for(state="hidden", timeout=10000)
             for mode, radius in (("normal", 30), ("max", 0), ("restore", 30), ("solid", 0), ("custom", 23)):
                 pg.evaluate("""m => {
                     const root = document.documentElement;
@@ -441,7 +442,8 @@ def test_material_corners(browser) -> None:
                     parseFloat(getComputedStyle(document.querySelector(sel)).borderTopLeftRadius))""")
                 if glass == "native":
                     vals.append(pg.evaluate("window.radii.at(-1)"))
-                img = Image.open(io.BytesIO(pg.screenshot(omit_background=True))).convert("RGBA")
+                # 截取切换完成后的稳态，避免把从实色过渡到透明时的帧当作漏底。
+                img = Image.open(io.BytesIO(pg.screenshot(omit_background=True, animations="disabled"))).convert("RGBA")
                 alpha = [img.getpixel((x, y))[3] for x in (2, img.width-3) for y in (2, img.height-3)]
                 check(f"{theme}/{glass}/{mode}：半径与四角透明度",
                       all(v == radius for v in vals) and all((a == 0) == bool(radius) for a in alpha),

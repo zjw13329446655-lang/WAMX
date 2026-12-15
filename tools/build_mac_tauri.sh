@@ -67,6 +67,9 @@ mkdir -p "$BUILD_INFO_DIR"
 export WAMX_BUILD_PLATFORM="${WAMX_BUILD_PLATFORM:-macos-arm64}"
 if [ "$WITH_MODEL" = 1 ] && [ -d "$ROOT/models/whisper-medium" ]; then
   export WAMX_BUILD_MODEL="${WAMX_BUILD_MODEL:-whisper-medium}"
+elif [ "$WITH_MODEL" = 1 ]; then
+  echo "缺少 whisper-medium，请先准备模型或显式使用 --no-model"
+  exit 1
 else
   export WAMX_BUILD_MODEL="${WAMX_BUILD_MODEL:-none}"
 fi
@@ -120,7 +123,7 @@ rsync -a "$ROOT/dist/wamx-server/." "$R/server/"
 rsync -a "$ROOT/web" "$R/"
 cp "$BUNDLE/bin/ffmpeg" "$BUNDLE/bin/ffprobe" "$R/tools/ffmpeg/darwin-arm64/"
 cp -R "$BUNDLE/lib/." "$R/tools/ffmpeg/lib/"
-rsync -a "$ROOT/tools/fonts/" "$R/tools/fonts/"
+cp "$ROOT/tools/fonts.conf" "$R/tools/fonts/fonts.conf"
 cp "$ROOT/design/logo/wamx-appicon.icns" "$R/AppIcon.icns" 2>/dev/null || true
 if [ "$WITH_MODEL" = 1 ] && [ -d "$ROOT/models/whisper-medium" ]; then
   rsync -a "$ROOT/models/whisper-medium" "$R/models/"
@@ -149,7 +152,7 @@ PLIST
 # ad-hoc 签名（不公证；外部测试者首次需右键「打开」）
 codesign --force --deep --sign - "$APP" >/tmp/wamx-codesign.log 2>&1 \
   || { echo "ad-hoc 签名失败，见 /tmp/wamx-codesign.log"; tail -10 /tmp/wamx-codesign.log; exit 1; }
-codesign --verify --deep --strict "$APP" >/dev/null 2>&1 || echo "WARN：codesign --verify 未通过（不阻塞内部分发）"
+codesign --verify --deep --strict "$APP"
 echo "OK：WAMX.app 组装完成（$(du -sh "$APP" | cut -f1)）"
 
 # ── [5/6] 冒烟：壳 → sidecar → 页面 → 退出清理；验证数据根在用户目录 ──────
@@ -160,8 +163,8 @@ s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.clos
 EOF
 )"
 SMOKE_DATA="$(mktemp -d /tmp/wamx-mac-smoke.XXXXXX)"
-rm -rf "$SMOKE_DATA"
 # 用 WAMX_DATA_ROOT 指到临时目录：不污染真实 ~/Library/Application Support/WAMX
+WAMX_UPDATE_DISABLE=1 WAMX_SKIP_SINGLE_INSTANCE=1 \
 WAMX_SHELL_SMOKE=1 WAMX_PORT="$SMOKE_PORT" WAMX_DATA_ROOT="$SMOKE_DATA" \
   "$APP/Contents/MacOS/WAMX" >/tmp/wamx-mac-smoke.log 2>&1 &
 SMOKE_PID=$!
@@ -170,10 +173,10 @@ for _ in $(seq 1 240); do
   if ! kill -0 "$SMOKE_PID" 2>/dev/null; then SMOKE_EXITED=1; break; fi
   sleep 0.5
 done
+if [ "$SMOKE_EXITED" != 1 ]; then kill -9 "$SMOKE_PID" 2>/dev/null || true; echo "冒烟超时（120s）"; exit 1; fi
 set +e
 wait "$SMOKE_PID"; SMOKE_CODE=$?
 set -e
-if [ "$SMOKE_EXITED" != 1 ]; then kill -9 "$SMOKE_PID" 2>/dev/null || true; echo "冒烟超时（120s）"; exit 1; fi
 [ "$SMOKE_CODE" = 0 ] || { echo "冒烟失败：退出码 $SMOKE_CODE"; tail -30 /tmp/wamx-mac-smoke.log; exit 1; }
 sleep 1
 if lsof -ti:"$SMOKE_PORT" >/dev/null 2>&1; then echo "冒烟失败：端口 $SMOKE_PORT 未释放（sidecar 未清理）"; exit 1; fi

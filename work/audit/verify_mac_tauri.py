@@ -79,6 +79,7 @@ def main() -> None:
         p = res / "tools" / "ffmpeg" / "darwin-arm64" / name
         check(f"{name} 可执行", p.is_file() and os.access(p, os.X_OK), str(p))
     check("字体配置存在", (res / "tools" / "fonts" / "fonts.conf").is_file())
+    check("离线字幕 VAD 模型随包", any((res / "server/_internal/faster_whisper/assets").glob("*.onnx")))
     check("AppIcon.icns 存在", (res / "AppIcon.icns").is_file())
     model = res / "models" / "whisper-medium" / "model.bin"
     if with_model:
@@ -115,6 +116,9 @@ def main() -> None:
         check("页面真实加载（page_loaded）", d.get("page_loaded") is True, json.dumps(d, ensure_ascii=False)[:120])
         check("导航 URL 带壳参数", "shell=tauri" in (d.get("url") or ""), str(d.get("url")))
         check("窗口形态 frameless", d.get("frame") == "frameless", str(d.get("frame")))
+        if d.get("material") == "vibrancy":
+            log = (data / "logs" / "desktop-shell.log").read_text(encoding="utf-8")
+            check("页面与原生材质圆角同步", "macOS vibrancy radius=30pt" in log)
     check("数据根 logs 生成（用户目录/临时目录可写）", (data / "logs").is_dir(), str(data / "logs"))
     for sub in ("library", "output"):
         print(f"  INFO 数据根 {sub} 存在：{(data / sub).is_dir()}（后端首次启动会创建）")

@@ -106,7 +106,6 @@ if (Test-Path $Bundle) { Remove-Item -Recurse -Force $Bundle }
 New-Item -ItemType Directory -Force -Path $Bundle | Out-Null
 Copy-Item -Recurse "dist\wamx-server" (Join-Path $Bundle "server")
 Copy-Item -Recurse "web" (Join-Path $Bundle "web")
-Copy-Item -Recurse "tools" (Join-Path $Bundle "tools")
 $ModelSrc = Join-Path "models" $Model
 if (Test-Path $ModelSrc) {
   New-Item -ItemType Directory -Force -Path (Join-Path $Bundle "models") | Out-Null
@@ -125,6 +124,11 @@ if (-not (Test-Path "tools\ffmpeg\win-amd64\ffmpeg.exe")) {
     throw "缺少 tools\ffmpeg\win-amd64\ffmpeg.exe（静态版，含 libass）。见 dist-kit\WAMX-build-kit\BUILD-README.md 第 1 步"
   }
 }
+$Bin = Join-Path $Bundle "tools\ffmpeg\win-amd64"
+$Fonts = Join-Path $Bundle "tools\fonts"
+New-Item -ItemType Directory -Force -Path $Bin, $Fonts | Out-Null
+Copy-Item "tools\ffmpeg\win-amd64\ffmpeg.exe", "tools\ffmpeg\win-amd64\ffprobe.exe" $Bin
+Copy-Item "tools\fonts.conf" (Join-Path $Fonts "fonts.conf")
 & tools\ffmpeg\win-amd64\ffmpeg.exe -version | Select-Object -First 1
 
 Write-Host "[4/5] 构建 Tauri 壳 + NSIS 安装器"

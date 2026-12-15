@@ -8,7 +8,7 @@
 # v4.78：同一份 spec 也用于 Tauri 壳的 sidecar（PyInstaller onedir，无控制台）：
 #   WAMX_EXE_NAME=wamx-server WAMX_CONSOLE=0 pyinstaller --noconfirm --clean WAMX.spec
 import os
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 EXE_NAME = os.environ.get("WAMX_EXE_NAME", "WAMX")
 CONSOLE = os.environ.get("WAMX_CONSOLE", "1") == "1"
@@ -69,11 +69,16 @@ def _build_info_datas():
     return out
 
 
+# faster-whisper 在转写时按路径读取 VAD 模型，模块导入成功也可能缺少该文件。
+vad_assets = collect_data_files("faster_whisper", includes=["assets/*.onnx"])
+if not vad_assets:
+    raise RuntimeError("faster-whisper 未安装语音检测模型，无法构建离线字幕功能")
+
 a = Analysis(
     ["run_wamx.py"],
     pathex=[HERE, os.path.join(HERE, "backend")],
     binaries=[],
-    datas=_build_info_datas(),
+    datas=_build_info_datas() + vad_assets,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
