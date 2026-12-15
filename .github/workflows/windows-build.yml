@@ -6,6 +6,7 @@ on:
     branches: [main]
     tags: ['v*']
     paths:
+      - '.gitattributes'
       - '.github/workflows/windows-build.yml'
       - 'backend/**'
       - 'desktop/tauri/**'
@@ -85,7 +86,8 @@ jobs:
         run: cargo test --locked --manifest-path desktop/tauri/src-tauri/Cargo.toml
       - name: 验收安装包和程序包
         run: |
-          git status --short --untracked-files=no
+          git status --short
+          git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
       - name: 在临时目录试装并核对程序和模型
         timeout-minutes: 10
