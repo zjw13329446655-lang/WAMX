@@ -38,6 +38,8 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "compression": "none",
+        "installerHooks": "nsis-compression.nsh",
         "displayLanguageSelector": false
       }
     },
