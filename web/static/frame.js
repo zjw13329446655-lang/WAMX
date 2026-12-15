@@ -19,15 +19,32 @@
   (function syncMaterialTheme() {
     var tauri = window.__TAURI__;
     if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") return;
+    var surface = html.dataset.frame === "frameless" && html.dataset.glass === "native" &&
+      /Mac/i.test(navigator.platform || "") && document.getElementById("app");
+    var previous;
     function push() {
       var dark = html.getAttribute("data-theme") === "dark";
+      // WebKit 的 CSS 像素对应 AppKit 的逻辑点，Retina 下也不乘设备倍率。
+      var args = { dark:dark };
+      if (surface) {
+        var radius = parseFloat(getComputedStyle(surface).borderTopLeftRadius);
+        if (Number.isFinite(radius)) args.radius = radius;
+      }
+      var key = dark + "/" + args.radius;
+      if (key === previous) return;
+      previous = key;
       try {
-        tauri.core.invoke("set_material_theme", { dark: dark }).catch(function () {});
-      } catch (e) {}
+        tauri.core.invoke("set_material_theme", args).catch(function () { previous = null; });
+      } catch (e) { previous = null; }
     }
     push();
     try {
-      new MutationObserver(push).observe(html, { attributes: true, attributeFilter: ["data-theme"] });
+      var attrs = ["data-theme"];
+      if (surface) {
+        attrs.push("data-maximized", "data-transparency", "style");
+        window.matchMedia("(prefers-reduced-transparency: reduce)").addEventListener("change", push);
+      }
+      new MutationObserver(push).observe(html, { attributes: true, attributeFilter: attrs });
     } catch (e) {}
   })();
 

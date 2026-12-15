@@ -139,19 +139,25 @@ fn apply_system_material(window: &WebviewWindow) -> Option<&'static str> {
 
 #[cfg(target_os = "macos")]
 fn apply_system_material(window: &WebviewWindow) -> Option<&'static str> {
+    // 页面完成加载前使用工作台默认圆角。之后以 #app 的计算样式为准。
+    apply_mac_material(window, initial_mac_radius()).ok().map(|_| "vibrancy")
+}
+
+#[cfg(target_os = "macos")]
+fn initial_mac_radius() -> f64 {
+    if frameless_enabled() { 30.0 } else { 0.0 }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_mac_material(window: &WebviewWindow, radius: f64) -> Result<(), window_vibrancy::Error> {
     use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
     // UnderWindowBackground：为「窗口背景之后的内容」设计的材质，透桌面最自然
-    if apply_vibrancy(
+    apply_vibrancy(
         window,
         NSVisualEffectMaterial::UnderWindowBackground,
         Some(NSVisualEffectState::Active),
-        Some(12.0),
+        Some(radius),
     )
-    .is_ok()
-    {
-        return Some("vibrancy");
-    }
-    None
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -212,8 +218,38 @@ fn setup_glass(window: &WebviewWindow) -> (GlassMode, Option<&'static str>) {
 fn set_material_theme(
     window: WebviewWindow,
     dark: bool,
+    radius: Option<f64>,
     state: tauri::State<'_, ShellState>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(radius) = radius.filter(|r| (0.0..=128.0).contains(r)) {
+        if state.material.lock().map(|m| *m).unwrap_or(None) == Some("vibrancy") {
+            // 只在圆角变化时重建材质，避免按窗口尺寸事件重复叠加 NSVisualEffectView。
+            let view = window.clone();
+            window.run_on_main_thread(move || {
+                let state = view.state::<ShellState>();
+                let Ok(mut current) = state.mac_radius.lock() else { return };
+                let previous = current.unwrap_or_else(initial_mac_radius);
+                if previous != radius {
+                    if let Err(e) = window_vibrancy::clear_vibrancy(&view) {
+                        shell_log(view.app_handle(), &format!("移除旧材质失败：{e}"));
+                        return;
+                    }
+                    if let Err(e) = apply_mac_material(&view, radius) {
+                        let _ = apply_mac_material(&view, previous);
+                        shell_log(view.app_handle(), &format!("同步材质圆角失败：{e}"));
+                        return;
+                    }
+                    *current = Some(radius);
+                }
+                if smoke_enabled() || previous != radius {
+                    shell_log(view.app_handle(), &format!("macOS vibrancy radius={radius}pt"));
+                }
+            }).map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = radius;
     #[cfg(windows)]
     {
         let material = state.material.lock().map(|m| *m).unwrap_or(None);
@@ -497,6 +533,8 @@ struct ShellState {
     /// v4.81：本窗口实际施加的材质（mica/acrylic/blur；None=品牌浅底）。
     /// 页面传主题上来时只对 mica 重设明暗，避免把 acrylic/blur 覆盖成 mica。
     material: Mutex<Option<&'static str>>,
+    #[cfg(target_os = "macos")]
+    mac_radius: Mutex<Option<f64>>,
     /// v0.9.2：Margin 授权实现（setup 里初始化；页面通过 Tauri 命令访问）。
     licensing: Mutex<Option<std::sync::Arc<dyn licensing::Licensing>>>,
 }
@@ -1150,6 +1188,12 @@ fn launch(ctx: Launch) {
         job: attach_job_object(&child),
         child,
     };
+    #[cfg(windows)]
+    shell_log(&app, if sidecar.job.is_some() {
+        "Windows Job Object 已关联"
+    } else {
+        "Windows Job Object 不可用，将使用备用退出流程"
+    });
     #[cfg(not(windows))]
     let sidecar = Sidecar { child };
     if let Some(state) = app.try_state::<ShellState>() {
@@ -1465,6 +1509,11 @@ fn dev_python() -> Option<(PathBuf, PathBuf)> {
 fn repo_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
+    // Windows 便携包可能位于构建套件下方，必须优先使用包内的服务、页面和模型。
+    #[cfg(windows)]
+    if sidecar_exe(&dir).is_some() {
+        return None;
+    }
     for _ in 0..8 {
         if dir.join("backend").join("qcmix").join("serve.py").is_file() {
             return Some(dir);

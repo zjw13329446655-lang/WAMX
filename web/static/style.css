@@ -337,7 +337,7 @@ html[data-glass="native"] .glass-wash {
   background:var(--wash-bg);
 }
 /* 品牌浅底降级：近无彩极浅渐变（浅）/ 近黑（深），玻璃缺了壁纸也仍有「底」可叠 */
-html[data-glass="brand"]:not(.win-preview) body { background:var(--glass-brand-base); background-attachment:fixed; }
+html[data-glass="brand"]:not(.win-preview):where(:not([data-frame="frameless"])) body { background:var(--glass-brand-base); background-attachment:fixed; }
 html[data-glass="brand"]:not(.win-preview) .app-shell,
 html[data-glass="brand"]:not(.win-preview) .main-col { background:transparent; }
 /* 减少透明（用户设置 / 系统偏好）：两种透明形态都回实底，窗口材质不再透出 */
@@ -358,18 +358,22 @@ html[data-glass="native"][data-transparency="solid"] .glass-wash { display:none;
    v4.80 是「透明窗口 + 26/12 留缝 + 圆角卡片」：窗口比内容大一圈，留缝透出 Mica/桌面，
    真机上像「应用外面还套了一层底」。v4.82 改为「窗口 = 卡片」——窗口尺寸 = 内容尺寸
    （1366×800 / 最小 1024×700），#app 铺满窗口但保留 30 圆角与描边（窗口四角透桌面），
-   外面不再有留缝；顶部 32px 是卡片内标题带（拖拽区 + WAMX + 窗口按钮，mac 红黄绿左上 /
-   win 玻璃三枚右上），.app-shell 与筛选栏整体下移 32px。
+   v4.87 顶部 64px 为共用标题带。背景、柔化层和开屏均跟随同一窗口轮廓，
+   macOS 的原生材质半径由 frame.js 同步。
    html[data-frame="frameless"] 由 web/index.html 头部脚本按壳传入的 ?frame=frameless 落属性；
    浏览器形态与 Mac 客户端（pywebview，仍用系统标题栏）不落该属性，行为与 v4.79 一致。
    #app 上的 transform 让其内部所有 position:fixed（抽屉 / 弹窗 / 黑卡通知）以卡片为包含块，
    不必逐个改坐标。 */
-html[data-frame="frameless"] { background: transparent; }
+html[data-frame="frameless"] { --frame-radius:var(--r-6); background: transparent; }
+html[data-frame="frameless"]:is([data-maximized],[data-transparency="solid"]) { --frame-radius:0px; }
+@media (prefers-reduced-transparency: reduce) {
+  html[data-frame="frameless"] { --frame-radius:0px; }
+}
 html[data-frame="frameless"] body { background: transparent; padding: 0; }
 html[data-frame="frameless"] #app {
   position: fixed;
   inset: 0;
-  border-radius: var(--r-6);
+  border-radius: var(--frame-radius);
   overflow: hidden;
   border: 1px solid var(--frame-line);
   background: transparent;
@@ -382,16 +386,16 @@ html[data-frame="frameless"][data-glass="brand"] #app { background: var(--glass-
 /* 柔化层与开屏铺满卡片（与 #app 同几何） */
 html[data-frame="frameless"] .glass-wash {
   inset: 0;
-  border-radius: var(--r-6);
+  border-radius: var(--frame-radius);
   z-index: 0;
 }
 html[data-frame="frameless"] .splash {
   inset: 0;
-  border-radius: var(--r-6);
+  border-radius: var(--frame-radius);
   overflow: hidden;
 }
 
-/* ── 卡片内标题带（32px）：拖拽区 + WAMX + 窗口按钮 ── */
+/* ── 卡片内标题带 ── */
 .frame-chrome { display: none; }
 html[data-frame="frameless"] .frame-chrome {
   display: flex; align-items: center; gap: 10px;
@@ -456,7 +460,7 @@ html[data-frame="frameless"][data-frame-os="mac"] .frame-btn[data-frame-act="clo
   background: var(--framectl-close); color: transparent; border-color: transparent;
 }
 
-/* ── 卡片内布局整体下移 32px（标题带高度）── */
+/* ── 标题带内工作台的覆盖样式见 workbench.css ── */
 html[data-frame="frameless"] .app-shell {
   padding-top: calc(var(--shell-pad) + var(--titlebar-h));
 }
@@ -466,7 +470,7 @@ html[data-frame="frameless"] .app-shell > .side-panel {
 
 /* ── 最大化：贴满屏幕，圆角/描边取消，标题带实底 ── */
 html[data-frame="frameless"][data-maximized] #app {
-  border-radius: 0; border-color: transparent;
+  border-color: transparent;
 }
 html[data-frame="frameless"][data-maximized] .frame-chrome {
   background: var(--bg-0); -webkit-backdrop-filter: none; backdrop-filter: none;
@@ -476,7 +480,7 @@ html[data-frame="frameless"][data-maximized] .frame-btn {
 }
 /* ── 减少透明 / 系统减少透明：整窗实底（圆角/描边取消）── */
 html[data-frame="frameless"][data-transparency="solid"] #app {
-  border-radius: 0; border-color: transparent; background: var(--bg-0);
+  border-color: transparent; background: var(--bg-0);
 }
 html[data-frame="frameless"][data-transparency="solid"] .frame-chrome {
   background: var(--bg-0); -webkit-backdrop-filter: none; backdrop-filter: none;
@@ -485,7 +489,7 @@ html[data-frame="frameless"][data-transparency="solid"] .frame-btn {
   background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
-  html[data-frame="frameless"] #app { border-radius: 0; border-color: transparent; background: var(--bg-0); }
+  html[data-frame="frameless"] #app { border-color: transparent; background: var(--bg-0); }
   html[data-frame="frameless"] .frame-chrome { background: var(--bg-0); -webkit-backdrop-filter: none; backdrop-filter: none; }
   html[data-frame="frameless"] .frame-btn { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

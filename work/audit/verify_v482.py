@@ -414,6 +414,41 @@ def test_overlays_inside_card(browser) -> None:
     ctx.close()
 
 
+def test_material_corners(browser) -> None:
+    """实测四角像素并核对页面交给 Mac 的逻辑点，避免只检查 #app 而漏掉底层。"""
+    import io
+    from PIL import Image
+
+    print("[G2] 原生材质半径、柔化层和品牌背景同步")
+    for theme in ("light", "dark"):
+        ctx = new_ctx(browser, 1024, 700, theme, platform="mac")
+        ctx.add_init_script("""window.radii = [];
+            window.__TAURI__ = {core:{invoke:async (cmd, args) => {
+                if (cmd === 'set_material_theme') window.radii.push(args.radius);
+            }}};""")
+        pg = ctx.new_page()
+        for glass in ("native", "brand"):
+            pg.goto(BASE + "/?frame=frameless&glass=" + glass, wait_until="networkidle")
+            wait_ready(pg)
+            for mode, radius in (("normal", 30), ("max", 0), ("restore", 30), ("solid", 0), ("custom", 23)):
+                pg.evaluate("""m => {
+                    const root = document.documentElement;
+                    root.toggleAttribute("data-maximized", m === "max");
+                    root.dataset.transparency = m === "solid" ? "solid" : "glass";
+                    if (m === "custom") root.style.setProperty("--r-6","23px");
+                }""", mode)
+                vals = pg.evaluate("""() => ['#app','.glass-wash'].map(sel =>
+                    parseFloat(getComputedStyle(document.querySelector(sel)).borderTopLeftRadius))""")
+                if glass == "native":
+                    vals.append(pg.evaluate("window.radii.at(-1)"))
+                img = Image.open(io.BytesIO(pg.screenshot(omit_background=True))).convert("RGBA")
+                alpha = [img.getpixel((x, y))[3] for x in (2, img.width-3) for y in (2, img.height-3)]
+                check(f"{theme}/{glass}/{mode}：半径与四角透明度",
+                      all(v == radius for v in vals) and all((a == 0) == bool(radius) for a in alpha),
+                      f"radius={vals}, alpha={alpha}")
+        ctx.close()
+
+
 def test_four_pages(browser) -> None:
     print("[H] 四页 × 1366×800 / 1024×700 × 浅深：无横向滚动")
     for w, h in ((1366, 800), (1024, 700)):
@@ -487,6 +522,7 @@ def main() -> int:
                 test_downgrade(browser)
                 test_brand_card(browser)
                 test_overlays_inside_card(browser)
+                test_material_corners(browser)
                 test_four_pages(browser)
                 test_non_frameless(browser)
             finally:

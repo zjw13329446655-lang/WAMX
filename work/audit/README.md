@@ -17,7 +17,7 @@
 # 1) Python ≥ 3.11 + 依赖（ffmpeg 不随 pip 安装，见下）
 python3 -m venv .venv
 .venv/bin/pip install -e .                 # pyproject 依赖（fastapi/uvicorn/av/scenedetect/faster-whisper…）
-.venv/bin/pip install playwright           # UI 套件需要（不在 pyproject 里）
+.venv/bin/pip install playwright pillow    # UI 套件与四角透明度检查
 .venv/bin/python -m playwright install chromium   # 首次装浏览器（约 150MB，装到 ~/Library/Caches/ms-playwright）
 
 # 2) ffmpeg / ffprobe（媒体相关套件必需；仓库不入库）
