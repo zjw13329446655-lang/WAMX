@@ -34,6 +34,11 @@
   </script>
   <link rel="stylesheet" href="/static/tokens.css"/>
   <link rel="stylesheet" href="/static/style.css"/>
+  <link rel="stylesheet" href="/static/workbench.css"/>
+  <link rel="stylesheet" href="/static/library.css"/>
+  <link rel="stylesheet" href="/static/music.css"/>
+  <link rel="stylesheet" href="/static/production.css"/>
+  <link rel="stylesheet" href="/static/access.css"/>
 </head>
 <body>
 <!-- v4.79 原生透明窗口：应用级柔化层（仅 html[data-glass="native"] 时显示，
@@ -95,12 +100,8 @@
 </script>
 
 <div id="app" v-cloak>
-  <!-- v4.82 满窗卡片窗口：卡片内标题带（32px，拖拽区 + WAMX + 窗口按钮），
-       仅 html[data-frame="frameless"] 时显示；按钮由 /static/frame.js 接到 Tauri 壳的窗口命令。
-       mac 红黄绿左上 / Windows 玻璃三枚右上，导航/筛选/内容整体下移 32px（CSS --titlebar-h）。 -->
-  <div class="frame-chrome" id="frameChrome" aria-hidden="true">
+  <div class="frame-chrome" id="frameChrome">
     <div class="frame-bar" data-tauri-drag-region="deep"></div>
-    <span class="frame-title">WAMX</span>
     <div class="frame-btns" role="group" aria-label="窗口">
       <button type="button" class="frame-btn" data-frame-act="min" aria-label="最小化" title="最小化">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
@@ -114,73 +115,111 @@
       </button>
     </div>
   </div>
-  <!-- v0.9.2 Margin 授权：启动门禁。未授权 / 试用到期时整屏停在激活页，主界面不渲染、不接收输入。 -->
-  <div class="license-gate" v-if="license.gate" role="main" aria-label="WAMX 激活">
-    <license-panel mode="gate" :reason="license.reason" :detail="license.detail" :meta="license.meta"
-                   @activated="onLicenseActivated"></license-panel>
+  <!-- 与窗口拖拽层同级。试用到期时只保留在线更新入口。 -->
+  <div class="access-tools" role="group" aria-label="授权与版本" v-if="license.ready && !packDrawerOpen"
+       :inert.prop="license.overlay || license.activating || upd.open || (!license.gate && (onboard.open || dialogDepth > (detail ? 1 : 0)))">
+    <button v-if="!license.gate" type="button" class="access-license" ref="licenseEntry"
+            @click="openLicenseOverlay" :title="license.status === 'trial' ? trialPillLabel : '查看授权信息'">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path v-if="license.status === 'trial'" d="M14 3a6.5 6.5 0 0 0-6 9L2 18v4h4v-3h3v-3l2-2a6.5 6.5 0 1 0 3-11ZM16 7l1 1"/>
+        <path v-else d="M12 2l8 3v7c0 5-5 9-8 10-3-1-8-5-8-10V5l8-3ZM8 12l3 3 5-6"/>
+      </svg>
+      {{ licenseLabel }}
+    </button>
+    <button type="button" class="access-update" ref="updateEntry" @click="openUpdate"
+            :title="upd.available ? '有新版 WAMX ' + upd.version : '检查更新'">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 17V7m-4 4 4-4 4 4"/></svg>
+      在线热更新
+      <span v-if="upd.available" class="access-new" aria-label="有新版本"><span>新版</span></span>
+    </button>
   </div>
 
-  <!-- v0.9.5 追加：强制更新（应用内自更新：下载进度/校验/安装/失败；不支持自更新的平台走「去下载」） -->
-  <div class="license-gate update-gate" v-if="updateGate && license.ready && license.status !== 'unlicensed'"
-       role="alertdialog" aria-modal="true" aria-label="WAMX 需要更新">
-    <section class="license-card update-card">
-      <div class="update-icon" v-if="upd.state === 'idle'" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>
-      </div>
-      <h2 class="update-title">{{ upd.title }}</h2>
+  <div class="license-gate" v-if="license.gate" v-show="!upd.open" role="main" aria-label="WAMX 激活">
+    <license-panel mode="gate" :reason="license.reason" :detail="license.detail" :meta="license.meta"
+                   @busy="onLicenseBusy" @activated="onLicenseActivated"></license-panel>
+  </div>
 
-      <template v-if="upd.state === 'idle'">
-        <p class="update-text">当前版本 v{{ updateGate.current }}，最新版本 v{{ updateGate.version }}。</p>
-        <p class="update-text">此版本为强制更新，更新后才能继续使用。</p>
-        <p class="update-notes" v-if="updateGate.notes">{{ updateGate.notes }}</p>
-        <div class="upd-actions">
-          <button type="button" class="btn btn-primary update-download" @click="startUpdate">{{ upd.ctaText }}</button>
+  <!-- 启动自动提示、主动检查与下载进度共用面板，强制更新或安装中不可关闭。 -->
+  <div class="modal access-modal" v-if="upd.open" :class="updateLocked ? 'update-gate' : 'upd-optional'"
+       :role="updateLocked ? 'alertdialog' : 'dialog'" aria-modal="true" aria-label="在线热更新"
+       @click.self="closeUpdate">
+    <section class="license-card update-card" ref="updateCard" tabindex="-1">
+      <button v-if="!updateLocked" type="button" class="btn btn-icon access-close" aria-label="关闭" @click="closeUpdate">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="update-caption">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 17V7m-4 4 4-4 4 4"/></svg>
+        在线热更新
+      </div>
+      <header class="update-heading" role="status">
+        <span class="update-emblem" aria-hidden="true">
+          <img src="/static/logo/wamx-mark-white-h250.png" alt=""/>
+          <svg v-if="upd.state === 'current'" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>
+        </span>
+        <div>
+          <h2 class="update-title">{{ upd.title }}</h2>
+          <p class="update-text">{{ updateSubtitle }}</p>
         </div>
-        <p class="update-hint">{{ upd.canSelf ? '下载完成后会自动安装并重启，素材库与成片不受影响。' : '下载安装后重新打开 WAMX 即可继续使用。' }}</p>
+      </header>
+
+      <template v-if="upd.state === 'available'">
+        <section class="update-log" v-if="upd.notes">
+          <h3>更新内容</h3>
+          <p class="update-notes" tabindex="0">{{ upd.notes }}</p>
+        </section>
+        <p v-if="upd.error" class="update-callout" role="alert">{{ upd.error }}</p>
+        <p v-else class="update-callout">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          <span><b v-if="upd.mandatory">强制更新，安装后才能继续使用。</b>{{ updateMethod }}</span>
+        </p>
+        <footer class="upd-actions">
+          <button v-if="!upd.mandatory" type="button" class="update-recheck" @click="openUpdate">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6m6-1a8.5 8.5 0 1 0-2 8"/></svg>重新检查
+          </button>
+          <button v-if="!upd.mandatory" type="button" class="btn btn-ghost update-later" @click="skipOptionalUpdate">稍后</button>
+          <button type="button" class="btn btn-primary update-download" @click="startUpdate">{{ upd.ctaText }}</button>
+        </footer>
       </template>
 
+      <p v-else-if="upd.state === 'preparing'" class="upd-note" role="status">正在检查出片队列…</p>
       <template v-else-if="upd.state === 'downloading' || upd.state === 'verifying'">
         <div class="upd-progress">
           <div class="upd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="upd.percent" aria-label="更新下载进度"><i :style="{ width: upd.percent + '%' }"></i></div>
           <div class="upd-meta"><span>{{ upd.percent }}%</span><span>{{ upd.metaText }}</span></div>
         </div>
-        <p class="upd-note">{{ upd.state === 'verifying' ? '正在核对文件大小与 SHA-256 签名，确认更新包完整（约需几秒）。' : '请保持应用开启，下载完成后会自动安装并重启；此过程不影响素材库与成片。' }}</p>
-        <button type="button" class="upd-link" v-if="upd.state === 'downloading'" @click="openUpdateFallback">网络太慢？改为手动下载</button>
+        <p class="upd-note">{{ upd.state === 'verifying' ? '正在核对更新包大小和 SHA-256 校验值。' : '请保持应用开启。下载完成后会自动安装并重启，素材库与成片不受影响。' }}</p>
+        <button type="button" class="upd-link" v-if="upd.state === 'downloading'" @click="openUpdateDownload">网络太慢？打开下载页</button>
       </template>
 
       <template v-else-if="upd.state === 'installing'">
-        <p class="update-text">应用即将自动重启，请稍候。</p>
-        <p class="upd-note"><span class="upd-dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在替换程序文件（约 5–20 秒）</p>
+        <p class="upd-note"><span class="upd-dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在替换程序文件，应用即将自动重启。</p>
         <p class="update-hint">如果 60 秒内没有自动重启，请手动重新打开 WAMX。</p>
       </template>
 
       <template v-else-if="upd.state === 'failed'">
-        <div class="upd-err"><span aria-hidden="true">⚠</span><span>{{ upd.error }}</span></div>
-        <div class="upd-actions">
+        <div class="upd-err" role="alert">{{ upd.error }}</div>
+        <footer class="upd-actions">
+          <button type="button" class="btn btn-ghost" @click="openUpdateDownload">打开下载页</button>
           <button type="button" class="btn btn-primary update-download" @click="startUpdate">重试更新</button>
-          <button type="button" class="btn btn-ghost" @click="openUpdateFallback">打开下载页</button>
-        </div>
-        <p class="update-hint">反复失败请把「设置 → 更多 → 打开日志文件夹」里的 logs 发给我们。</p>
+        </footer>
       </template>
-    </section>
-  </div>
 
-  <!-- v0.9.5 追加：可选更新（非强制，浮层不阻塞；点「立即更新」后转成上面的强制进度） -->
-  <div class="modal upd-optional" v-if="updOptional && !updateGate && license.ready && license.status !== 'unlicensed'"
-       role="dialog" aria-modal="true" aria-label="WAMX 有新版本">
-    <section class="license-card update-card">
-      <h2 class="update-title">WAMX 有新版本 v{{ updOptional.version }}</h2>
-      <p class="update-text">当前版本 v{{ updOptional.current }}。可以现在更新，也可以稍后再说。</p>
-      <p class="update-notes" v-if="updOptional.notes">{{ updOptional.notes }}</p>
-      <div class="upd-actions">
-        <button type="button" class="btn btn-primary update-download" @click="acceptOptionalUpdate">{{ updOptional.ctaText }}</button>
-        <button type="button" class="btn btn-ghost update-later" @click="skipOptionalUpdate">稍后</button>
-      </div>
+      <template v-else>
+        <p v-if="upd.state === 'checking'" class="upd-note"><span class="spinner" aria-hidden="true"></span> 正在获取版本信息…</p>
+        <p v-else-if="upd.state === 'manual'" class="update-callout">{{ updateMethod }}</p>
+        <p v-else-if="upd.error" class="upd-note" role="alert">{{ upd.error }}</p>
+        <footer class="upd-actions" v-if="upd.state !== 'checking'">
+          <button v-if="upd.state === 'manual'" type="button" class="btn btn-ghost" @click="upd.state = 'available'; upd.title = updateAvailableTitle">返回更新</button>
+          <button v-else-if="upd.state !== 'disabled'" type="button" class="btn btn-ghost" @click="openUpdate">重新检查</button>
+          <button v-if="!updateLocked" type="button" class="btn btn-primary" @click="closeUpdate">完成</button>
+        </footer>
+      </template>
+      <p v-if="upd.linkError" class="upd-note" role="alert">{{ upd.linkError }}</p>
     </section>
   </div>
 
   <!-- v0.9.5 W1：首次启动引导（仅桌面客户端首次显示；localStorage 记忆） -->
-  <div class="modal onboard-modal" v-if="onboard.open && license.ready && license.status !== 'unlicensed'"
+  <div class="modal onboard-modal" v-if="onboard.open && !upd.open && license.ready && license.status !== 'unlicensed'"
        role="dialog" aria-modal="true" aria-label="欢迎使用 WAMX">
     <section class="license-card onboard-card">
       <img class="onboard-logo" src="/static/logo/wamx-mark-sq-64.png" alt="WAMX">
@@ -197,15 +236,17 @@
   </div>
 
   <!-- v0.9.2 Margin 授权：试用浮层（同一张激活页；Esc/点浮层外关闭，激活进行中不可关） -->
-  <div class="modal license-modal" v-if="license.overlay" role="dialog" aria-modal="true" aria-label="激活 WAMX"
+  <div class="modal access-modal license-modal" v-if="license.overlay" v-show="!upd.open" ref="licenseModal"
+       role="dialog" aria-modal="true" :aria-label="license.status === 'licensed' ? '授权信息' : '激活 WAMX'"
        @click.self="closeLicenseOverlay">
-    <license-panel mode="overlay" :reason="license.reason" :detail="license.detail" :meta="license.meta"
+    <license-panel mode="overlay" :licensed="license.status === 'licensed'" :seat-count="license.activatedSeats"
+                   :offline-end-text="license.offlineEndText" :preview="license.preview" :reason="license.reason" :detail="license.detail" :meta="license.meta"
                    :trial-text="license.trial ? license.trial.text : ''" :trial-end-text="licenseEndText"
                    :trial-ended="!!(license.trial && license.trial.kind === 'ended')"
                    @activated="onLicenseActivated" @close="closeLicenseOverlay" @busy="onLicenseBusy"></license-panel>
   </div>
 
-  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || !!updateGate || onboard.open" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
+  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || upd.open || onboard.open || !!detail" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
 
     <!-- ==================== 图标轨（主导航） ==================== -->
     <nav class="rail" ref="railEl" aria-label="主导航">
@@ -233,16 +274,12 @@
       </div>
       <div class="rail-spacer"></div>
       <div class="rail-sep"></div>
-      <!-- v4.1：轨底只留布局按钮（筛选栏收起 / 停靠到底部）；工具入口进筛选栏头部「⋯」 -->
       <div class="rail-foot">
-        <button type="button" class="rail-btn" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen ? 'true' : 'false'" aria-controls="sidePanel" ref="sideToggle" @click="toggleSide">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>
-            <path v-if="sideOpen" d="M14.5 9.5L12 12l2.5 2.5"/><path v-else d="M12.5 9.5L15 12l-2.5 2.5"/>
-          </svg>
+        <button type="button" class="rail-btn" title="快捷键（?）" aria-label="快捷键" @click="shortcutsDlg=true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.2 2.4Q12 12.2 12 14m0 2.6v.1"/></svg>
         </button>
-        <button type="button" class="rail-btn" title="停靠到底部" aria-label="停靠到底部" @click="setDock(true)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M7 15h10M9 18h6"/></svg>
+        <button type="button" class="rail-btn" title="设置" aria-label="设置" @click="openSettings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h1m6 0h9M4 17h9m6 0h1"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>
         </button>
         <button type="button" class="rail-btn" ref="moreBtn" title="更多" aria-label="更多" :aria-expanded="moreOpen ? 'true' : 'false'" aria-controls="sideMore" @click.stop="moreOpen = !moreOpen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
@@ -252,6 +289,9 @@
 
         <transition name="more-pop">
         <div class="side-more rail-more-pop" id="sideMore" v-if="moreOpen" role="menu" aria-label="更多">
+          <button type="button" role="menuitem" @click="setDock(true); moreOpen=false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M7 15h10"/></svg>停靠到底部
+          </button>
           <button type="button" role="menuitem" @click="openLibrary(); moreOpen=false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>打开库文件夹
           </button>
@@ -309,20 +349,12 @@
     <!-- ==================== 筛选栏（玻璃） ==================== -->
     <aside class="side-panel" id="sidePanel" ref="sideEl" aria-label="筛选与统计" :inert.prop="!sideOpen">
       <div class="side-head">
-        <div class="side-actions">
-          <button type="button" class="side-collapse" title="收起筛选栏" aria-label="收起筛选栏" aria-controls="sidePanel" @click="toggleSide">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>
-          </button>
-        </div>
-        <h1>{{pageTitle}}</h1>
-        <div class="meta">{{pageMeta}}</div>
+        <h1>{{ {lib:'素材管理',fw:'框架管理',music:'音乐管理',task:'任务管理'}[nav] }}</h1>
         <!-- v0.9.2 Margin 授权：试用提示（常驻、不碍事；最后 24 小时/已结束用警示态，点击开激活浮层） -->
         <button type="button" class="trial-pill" v-if="license.status === 'trial'"
                 :class="{ warn: license.trial && license.trial.warn, ended: license.trial && (license.trial.kind === 'ended') }"
                 :aria-label="trialPillLabel" :title="trialPillLabel" @click="openLicenseOverlay">
-          <span class="trial-pill-dot" aria-hidden="true"></span>
           <span class="trial-pill-text">{{ license.trial && license.trial.kind === 'ended' ? '试用已结束' : '试用版 · ' + (license.trial ? license.trial.text : '试用中') }}</span>
-          <span class="trial-pill-act">激活</span>
         </button>
       </div>
       <div class="side-scroll" ref="sideScroll" @scroll.passive="closeRowMenu(false)">
@@ -330,11 +362,16 @@
 
         <!-- ---------- 素材库筛选 ---------- -->
         <template v-if="nav==='lib'">
+          <div class="side-title">资源库</div>
           <div class="side-item" v-clickable :class="{active: libAllActive}" :aria-pressed="!!libAllActive" @click="clearFilters">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 16.5l9 5 9-5"/></svg>
             <span>全部素材</span><em class="n">{{statsView.media + statsView.clips}}</em>
           </div>
-          <div class="side-item" v-clickable :class="{active: status==='missing'}" :aria-pressed="status==='missing'" @click="setStatus('missing')">
+          <div class="side-item" v-clickable :class="{active:favorites}" :aria-pressed="favorites" @click="favorites=!favorites; resetAndLoad()">
+            <svg viewBox="0 0 24 24" :fill="favorites ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.9 5.8 6.4.9-4.7 4.6 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.6 6.4-.9z"/></svg>
+            <span>五星收藏</span><em class="n">{{stats.favorites || 0}}</em>
+          </div>
+          <div v-if="stats.missing || status" class="side-item" v-clickable :class="{active: status==='missing'}" :aria-pressed="status==='missing'" @click="setStatus('missing')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg>
             <span>已失效</span><em class="n">{{statsView.missing}}</em>
           </div>
@@ -379,7 +416,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 13h6" stroke-dasharray="2 2"/></svg>
             <span>未分组</span><em class="n">{{stats.unfiled || 0}}</em>
           </div>
-          <div class="side-item add" v-clickable @click="addFolder">
+          <div v-if="!folders.length" class="side-item add" v-clickable @click="addFolder">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             <span>新建文件夹</span>
           </div>
@@ -466,13 +503,14 @@
 
         <!-- ---------- 音乐库筛选（v4.63 第 4 项；S4 曲目 / 标签 / 统计） ---------- -->
         <template v-else-if="nav==='music'">
-          <div class="side-item" v-clickable :class="{active: musicTag==null}" :aria-pressed="musicTag==null" @click="musicShowAll">
+          <div class="side-title">曲库</div>
+          <div class="side-item" v-clickable :class="{active: musicTag==null && !musicFavoriteOnly}" :aria-pressed="musicTag==null && !musicFavoriteOnly" @click="musicShowAll()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
             <span>全部音乐</span><em class="n">{{musicAll.length}}</em>
           </div>
-          <div class="side-item" v-clickable title="引用统计将在后续版本接入" @click="showToast('引用统计将在后续版本接入', 'info')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
-            <span>已用于任务</span><em class="n">—</em>
+          <div class="side-item" v-clickable :class="{active: musicFavoriteOnly}" :aria-pressed="musicFavoriteOnly" @click="musicShowAll(true)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"/></svg>
+            <span>我的收藏</span><em class="n">{{musicFavoriteCount}}</em>
           </div>
 
           <div class="side-title">音乐标签
@@ -510,6 +548,17 @@
 
         <!-- ---------- 任务筛选 ---------- -->
         <template v-else>
+          <div class="side-title">任务</div>
+          <div class="side-item" v-clickable :class="{active: taskTab==='create'}" :aria-pressed="taskTab==='create'" @click="taskTab='create'">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M18 3l3 3-10 10-4 1 1-4z"/></svg><span>创建任务</span>
+          </div>
+          <div class="side-item" v-clickable :class="{active: taskTab==='q'}" :aria-pressed="taskTab==='q'" @click="setTaskStatus('all')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M3 12h7M3 19h7M14 10l7 5-7 5z"/></svg><span>任务队列</span><em class="n">{{taskList.length}}</em>
+          </div>
+          <div class="side-item" v-clickable :class="{active: taskTab==='r'}" :aria-pressed="taskTab==='r'" @click="taskShowResults(taskSel?.result_count ? taskSel : taskList.find(t => t.result_count) || taskSel)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM7 5v14M17 5v14M3 12h4M17 12h4"/></svg><span>已生成片</span>
+          </div>
+          <template v-if="taskTab==='q'">
           <div class="side-title">任务状态</div>
           <div class="side-item" v-clickable :class="{active: taskStatusFilter==='all'}" :aria-pressed="taskStatusFilter==='all'" @click="setTaskStatus('all')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -523,25 +572,28 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>
             <span>出片</span><em class="n">{{taskStats.running}}</em>
           </div>
+          <div class="side-item" v-clickable :class="{active: taskStatusFilter==='partial'}" :aria-pressed="taskStatusFilter==='partial'" @click="setTaskStatus('partial')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 8h5M12 12h8M12 16h5"/></svg>
+            <span>部分完成</span><em class="n">{{taskStats.partial}}</em>
+          </div>
           <div class="side-item" v-clickable :class="{active: taskStatusFilter==='error'}" :aria-pressed="taskStatusFilter==='error'" @click="setTaskStatus('error')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 15.5h.01"/></svg>
-            <span>失败</span><em class="n">{{taskStats.error}}</em>
+            <span>未完成</span><em class="n">{{taskStats.error}}</em>
           </div>
 
-          <div class="side-title">框架</div>
-          <div class="side-item static" v-for="f in taskFws" :key="'tf'+f.id" :class="{on: f.checked}" :aria-pressed="!!f.checked" title="在右侧「① 选择框架」中勾选">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
-            <span>{{f.name}}</span><em class="n">{{f.slot_count}} 槽</em>
+          </template>
+          <div class="side-title">常用设置</div>
+          <div class="side-item" v-clickable @click="taskTab='create'; openPack($event)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg><span>输出与包装</span>
           </div>
-          <div class="side-item add" v-clickable @click="setPage('fw')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            <span>新建框架</span>
+          <div class="side-item" v-clickable :title="outSettings.resolved" @click="changeOutputDir">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>输出位置</span>
           </div>
         </template>
       </div>
 
       <div class="side-foot">
-        <div class="stats-box bc" ref="bc">
+        <div class="stats-box bc" :class="bcView.mode" ref="bc">
           <div class="bc-rows" ref="bcRows">
             <div class="t">{{bcView.title}}</div>
             <template v-if="bcView.mode==='receipt'">
@@ -584,131 +636,163 @@
       <!-- ==================== 素材库 ==================== -->
       <section class="page" v-show="nav==='lib'" data-page="lib" aria-label="素材库">
         <header class="content-head">
-          <span class="collapsed-title" v-if="!sideOpen">
-            <b>素材库</b><span class="m">{{pageMeta}}</span>
-          </span>
-          <span class="search-wrap">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-            <input class="input" ref="libSearch" v-model="q" placeholder="搜索文件名 / 标签…" aria-label="搜索素材文件名" title="搜索（/）" @keyup.enter="search"/>
-          </span>
-          <span class="seg" role="group" aria-label="导入类型">
-            <button type="button" :class="{on: importKind==='video'}" :aria-pressed="importKind==='video'" @click="importKind='video'">成片</button>
-            <button type="button" :class="{on: importKind==='clip'}" :aria-pressed="importKind==='clip'" @click="importKind='clip'">片段</button>
-          </span>
-          <button class="btn btn-ghost" @click="openScan">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
-            扫描文件夹
-          </button>
-          <button type="button" class="btn btn-primary" ref="importBtn" @click="pickImport">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
-            导入{{importKind==='clip' ? '片段' : '文件'}}
-          </button>
-          <input ref="importInput" type="file" multiple hidden accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.flv,.webm,.ts" @change="upload"/>
-          <button class="btn btn-ghost" title="多选（Esc 退出）" :class="{on: selectMode}" @click="toggleSelectMode" :aria-pressed="selectMode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            {{ selectMode ? '退出多选' : '多选' }}
-          </button>
+          <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
+          <span class="head-line"><h1 class="head-title">素材库</h1></span>
           <span class="flex1"></span>
-          <button type="button" class="btn btn-icon view-btn on" aria-label="网格视图" :aria-pressed="true" title="网格视图">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
-          </button>
-          <button type="button" class="btn btn-icon view-btn" aria-label="列表视图（后续版本）" :aria-pressed="false" title="列表视图（后续版本）" @click="listViewPlaceholder">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-          </button>
-          <button class="btn btn-ghost" @click="rescan" title="收录新增素材并标记已删除素材为失效">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>
-            重扫
-          </button>
+          <span class="search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+            <input class="input" type="search" ref="libSearch" v-model="q" placeholder="搜索素材或标签" aria-label="搜索素材或标签" :title="'搜索（'+modKey+'F）'" @keyup.enter="search" @keydown.esc.stop="q ? q='' : $event.target.blur()"/>
+            <kbd v-if="!q">{{modKey}}F</kbd>
+          </span>
+          <div class="lib-switch" role="group" aria-label="视图">
+            <button class="view-btn" title="网格视图" aria-label="网格视图" :aria-pressed="libView==='grid'" @click="changeView('grid')">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </button>
+            <button class="view-btn" title="快速查看（空格）" aria-label="快速查看" :disabled="!items.length" @click="reviewSelection">
+              <svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M2 4v16M22 4v16"/></svg>
+            </button>
+            <button class="view-btn" title="列表视图" aria-label="列表视图" :aria-pressed="libView==='list'" @click="changeView('list')">
+              <svg viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></svg>
+            </button>
+          </div>
+          <div class="lib-import">
+            <button type="button" :disabled="importBusy" :title="'导入文件（'+modKey+'I）'" @click="pickImport">
+              <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>导入{{importKind==='clip' ? '片段' : ''}}
+            </button>
+            <button type="button" title="导入与扫描选项" aria-label="导入与扫描选项" :aria-expanded="libMenu==='import'" @click="openLibMenu('import',$event)">
+              <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </div>
+          <input ref="importInput" type="file" multiple hidden accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.flv,.webm,.ts" @change="upload"/>
         </header>
-        <div class="content-sheet">
-        <div class="content-body" ref="libBody" @scroll="onLibScroll">
-          <div class="error-banner" role="alert" v-if="loadError">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-            <span><b>加载失败：</b>{{loadError}}</span>
-            <button class="btn btn-sm btn-ghost" style="margin-left:auto" @click="loadMedia">重试</button>
+        <div class="content-sheet lib-sheet" :class="{ listing:libView==='list', 'auto-grid':gridRatio==='9/16' && gridSize===156 }" :style="gridStyle">
+          <div class="lib-strip">
+            <svg viewBox="0 0 24 24"><path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 19l3-9h16l-3 9z"/></svg>
+            <b :title="libLabel">{{libLabel}}</b><span>{{total}} 个{{kind==='clip' ? '片段' : kind==='video' ? '成片' : '素材'}}</span>
+            <button v-if="!libAllActive || q" class="lib-clear" @click="clearFilters" title="清空全部筛选" aria-label="清空全部筛选">×</button>
+            <span class="flex1"></span>
+            <label class="lib-sort" title="素材排序">
+              <svg viewBox="0 0 24 24"><path d="M6 4v16m-4-4 4 4 4-4m1-11h10m-10 5h7m-7 5h4"/></svg>
+              <select v-model="libSort" aria-label="素材排序" @change="resetAndLoad">
+                <option value="recent">导入时间</option><option value="name">文件名</option><option value="duration">时长</option><option value="size">文件大小</option><option value="rating">评分</option>
+              </select>
+            </label>
+            <i></i>
+            <button type="button" title="多选（Esc 退出）" @click="toggleSelectMode" :aria-pressed="selectMode">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>{{selectMode ? '完成' : '多选'}}
+            </button>
           </div>
-          <div class="loading-grid" aria-busy="true" aria-label="正在加载素材" v-if="loading">
-            <div class="sk-card" v-for="n in 12"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div><div class="sk-line short skeleton"></div></div>
-          </div>
-          <div v-else-if="!items.length && !loadError" class="empty">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-            <div class="t">{{q || kind || status || folder !== null || tag !== null ? '没有符合条件的素材' : '库里还没有素材'}}</div>
-            <div class="d" v-if="q || kind || status || folder !== null || tag !== null">
-              试试放宽筛选条件，或
-              <button type="button" class="link-btn" @click="clearFilters">清空全部筛选</button>。
+          <div class="content-body" ref="libBody" @scroll.passive="onLibScroll" @click.self="exitSelectMode">
+            <div class="error-banner" role="alert" v-if="loadError">{{loadError}}<button class="btn btn-sm btn-ghost" @click="loadMedia()">重试</button></div>
+            <div class="loading-grid" aria-busy="true" aria-label="正在加载素材" v-else-if="loading">
+              <div class="sk-card" v-for="n in 10" :key="n"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div></div>
             </div>
-            <div class="d" v-else>点「扫描文件夹」选择放素材的目录（文件保持原位），<br/>或「导入文件」把素材复制进资源库。</div>
-          </div>
-          <div class="grid" v-else>
-            <div class="card" v-for="m in items" :key="m.id" v-clickable :data-id="m.id" @keydown.f2.prevent.stop="startRename(m)"
-                 :class="{missing: m.status==='missing', enter: enterIds.includes(m.id), light: lightIds.includes(m.id), 'sel': selectedIds.includes(m.id)}"
-                 :aria-pressed="selectMode ? String(selectedIds.includes(m.id)) : null"
-                 :style="enterIds.includes(m.id) ? {'--d': enterDelay(m.id) + 'ms'} : null"
-                 @click="onCardClick(m, $event)" @mouseenter="!selectMode && prefetchDetail(m)" @focusin="!selectMode && prefetchDetail(m)">
-              <span class="card-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              <button type="button" class="card-rename" tabindex="-1" title="重命名（F2，仅软件内）" aria-label="重命名" @click.stop="startRename(m, $event)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-              </button>
-              <div class="thumb">
-                <img :src="'/api/thumb/'+m.id" alt="" loading="lazy" @error="onImgError"/>
-                <span class="dur">{{fmtDur(m.duration)}}</span>
-                <span class="kindbadge" :class="m.kind==='clip' ? 'clip' : 'video'">{{m.kind==='clip' ? '片段' : '成片'}}</span>
-                <span v-if="m.status==='missing'" class="miss">文件失效</span>
-              </div>
-              <div class="card-info">
-                <div class="name" :title="m.name">
-                  <input v-if="renamingId===m.id" class="rename-inline" v-model="renameValue" @keydown.enter.prevent.stop="commitRename(m)" @keydown.esc.stop.prevent="cancelRename" @blur="commitRename(m)" aria-label="重命名"/>
-                  <template v-else>{{m.name}}</template>
-                </div>
-                <div class="meta">{{m.width}}×{{m.height}} · {{m.ratio}} · {{fmtSize(m.size_bytes)}}</div>
-                <div class="row2">
-                  <span class="stars" role="img" :aria-label="(m.rating || 0) + ' 星，共 5 星'"><span class="on">{{'★'.repeat(m.rating)}}</span>{{'★'.repeat(5-m.rating)}}</span>
-                  <span class="tags-mini">
-                    <span v-for="t in m.tags" class="chip-mini">{{t.name}}</span>
-                  </span>
-                </div>
-              </div>
+            <div v-else-if="!items.length" class="empty">
+              <svg viewBox="0 0 48 48" width="48" height="48"><rect x="6" y="10" width="30" height="33" rx="5"/><path d="M14 5h22a6 6 0 0 1 6 6v23M18 20l9 6-9 6z"/></svg>
+              <template v-if="q || !libAllActive">
+                <div class="t">没有符合条件的素材</div>
+                <button type="button" class="link-btn" @click="clearFilters">清空全部筛选</button>
+              </template>
+              <template v-else>
+                <div class="t">添加第一条素材</div>
+                <div class="d">扫描文件夹会保留文件原位，导入会将文件复制到资源库。</div>
+                <div class="lib-empty-actions"><button class="btn btn-ghost" @click="openScan">扫描文件夹</button><button class="btn btn-ghost" @click="pickImport">导入{{importKind==='clip' ? '片段' : '文件'}}</button></div>
+              </template>
             </div>
+            <template v-else>
+              <div class="lib-cols" v-if="libView==='list'"><span></span><span>文件名</span><span>分类</span><span>分辨率</span><span>时长</span><span>大小</span><span>收藏</span></div>
+              <div class="media-collection" :class="libView==='grid' ? 'grid' : 'lib-list'" ref="mediaGrid" @click.self="exitSelectMode">
+                <div class="card" v-for="m in items" :key="m.id" :data-id="m.id" role="button" :tabindex="(cursorId || items[0].id)===m.id ? 0 : -1"
+                     :class="{missing:m.status==='missing', enter:enterIds.includes(m.id), light:lightIds.includes(m.id), sel:selection.has(m.id)}"
+                     :aria-pressed="selection.has(m.id)" :aria-label="m.name + '，' + fmtDur(m.duration)"
+                     :style="enterIds.includes(m.id) ? {'--d': enterDelay(m.id) + 'ms'} : null"
+                     @click="onCardClick(m,$event)" @dblclick="reviewCard(m,$event)" @contextmenu.prevent="openLibMenu('selection',$event,m)"
+                     @keydown.shift.f10.prevent.stop="openLibMenu('selection',$event,m)">
+                  <span class="card-check" aria-hidden="true" @click.stop="toggleMedia(m,$event)" @dblclick.stop><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" stroke-width="2.8"/></svg></span>
+                  <div class="thumb">
+                    <img :src="'/api/thumb/'+m.id" alt="" loading="lazy" draggable="false" @error="onImgError"/>
+                    <span v-if="libView==='grid'" class="dur">{{fmtDur(m.duration)}}</span>
+                    <span v-if="m.status==='missing'" class="miss">文件失效</span>
+                  </div>
+                  <div class="card-info">
+                    <div class="name" :title="m.name">
+                      <input v-if="renamingId===m.id" class="rename-inline" v-model="renameValue" @click.stop @dblclick.stop @keydown.enter.prevent.stop="commitRename(m)" @keydown.esc.stop.prevent="cancelRename" @blur="commitRename(m)" aria-label="重命名"/>
+                      <template v-else>{{m.name}}</template>
+                    </div>
+                    <div v-if="libView==='grid'" class="meta">
+                      <span>{{mediaCategory(m)}} · {{m.ratio || '—'}}</span><span v-if="m.rating">★ {{m.rating}}</span>
+                    </div>
+                  </div>
+                  <template v-if="libView==='list'">
+                    <span>{{m.status==='missing' ? '文件失效' : mediaCategory(m)}}</span>
+                    <span>{{m.width && m.height ? m.width + ' × ' + m.height : '—'}}</span>
+                    <span>{{fmtDur(m.duration)}}</span><span>{{fmtSize(m.size_bytes)}}</span>
+                    <button class="lib-star" :aria-pressed="m.rating===5" :title="m.rating===5 ? '取消五星收藏' : '设为五星收藏'" @click.stop="setRating(m,m.rating===5 ? 0 : 5)" @dblclick.stop>{{m.rating===5 ? '★' : '☆'}}</button>
+                  </template>
+                  <button v-else class="card-rename" tabindex="-1" title="更多操作" aria-label="更多操作" @click.stop="openLibMenu('selection',$event,m)" @dblclick.stop>
+                    <svg viewBox="0 0 24 24"><path d="M4 12h.1M12 12h.1M20 12h.1" stroke-width="3.5"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div v-if="loadingMore" class="lib-end" role="status">正在加载更多素材…</div>
+              <button v-else-if="!noMore" class="link-btn lib-next" @click="loadMore">加载更多</button>
+            </template>
           </div>
-          <div class="lib-loading" v-if="loadingMore" aria-busy="true" aria-label="正在加载更多素材">
-            <div class="sk-card" v-for="n in 4"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div><div class="sk-line short skeleton"></div></div>
-          </div>
-          <div class="lib-end" v-if="noMore && items.length">没有更多了</div>
-        </div>
+          <footer class="lib-footer">
+            <span role="status">{{selectedIds.length ? '已选 ' + selectedIds.length + ' 项 · ' + fmtSize(selectedBytes) : '共 ' + total + ' 项'}}</span>
+            <button v-if="selectMode" @click="selectAllVisible()">{{selectedIds.length===items.length && items.length ? '取消全选' : '全选'}}</button>
+            <span class="flex1"></span>
+            <template v-if="selectedIds.length">
+              <button v-if="selectedIds.length===1" @click="reviewSelection"><svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0z"/><circle cx="12" cy="12" r="3"/></svg>快速查看<kbd>空格键</kbd></button>
+              <button v-else @click="batchPatch(()=>({rating:5}),'已将 {n} 项设为五星')">☆ 设为五星</button>
+              <button v-if="selectMode || selectedIds.length>1" @click="batchAddToSlot()">＋ 加入框架</button>
+              <button title="所选素材操作" aria-label="所选素材操作" @click="openLibMenu('selection',$event)">•••</button>
+            </template>
+            <template v-else-if="libView==='grid'">
+              <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例">
+                <option value="9/16">竖屏网格</option><option value="16/9">横屏网格</option><option value="1/1">方形网格</option>
+              </select>
+              <label title="调整缩略图大小"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><input type="range" v-model.number="gridSize" min="108" max="244" step="4" aria-label="调整缩略图大小"/><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3"/></svg></label>
+            </template>
+          </footer>
         </div>
       </section>
+
+      <div v-if="libMenu" class="lib-popup" ref="libPopup" role="group" :aria-label="libMenu==='import' ? '导入与扫描' : '所选素材操作'" @click="libMenu=''" @keydown="libMenuKey">
+        <template v-if="libMenu==='import'">
+          <button :disabled="importBusy" @click="importKind='video';pickImport()">导入成片 <span>复制到库</span></button>
+          <button :disabled="importBusy" @click="importKind='clip';pickImport()">导入片段 <span>复制到库</span></button>
+          <hr/>
+          <button @click="openScan">扫描文件夹 <span>文件保持原位</span></button>
+          <button @click="rescan" title="收录新增素材并检查失效文件">重扫已添加的文件夹</button>
+        </template>
+        <template v-else>
+          <button @click="reviewSelection">快速查看 <span>空格键</span></button>
+          <button @click="selectedIds.length===1 ? startRename(selectedItems()[0]) : openBatchRename()">{{selectedIds.length===1 ? '重命名' : '批量重命名'}}</button>
+          <button @click="openBatchRate">评分</button>
+          <button @click="openBatchTag">添加标签</button>
+          <button @click="openBatchMove">移动到文件夹</button>
+          <button @click="batchAddToSlot()">加入框架</button>
+          <hr/>
+          <button @click="batchCopyPaths">复制路径</button>
+          <button v-if="selectedIds.length===1" @click="batchReveal">{{isMac ? '在访达中显示' : '在文件夹中显示'}}</button>
+          <hr/>
+          <button @click="batchRemove">移出资源库</button>
+          <button @click="batchDelete">删除…</button>
+        </template>
+      </div>
 
       <!-- ==================== 框架库 ==================== -->
       <section class="page" v-show="nav==='fw'" data-page="fw" aria-label="框架库">
         <header class="content-head">
-          <span class="head-line">
-            <h1 class="head-title">{{fwDetail ? fwDetail.name : '框架库'}}</h1>
-          </span>
+          <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
+          <h1 class="head-title">框架库</h1>
           <span class="flex1"></span>
-          <template v-if="fwSlot">
-            <span class="auto-rule">
-              <label class="switch" title="按标签规则自动拉取候选">
-                <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" @change="fwRuleToggle"/>
-                <span class="track"></span><span class="knob"></span>
-              </label>
-              <span class="note">自动拉取</span>
-            </span>
-            <button class="btn btn-sm btn-ghost" v-if="fwSlot.auto_rule" :disabled="fwRunBusy" :aria-busy="fwRunBusy" @click="fwRunRule">
-              <span v-if="fwRunBusy" class="spinner"></span>{{ fwRunBusy ? '拉取中…' : '立即拉取' }}
-            </button>
-            <button class="btn btn-sm btn-ghost" v-if="fwSlot.auto_rule" @click="fwOpenRule">编辑规则</button>
-            <button class="btn btn-sm btn-primary" @click="fwOpenPicker">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              添加候选
-            </button>
-          </template>
-          <button class="btn btn-ghost" v-if="!fwDetail" @click="fwCreate">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            新建框架
-          </button>
-          <button class="btn btn-danger" v-if="fwDetail" @click="fwDelete">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
-            删除
+          <button type="button" class="btn btn-ghost" v-if="fwSlot" @click="fwOpenPicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加候选</button>
+          <button type="button" class="btn btn-ghost" v-else-if="fwDetail" @click="fwAddSlot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加槽位</button>
+          <button type="button" class="btn btn-ghost" v-else @click="fwCreate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建框架</button>
+          <button type="button" class="btn" :class="fwSuggestion ? 'btn-ghost' : 'btn-primary'" v-if="fwDetail || fwCheckTarget" @click="fwToTask">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg>{{fwCheckTarget ? '返回出片检查' : '出片检查'}}
           </button>
         </header>
         <div class="content-sheet">
@@ -722,9 +806,89 @@
             <button class="btn btn-sm btn-ghost" style="margin-left:auto" @click="fwLoad">重试</button>
           </div>
           <template v-else-if="fwDetail">
+            <div class="prod-header">
+              <strong :title="fwDetail.name">{{fwDetail.name}}</strong>
+              <small>{{fwDetail.slots.length}} 个槽位 · {{fwCandCount}} 个候选</small>
+              <span class="flex1"></span>
+              <button v-if="fwSlot" type="button" class="btn btn-sm btn-ghost" :aria-expanded="fwMatrixOpen" @click="fwMatrixOpen=!fwMatrixOpen">
+                {{fwMatrixOpen ? '收起总览' : '分组总览'}}
+              </button>
+              <button type="button" class="btn btn-icon" title="删除框架" aria-label="删除框架" @click="fwDelete">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>
+              </button>
+            </div>
             <template v-if="fwSlot">
+              <div class="fw-overview" v-if="fwMatrixOpen">
+                <div class="fw-message" v-if="fwTarget">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg>
+                  <span>正在检查 {{fwTarget.strict ? fwTarget.ratio : taskRatios.join(" / ")}} · {{fwTarget.group ? '固定 ' + fwTarget.group + ' 组' : '任一已分配组'}} · {{fwTarget.strict ? '仅同比例' : '允许跨比例'}}</span>
+                </div>
+                <button type="button" class="fw-message" v-else-if="fwHoles.length" @click="fwSelectCell(fwHoles[0].slot.id,fwHoles[0].key)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M12 8v5m0 3h.01"/></svg>
+                  <span>「{{fwHoles[0].slot.name}}」缺少 {{fwHoles[0].key}} 组候选{{fwHoles.length>1 ? '，共 '+fwHoles.length+' 处缺口' : ''}}</span>
+                  <small>定位缺口 ›</small>
+                </button>
+                <div class="fw-message" v-else>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg><span>已使用的分组均有可用候选</span>
+                </div>
+                <div class="fw-table-wrap" ref="fwTable">
+                  <table class="fw-matrix" aria-label="槽位与候选分组">
+                    <thead><tr><th scope="col">槽位</th><th scope="col" v-for="g in fwMatrix[0].cells" :key="g.key">{{g.label}}</th></tr></thead>
+                    <tbody>
+                      <tr v-for="(row,index) in fwMatrix" :key="row.slot.id" :data-slot="row.slot.id">
+                        <th scope="row" :title="row.slot.name"><small>{{String(index+1).padStart(2, '0')}}</small>{{row.slot.name}}</th>
+                        <td v-for="cell in row.cells" :key="cell.key">
+                          <button type="button" class="fw-cell" :class="{gap: cell.key && !cell.usable}"
+                            :aria-label="row.slot.name+' · '+cell.label+' · '+cell.usable+' 个可用候选'"
+                            :title="cell.count+' 个候选 · '+cell.usable+' 个可用'"
+                            :aria-pressed="fwSlotId===row.slot.id && fwTab===cell.key" @click="fwSelectCell(row.slot.id,cell.key)">
+                            <span v-if="cell.usable" class="fw-stack">
+                              <img v-for="c in cell.thumbs" :key="c.id" :src="'/api/thumb/'+c.media_id" alt="" loading="lazy" @error="onImgError"/>
+                            </span>
+                            {{cell.usable || (cell.count ? '已失效' : cell.key ? '待补' : '—')}}
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="fw-slot-header">
+                <strong :title="fwSlot.name">{{fwSlot.name}}</strong>
+                <small>›　{{fwTab ? fwTab+' 组' : '未分配'}}</small>
+                <span class="flex1"></span>
+                <span class="auto-rule">
+                  <label class="switch" title="按标签规则自动拉取候选">
+                    <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" @change="fwRuleToggle"/>
+                    <span class="track"></span><span class="knob"></span>
+                  </label>
+                  <span class="note">自动拉取</span>
+                </span>
+                <button class="btn btn-sm btn-ghost" v-if="fwSlot.auto_rule" :disabled="fwRunBusy" :aria-busy="fwRunBusy" @click="fwRunRule">
+                  <span v-if="fwRunBusy" class="spinner"></span>{{ fwRunBusy ? '拉取中…' : '立即拉取' }}
+                </button>
+                <button class="btn btn-sm btn-ghost" v-if="fwSlot.auto_rule" @click="fwOpenRule">编辑规则</button>
+              </div>
+              <div v-if="fwNeedsGroup && fwSlot.candidates.length" ref="fwSuggestion" class="fw-suggestion">
+                <template v-if="fwSuggestion">
+                  <img :src="'/api/thumb/'+fwSuggestion.media_id" alt="" @error="onImgError"/>
+                  <div>
+                    <small>来自未分配 · {{fwSuggestions.length}} 条可选</small>
+                    <strong>{{fwSuggestion.media_name}}</strong>
+                    <small>{{fmtDur(candEffDur(fwSuggestion))}} · {{fwSuggestion.ratio}} · {{fwSuggestion.width}} × {{fwSuggestion.height}}</small>
+                    <div class="row">
+                      <button type="button" class="btn btn-sm btn-primary" :disabled="fwAssigning" @click="fwAssignSuggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>移至 {{fwTab}} 组</button>
+                      <button v-if="fwSuggestions.length>1" type="button" class="btn btn-sm btn-ghost" @click="fwSuggestionIndex++">换一个</button>
+                    </div>
+                  </div>
+                </template>
+                <template v-else>
+                  <span>暂无{{fwTarget?.strict ? ' '+fwTarget.ratio+' ' : ''}}可直接补入 {{fwTab}} 组的未分配素材</span>
+                  <button type="button" class="btn btn-sm btn-ghost" @click="fwOpenPicker">添加候选</button>
+                </template>
+              </div>
               <template v-if="fwSlot.candidates.length">
-                <div class="cand-tabs">
+                <div class="cand-tabs" v-show="!fwMatrixOpen || !fwSuggestion">
                   <span class="seg" role="tablist" aria-label="候选分组" @keydown="fwTabKeydown">
                     <span class="seg-pill" aria-hidden="true"></span>
                     <button type="button" role="tab" v-for="g in fwGroups" :key="g.key"
@@ -733,10 +897,10 @@
                             @click="fwTabSelect(g.key)">{{g.label}}<span class="n">{{fwGroupCount(g.key)}}</span></button>
                   </span>
                 </div>
-                <div class="cand-panel" :key="fwTab">
+                <div class="cand-panel" :key="fwTab" v-show="fwGroupCands.length || !fwNeedsGroup">
                   <div class="cand-grid" :class="{quiet: fwTabQuiet}">
                     <div class="cand" v-for="(c, i) in fwGroupCands" :key="c.id" v-clickable :style="{'--i': i}"
-                         :class="{selected: fwCandSel.includes(c.id), missing: c.media_status==='missing'}"
+                         :class="{selected: fwCandSel.includes(c.id), missing: !c.available}"
                          :aria-pressed="String(fwCandSel.includes(c.id))"
                          @click="fwCandClick(c)">
                       <div class="cv">
@@ -745,7 +909,7 @@
                         <span class="cdur" :class="{trimmed: hasTrim(c)}" :title="hasTrim(c) ? '裁剪后 ' + fmtTrimT(candEffDur(c)) + '（原片 ' + fmtDur(c.duration) + '）' : ''">{{fmtDur(candEffDur(c))}}</span>
                         <button type="button" class="ctrim" :class="{on: hasTrim(c)}"
                                 :aria-label="'裁剪片段：' + c.media_name"
-                                :title="hasTrim(c) ? candTrimText(c) : '裁剪片段（v4.61）'"
+                                :title="hasTrim(c) ? candTrimText(c) : '裁剪片段'"
                                 @click.stop="openTrimDlg(c)">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/></svg>
                         </button>
@@ -756,7 +920,7 @@
                       <div class="cname" :title="c.media_name">{{c.media_name}}</div>
                       <div class="ctrim-note" v-if="hasTrim(c)" :title="candTrimText(c)">{{candTrimText(c)}}</div>
                     </div>
-                    <div class="empty" v-if="!fwGroupCands.length" style="width:100%">
+                    <div class="empty" v-if="!fwGroupCands.length && !fwNeedsGroup" style="width:100%">
                       <div class="d">该分组暂无候选</div>
                     </div>
                   </div>
@@ -799,62 +963,71 @@
         </div>
       </section>
 
-      <!-- ==================== 音乐库（v4.63 第 4 页；S4 曲目 / 标签 / 上传 / 试听） ==================== -->
+      <!-- ==================== 音乐库 ==================== -->
       <section class="page" v-show="nav==='music'" data-page="music" aria-label="音乐库">
         <header class="content-head">
-          <span class="collapsed-title" v-if="!sideOpen">
-            <b>音乐库</b><span class="m">{{musicPageMeta}}</span>
-          </span>
+          <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
+          <span class="head-line"><h1 class="head-title">音乐库</h1></span>
+          <span class="flex1"></span>
           <span class="search-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-            <input class="input" v-model="musicQ" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐"
+            <input class="input" ref="musicSearch" v-model="musicQ" placeholder="搜索音乐" aria-label="搜索音乐"
                    title="搜索音乐" @input="onMusicSearchInput" @keyup.enter="musicSearchNow"/>
+            <kbd>{{modKey}}F</kbd>
           </span>
-          <span class="music-menu-wrap">
-            <button type="button" class="btn btn-ghost" :class="{on: musicTag!=null}" :aria-expanded="musicTagMenuOpen ? 'true' : 'false'" aria-haspopup="menu" title="按标签筛选" @click.stop="musicTagMenuOpen=!musicTagMenuOpen; musicSortMenuOpen=false">
-              标签
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>
-            </button>
-            <transition name="more-pop">
-              <div class="music-drop" v-if="musicTagMenuOpen" role="menu" aria-label="按标签筛选">
-                <button type="button" role="menuitem" :class="{on: musicTag==null}" @click="musicSetTag(null)">全部标签</button>
-                <button type="button" role="menuitem" v-for="tg in musicTagRows" :key="'mtd'+tg.id" :class="{on: musicTag===tg.id}" @click="musicSetTag(tg.id)">
-                  <span class="dot"></span>{{tg.name}}<em>{{tg.count}}</em>
-                </button>
-                <div class="music-drop-empty" v-if="!musicTagRows.length">还没有音乐标签</div>
-              </div>
-            </transition>
-          </span>
-          <span class="music-menu-wrap">
-            <button type="button" class="btn btn-ghost" :aria-expanded="musicSortMenuOpen ? 'true' : 'false'" aria-haspopup="menu" title="排序方式" @click.stop="musicSortMenuOpen=!musicSortMenuOpen; musicTagMenuOpen=false">
-              排序：{{musicSortLabel}}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>
-            </button>
-            <transition name="more-pop">
-              <div class="music-drop" v-if="musicSortMenuOpen" role="menu" aria-label="排序方式">
-                <button type="button" role="menuitem" :class="{on: musicSort==='recent'}" @click="musicSetSort('recent')">最近添加</button>
-                <button type="button" role="menuitem" :class="{on: musicSort==='name'}" @click="musicSetSort('name')">名称</button>
-                <button type="button" role="menuitem" :class="{on: musicSort==='duration'}" @click="musicSetSort('duration')">时长</button>
-              </div>
-            </transition>
-          </span>
-          <span class="flex1"></span>
-          <button type="button" class="btn btn-icon view-btn" :class="{on: musicView==='list'}" :aria-pressed="musicView==='list'" aria-label="列表视图" title="列表视图" @click="musicView='list'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h15M4.5 12h15M4.5 18h15"/></svg>
-          </button>
-          <button type="button" class="btn btn-icon view-btn" :class="{on: musicView==='grid'}" :aria-pressed="musicView==='grid'" aria-label="网格视图" title="网格视图" @click="musicView='grid'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
-          </button>
-          <button type="button" class="btn btn-ghost" :class="{on: musicSelMode}" :aria-pressed="musicSelMode" title="多选（Esc 退出）" @click="toggleMusicSelMode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            {{ musicSelMode ? '退出多选' : '多选' }}
-          </button>
           <button type="button" class="btn btn-primary music-upload-btn" @click="openMusicUpload">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-            上传音乐
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+            导入音乐
           </button>
         </header>
-        <div class="content-sheet">
+        <div class="content-sheet music-sheet">
+          <div class="music-tools">
+            <h2 :title="musicFilterTitle">{{musicFilterTitle}}</h2>
+            <span class="music-count">{{musicList.length}} 首</span>
+            <span class="flex1"></span>
+            <span class="music-menu-wrap" v-if="!sideOpen">
+              <button type="button" class="btn btn-ghost" :class="{on: musicTag!=null}" :aria-expanded="musicTagMenuOpen ? 'true' : 'false'" aria-haspopup="menu" title="按标签筛选" @click.stop="musicTagMenuOpen=!musicTagMenuOpen; musicSortMenuOpen=false">
+                标签
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>
+              </button>
+              <transition name="more-pop">
+                <div class="music-drop" v-if="musicTagMenuOpen" role="menu" aria-label="按标签筛选">
+                  <button type="button" role="menuitem" :class="{on: musicTag==null && !musicFavoriteOnly}" @click="musicSetTag(null)">全部标签</button>
+                  <button type="button" role="menuitem" :class="{on: musicFavoriteOnly}" @click="musicShowAll(true)">我的收藏<em>{{musicFavoriteCount}}</em></button>
+                  <button type="button" role="menuitem" v-for="tg in musicTagRows" :key="'mtd'+tg.id" :class="{on: musicTag===tg.id}" @click="musicSetTag(tg.id)">
+                    <span class="dot"></span>{{tg.name}}<em>{{tg.count}}</em>
+                  </button>
+                  <div class="music-drop-empty" v-if="!musicTagRows.length">还没有音乐标签</div>
+                </div>
+              </transition>
+            </span>
+            <span class="music-menu-wrap">
+              <button type="button" class="btn btn-ghost" :aria-expanded="musicSortMenuOpen ? 'true' : 'false'" aria-haspopup="menu" title="排序方式" @click.stop="musicSortMenuOpen=!musicSortMenuOpen; musicTagMenuOpen=false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16M2 16l4 4 4-4M11 5h11M11 10h8M11 15h5"/></svg>
+                {{musicSortLabel}}
+              </button>
+              <transition name="more-pop">
+                <div class="music-drop" v-if="musicSortMenuOpen" role="menu" aria-label="排序方式">
+                  <button type="button" role="menuitem" :class="{on: musicSort==='recent'}" @click="musicSetSort('recent')">最近添加</button>
+                  <button type="button" role="menuitem" :class="{on: musicSort==='name'}" @click="musicSetSort('name')">名称</button>
+                  <button type="button" role="menuitem" :class="{on: musicSort==='duration'}" @click="musicSetSort('duration')">时长</button>
+                </div>
+              </transition>
+            </span>
+            <button type="button" class="btn btn-icon view-btn" :class="{on: musicView==='list'}" :aria-pressed="musicView==='list'" aria-label="列表视图" title="列表视图" @click="musicView='list'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h15M4.5 12h15M4.5 18h15"/></svg>
+            </button>
+            <button type="button" class="btn btn-icon view-btn" :class="{on: musicView==='grid'}" :aria-pressed="musicView==='grid'" aria-label="网格视图" title="网格视图" @click="musicView='grid'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+            </button>
+            <button type="button" class="btn btn-ghost" :class="{on: musicSelMode}" :aria-pressed="musicSelMode" title="多选（Esc 退出）" @click="toggleMusicSelMode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              {{ musicSelMode ? '退出多选' : '多选' }}
+            </button>
+          </div>
+          <div class="music-columns" aria-hidden="true" v-if="musicView==='list' && musicList.length">
+            <span>音乐名称</span><span class="music-wave">波形</span><span>标签</span><span class="music-bpm" title="音乐文件中记录的每分钟节拍数">BPM</span><span>时长</span>
+          </div>
           <div class="content-body">
             <div class="music-skeleton" aria-busy="true" aria-label="正在加载音乐" v-if="musicLoading">
               <div class="music-sk-row skeleton" v-for="n in 3" :key="'msk'+n"></div>
@@ -866,72 +1039,115 @@
             </div>
             <div class="empty music-empty" v-else-if="!musicList.length">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
-              <template v-if="musicAll.length && (musicTag!=null || (musicQ || '').trim())">
+              <template v-if="musicFavoriteOnly && !(musicQ || '').trim()">
+                <div class="t">还没有收藏的音乐</div>
+                <div class="d">点击曲目旁的星标，收藏喜欢的音乐。</div>
+                <button class="btn btn-sm btn-ghost" @click="musicShowAll()">全部音乐</button>
+              </template>
+              <template v-else-if="musicAll.length && (musicTag!=null || (musicQ || '').trim())">
                 <div class="t">没有匹配的音乐</div>
                 <div class="d">换个关键词，或清除标签筛选再看。音乐库里的曲目仍然在。</div>
                 <button class="btn btn-sm btn-ghost" @click="musicClearFilters">清除筛选</button>
               </template>
               <template v-else>
                 <div class="t">还没有音乐</div>
-                <div class="d">上传一段音乐当背景音（BGM），出片时会与原声混在一起，不会盖掉口播。支持 MP3 / WAV / M4A / AAC / FLAC，单文件不超过 50MB。</div>
-                <button class="btn btn-primary" @click="openMusicUpload">上传音乐</button>
+                <div class="d">导入一段音乐当背景音（BGM），出片时会与原声混在一起，不会盖掉口播。支持 MP3 / WAV / M4A / AAC / FLAC，单文件不超过 50MB。</div>
+                <button class="btn btn-ghost" @click="openMusicUpload">导入音乐</button>
               </template>
             </div>
-            <template v-else>
-              <div class="music-list" v-if="musicView==='list'" :role="musicSelMode ? 'group' : 'list'" :aria-label="musicSelMode ? '音乐列表·多选' : '音乐列表'">
-                <div class="music-row" v-for="t in musicList" :key="'m'+t.id" :class="{playing: isLibPlaying(t), sel: musicSelMode && musicSelected.includes(t.id)}"
-                     :data-music-id="t.id" tabindex="0" :aria-label="'音乐：' + t.name"
-                     :role="musicSelMode ? 'checkbox' : 'listitem'" :aria-checked="musicSelMode ? String(musicSelected.includes(t.id)) : null"
-                     @click="onMusicRowClick(t)"
-                     @keydown.enter.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)"
-                     @keydown.space.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)">
-                  <button type="button" class="music-play" v-if="!musicSelMode" :aria-label="isLibPlaying(t) ? '暂停试听' : '试听'"
-                          @click.stop="toggleLibAudition(t)">
-                    <svg v-if="isLibPlaying(t)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>
-                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
-                  </button>
-                  <span class="music-check" v-else aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-                  <div class="music-main">
-                    <div class="music-name" :title="t.name">{{t.name}}</div>
-                    <div class="music-sub" v-if="isLibPlaying(t)">正在试听 {{fmtDur(audioPos)}} / {{fmtDur(t.duration)}} · {{fmtSize(t.size_bytes)}}</div>
-                    <div class="music-sub" v-else>{{fmtDur(t.duration)}} · {{fmtSize(t.size_bytes)}}</div>
-                  </div>
-                  <div class="music-tags">
-                    <span class="badge" v-for="tg in (t.tags || []).slice(0, 3)" :key="'mtg'+t.id+'-'+tg.id">{{tg.name}}</span>
-                  </div>
-                  <div class="music-dur">{{fmtDur(t.duration)}}</div>
-                  <div class="music-acts">
-                    <button type="button" class="btn btn-icon music-more" aria-label="更多操作" title="更多操作" @click.stop="openMusicRowMenu($event, t)">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
-                    </button>
-                  </div>
-                  <div class="music-bar" v-if="isLibPlaying(t)" role="progressbar" aria-label="试听进度" :aria-valuemin="0" :aria-valuemax="Math.round(t.duration || 0)" :aria-valuenow="Math.round(audioPos)" :aria-valuetext="fmtDur(audioPos) + ' / ' + fmtDur(t.duration)"><i :style="{width: musicProgressPct() + '%'}"></i></div>
-                </div>
-              </div>
-              <div class="music-grid" v-else :role="musicSelMode ? 'group' : 'list'" :aria-label="musicSelMode ? '音乐列表·多选' : '音乐列表'">
-                <div class="music-card" v-for="t in musicList" :key="'mg'+t.id" :class="{playing: isLibPlaying(t), sel: musicSelMode && musicSelected.includes(t.id)}"
-                     :data-music-id="t.id" tabindex="0" :aria-label="'音乐：' + t.name"
-                     :role="musicSelMode ? 'checkbox' : 'listitem'" :aria-checked="musicSelMode ? String(musicSelected.includes(t.id)) : null"
-                     @click="onMusicRowClick(t)"
-                     @keydown.enter.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)"
-                     @keydown.space.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)">
-                  <div class="music-card-top">
-                    <span class="music-card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg></span>
-                    <button type="button" class="music-play" v-if="!musicSelMode" :aria-label="isLibPlaying(t) ? '暂停试听' : '试听'" @click.stop="toggleLibAudition(t)">
-                      <svg v-if="isLibPlaying(t)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>
-                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
-                    </button>
-                    <span class="music-check" v-else aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-                  </div>
+            <div v-else :class="musicView==='list' ? 'music-list' : 'music-grid'" role="list" :aria-label="musicSelMode ? '音乐列表·多选' : '音乐列表'">
+              <div v-for="t in musicList" :key="'m'+t.id" v-music-preview="t"
+                   :class="[{playing: isLibPlaying(t), current: t.id===musicCurrent?.id, sel: musicSelMode && musicSelected.includes(t.id)}, musicView==='list' ? 'music-row' : 'music-card']"
+                   :data-music-id="t.id" tabindex="0" :aria-label="'音乐：' + t.name" role="listitem"
+                   :aria-current="t.id===musicCurrent?.id ? 'true' : null"
+                   @click="onMusicRowClick(t)" @dblclick.self="!musicSelMode && toggleLibAudition(t)"
+                   @contextmenu.prevent.stop="openMusicRowMenu($event, t)"
+                   @keydown.enter.self.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)"
+                   @keydown.space.self.prevent="musicSelMode ? toggleMusicSel(t.id) : toggleLibAudition(t)">
+                <button type="button" class="music-cover music-play" v-if="!musicSelMode"
+                        :aria-label="isLibPlaying(t) ? '暂停试听' : '试听'" :disabled="!t.exists"
+                        :title="!t.exists ? '文件缺失' : isLibPlaying(t) ? '暂停试听' : '试听'"
+                        @click.stop="toggleLibAudition(t)">
+                  <img v-if="musicPreviews[t.id]?.cover" :src="musicPreviews[t.id].cover" alt=""/>
+                  <svg v-else class="music-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
+                  <span class="music-play-icon">
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path :d="isLibPlaying(t) ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4l13 8-13 8z'"/></svg>
+                  </span>
+                </button>
+                <button type="button" class="music-check" v-else @click.stop="toggleMusicSel(t.id)" role="checkbox"
+                        :aria-label="'选择 ' + t.name" :aria-checked="musicSelected.includes(t.id)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                </button>
+                <div class="music-main" @dblclick.stop="!musicSelMode && toggleLibAudition(t)">
                   <div class="music-name" :title="t.name">{{t.name}}</div>
-                  <div class="music-sub">{{fmtDur(t.duration)}} · {{fmtSize(t.size_bytes)}}</div>
-                  <div class="music-tags"><span class="badge" v-for="tg in (t.tags || []).slice(0, 3)" :key="'mg-tg'+t.id+'-'+tg.id">{{tg.name}}</span></div>
+                  <div class="music-sub" v-if="!t.exists">文件缺失</div>
+                  <div class="music-sub" v-else>
+                    <span v-if="isTaskTrack(t)">任务配乐 · </span>{{t.path.split('.').pop().toUpperCase()}} · {{musicSize(t.size_bytes)}}
+                  </div>
+                </div>
+                <div class="music-wave" aria-hidden="true">
+                  <svg v-if="musicPreviews[t.id]?.path" viewBox="0 0 192 32" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <path :d="musicPreviews[t.id].path" opacity=".3"/>
+                    <path v-if="t.id===musicCurrent?.id" :d="musicPreviews[t.id].path" :style="{clipPath:'inset(0 ' + (100 - musicProgressPct()) + '% 0 0)'}"/>
+                  </svg>
+                  <span v-else>—</span>
+                </div>
+                <div class="music-tags" :title="t.tags.map(tg => tg.name).join('、')">{{t.tags.map(tg => tg.name).join('、') || '—'}}</div>
+                <div class="music-bpm" :title="musicPreviews[t.id]?.bpm ? '来自音频文件的 BPM' : '暂无 BPM 信息'">{{musicPreviews[t.id]?.bpm || '—'}}</div>
+                <div class="music-dur">{{fmtDur(t.duration)}}</div>
+                <div class="music-acts">
+                  <button type="button" class="btn btn-icon music-star" :aria-pressed="t.favorite" :aria-label="t.favorite ? '取消收藏' : '收藏'"
+                          :title="t.favorite ? '取消收藏' : '收藏'" @click.stop="toggleMusicFavorite(t)">
+                    <svg viewBox="0 0 24 24" :fill="t.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"/></svg>
+                  </button>
                   <button type="button" class="btn btn-icon music-more" aria-label="更多操作" title="更多操作" @click.stop="openMusicRowMenu($event, t)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
                   </button>
                 </div>
               </div>
-            </template>
+            </div>
+          </div>
+          <!-- v4.65 音乐库多选批量条 -->
+          <div class="batch-bar music-batch" v-if="musicSelMode && nav==='music'" role="toolbar" aria-label="音乐批量操作">
+            <span class="batch-cnt">已选 <b>{{musicSelected.length}}</b> / {{musicList.length}}</span>
+            <button type="button" class="bbtn" :title="'全选可见音乐（' + modKey + 'A）'" @click="musicSelectAllVisible">全选</button>
+            <span class="bb-sep"></span>
+            <button type="button" class="bbtn" :disabled="!musicSelected.length" @click="openMusicBatchTag()">打标签</button>
+            <button type="button" class="bbtn" :disabled="!musicSelected.length" @click="openMusicBatchTag(true)">移除标签</button>
+            <button type="button" class="bbtn danger" :disabled="!musicSelected.length" title="批量删除（多选态可按 Delete，文件一并删除）" @click="musicBatchDelete">删除</button>
+            <span class="bb-sep"></span>
+            <button type="button" class="bbtn" @click="exitMusicSelMode">取消</button>
+          </div>
+          <div class="music-player" role="group" aria-label="音乐试听" v-if="musicCurrent">
+            <span class="music-cover" aria-hidden="true">
+              <img v-if="musicPreviews[musicCurrent.id]?.cover" :src="musicPreviews[musicCurrent.id].cover" alt=""/>
+              <svg v-else class="music-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
+            </span>
+            <div class="music-main">
+              <div class="music-name" :title="musicCurrent.name">{{musicCurrent.name}}</div>
+              <div class="music-sub">{{musicCurrent.tags[0]?.name || musicCurrent.path.split('.').pop().toUpperCase()}}<span v-if="musicPreviews[musicCurrent.id]?.bpm"> · {{musicPreviews[musicCurrent.id].bpm}} BPM</span></div>
+            </div>
+            <div class="music-transport">
+              <button type="button" class="btn btn-icon" aria-label="上一首" title="上一首" @click="stepLibTrack(-1)" :disabled="!musicList.some(t => t.exists && t.id!==musicCurrent.id)">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 5h2v14H4zM19 4v16L7 12z"/></svg>
+              </button>
+              <button type="button" class="music-play" :aria-label="isLibPlaying(musicCurrent) ? '暂停' : '播放'" :title="isLibPlaying(musicCurrent) ? '暂停' : '播放'" @click="toggleLibAudition(musicCurrent)">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path :d="isLibPlaying(musicCurrent) ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4l13 8-13 8z'"/></svg>
+              </button>
+              <button type="button" class="btn btn-icon" aria-label="下一首" title="下一首" @click="stepLibTrack(1)" :disabled="!musicList.some(t => t.exists && t.id!==musicCurrent.id)">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 5h2v14h-2zM5 4l12 8L5 20z"/></svg>
+              </button>
+            </div>
+            <time>{{fmtDur(musicPlayerPos)}}</time>
+            <input type="range" class="music-seek" min="0" :max="musicCurrent.duration" step=".01" :value="musicPlayerPos"
+                   :aria-valuetext="fmtDur(musicPlayerPos) + ' / ' + fmtDur(musicCurrent.duration)" aria-label="试听进度"
+                   :style="{'--played': musicProgressPct() + '%'}" @input="seekLibTrack($event.target.value)"/>
+            <time>{{fmtDur(musicCurrent.duration)}}</time>
+            <button type="button" class="btn btn-sm music-use" :class="{on:isTaskTrack(musicCurrent)}"
+                    :disabled="isTaskTrack(musicCurrent)" title="设为当前任务的全局配乐" @click="setTaskTrack(musicCurrent)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="isTaskTrack(musicCurrent) ? 'M4 12l5 5L20 6' : 'M12 4v16M4 12h16'"/></svg>
+              {{isTaskTrack(musicCurrent) ? '已用于任务' : '用于任务'}}
+            </button>
           </div>
         </div>
       </section>
@@ -939,19 +1155,14 @@
       <!-- ==================== 任务后台 ==================== -->
       <section class="page" v-show="nav==='task'" data-page="task" aria-label="任务后台">
         <header class="content-head">
-          <span class="head-line">
-            <h1 class="head-title">创建新任务</h1>
-          </span>
+          <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
+          <h1 class="head-title">{{taskTitle}}</h1>
           <span class="flex1"></span>
-          <span class="note head-produce">预计产出 <b class="num">{{taskSum * taskRatios.length}}</b> 条</span>
-          <button class="btn btn-ghost" @click="taskReset">清空</button>
-          <button class="btn btn-primary task-next" ref="packEntry" @click="openPack($event)">
-            <span>下一步：输出与包装</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5l7 7-7 7"/></svg>
-          </button>
+          <button type="button" class="btn btn-ghost" v-if="taskTab!=='q'" @click="setTaskStatus('all')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M3 12h7M3 19h7M14 10l7 5-7 5z"/></svg>查看队列</button>
+          <button type="button" class="btn btn-ghost" v-if="taskTab!=='create'" @click="taskTab='create'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>创建任务</button>
         </header>
         <div class="content-sheet">
-        <div class="content-body">
+        <div class="content-body" ref="taskBody">
           <div class="loading-grid" aria-busy="true" aria-label="正在加载任务" v-if="taskLoading">
             <div class="sk-card" v-for="n in 6"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div><div class="sk-line short skeleton"></div></div>
           </div>
@@ -961,25 +1172,31 @@
             <button class="btn btn-sm btn-ghost" style="margin-left:auto" @click="taskOpen">重试</button>
           </div>
 
-          <div class="workspace" v-else>
+          <template v-else>
+          <div class="prod-header" v-show="taskTab==='create'">
+            <strong>{{musicSingleItems.length ? musicSingleItems.map(f => f.name).join('、') + ' · 批量出片' : '批量出片'}}</strong>
+            <span class="flex1"></span><small>第 1 步，共 2 步</small>
+          </div>
+          <div class="workspace" v-show="taskTab==='create'">
             <div class="config-col">
               <div class="panel">
-                <div class="panel-head"><span class="panel-title">选择框架 <small>勾选后分配条数</small></span></div>
+                <div class="panel-head"><span class="panel-title">选择框架</span><span class="flex1"></span><small>已选 {{musicSingleItems.length}} 个</small></div>
                 <div class="panel-body" style="padding-top:10px">
                   <div class="fw-list-wrap" :class="{scrollable: taskFws.length > 2}">
                   <div class="fw-list-scroll">
                   <div class="fw-row" v-for="f in taskFws" :key="f.id" v-clickable
-                       :class="{on: f.checked}" :aria-pressed="!!f.checked" @click="f.checked=!f.checked">
-                    <span class="check" @click.stop><input type="checkbox" v-model="f.checked" disabled/><span class="box"></span></span>
+                       :class="{on: f.checked}" :aria-pressed="!!f.checked" @click="taskToggleFw(f)">
+                    <span class="check" aria-hidden="true"><input type="checkbox" :checked="f.checked" disabled/><span class="box"></span></span>
+                    <img v-if="f.cover_media_id" class="fw-cover" :src="'/api/thumb/'+f.cover_media_id" alt="" loading="lazy" @error="onImgError"/>
                     <div class="fw-main">
                       <div class="fw-name">{{f.name}}</div>
                       <div class="fw-meta">{{f.slot_count}} 槽位 · {{f.cand_count}} 候选</div>
                     </div>
-                    <span class="stepper">
+                    <span class="stepper" @click.stop @keydown.stop>
                       <button type="button" @click.stop="taskStep(f, -1)" aria-label="减少 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
                       </button>
-                      <input type="number" min="0" aria-label="出片条数" v-model.number="f.count" @change="taskClamp(f)"/>
+                      <input type="number" min="0" max="100" aria-label="出片条数" v-model.number="f.count" @input="taskClamp(f)"/>
                       <button type="button" @click.stop="taskStep(f, 1)" aria-label="增加 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                       </button>
@@ -992,11 +1209,9 @@
                     <button class="btn btn-sm btn-ghost" @click="setPage('fw')">去创建框架</button>
                   </div>
                   <div class="sum-row">
-                    <span class="txt" :class="{over: taskSum>100}">合计 {{taskSum}} / 100 条</span>
-                    <span class="badge red" v-if="taskSum>100">超过上限</span>
-                    <div class="progress"><div class="fill" :style="{width: Math.min(taskSum,100)+'%'}"></div></div>
+                    <span>每种尺寸 {{taskSum}} 条</span><span class="flex1"></span>
+                    <span :class="{over: packCount>100}">合计 {{packCount}} / 100 条</span>
                   </div>
-                  <p class="note mt2">每个框架生成独立批次，单任务合计不超过 100 条。</p>
                 </div>
               </div>
 
@@ -1015,42 +1230,15 @@
                 </div>
                 <div class="panel-body swap-compact" style="padding-top:10px">
                   <div class="swap-cards" role="group" aria-label="换片方式">
-                    <div class="swap-card" v-clickable :aria-pressed="taskSwap==='fixed'" :class="{on: taskSwap==='fixed'}" :title="'全部槽位统一用 ' + taskGroup + ' 组候选，批量同款；可一键切 b / c 组。'" @click="taskSwap='fixed'">
-                      <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span>
-                      <div class="sc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>固定组</div>
-                      <div class="sc-desc">全部槽位统一用 <b>{{taskGroup}} 组</b>候选，批量同款；可一键切 <span style="white-space:nowrap"><b>b / c 组</b></span>。</div>
-                      <div class="swap-diagram">
-                        <span class="swap-box" :class="'letter-'+taskGroup">{{taskGroup}}</span>
-                        <span class="swap-box" :class="'letter-'+taskGroup">{{taskGroup}}</span>
-                        <span class="swap-box" :class="'letter-'+taskGroup">{{taskGroup}}</span>
-                      </div>
-                    </div>
-                    <div class="swap-card" v-clickable :aria-pressed="taskSwap==='cycle'" :class="{on: taskSwap==='cycle'}" title="第 1 条用 a、第 2 条用 b、第 3 条用 c，循环分配，产出自然差异化。" @click="taskSwap='cycle'">
-                      <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span>
-                      <div class="sc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>轮换</div>
-                      <div class="sc-desc">第 1 条用 <b>a</b>、第 2 条用 <b>b</b>、第 3 条用 <b>c</b>，循环分配，产出自然差异化。</div>
-                      <div class="swap-diagram">
-                        <span class="swap-box letter-a">a</span>
-                        <span class="swap-box letter-b">b</span>
-                        <span class="swap-box letter-c">c</span>
-                      </div>
-                    </div>
-                    <div class="swap-card" v-clickable :aria-pressed="taskSwap==='random'" :class="{on: taskSwap==='random'}" title="每条每个槽位独立随机抽取，互不相同，最大化差异化。" @click="taskSwap='random'">
-                      <span class="sc-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span>
-                      <div class="sc-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="9" cy="18" r="2.2"/><circle cx="15" cy="18" r="2.2"/></svg>随机</div>
-                      <div class="sc-desc">每条每个槽位<b>独立随机</b>抽取，互不相同，最大化差异化。</div>
-                      <div class="swap-diagram">
-                        <span class="swap-box letter-any">?</span>
-                        <span class="swap-box letter-any">?</span>
-                        <span class="swap-box letter-any">?</span>
-                      </div>
-                    </div>
+                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='fixed'" :class="{on: taskSwap==='fixed'}" :title="'所有槽位均使用 '+taskGroup+' 组候选'" @click="taskSwap='fixed'">固定组</button>
+                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='cycle'" :class="{on: taskSwap==='cycle'}" title="每个槽位按候选顺序循环取用" @click="taskSwap='cycle'">轮换</button>
+                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='random'" :class="{on: taskSwap==='random'}" title="每条成片在各槽位独立随机抽取候选，可能重复" @click="taskSwap='random'">随机</button>
                   </div>
                 </div>
               </div>
 
               <div class="panel">
-                <div class="panel-head"><span class="panel-title">成片尺寸 <small>同比例优先 · 其他比例自动填充</small></span></div>
+                <div class="panel-head"><span class="panel-title">成片尺寸</span><span class="flex1"></span><small>可多选</small></div>
                 <div class="panel-body" style="padding-top:10px">
                   <div class="ratio-cards" role="group" aria-label="成片尺寸（可多选）">
                     <button type="button" class="ratio-card" :class="{on: taskRatios.includes('9:16')}" :aria-pressed="taskRatios.includes('9:16')" @click="taskToggleRatio('9:16')">
@@ -1089,12 +1277,54 @@
 
             </div>
 
-            <div class="panel task-side-panel">
+            <aside class="task-check" aria-label="出片前检查">
+              <div class="check-title">
+                <strong>出片前检查</strong><span class="flex1"></span>
+                <button type="button" class="btn btn-icon" title="重新检查文件" aria-label="重新检查文件" :disabled="taskCheck.busy || !taskSum" @click="ensureFwDetails(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
+              </div>
+              <div class="check-plan"><b>{{packCount}}</b> 条成片</div>
+              <small>{{musicSingleItems.length}} 个框架 · 每种 {{taskSum}} 条 × {{taskRatios.length}} 种尺寸</small>
+              <div class="check-ratios">
+                <div v-for="ratio in taskRatios" :key="ratio">
+                  <span>{{ratio}}　{{ratio==='9:16' ? '竖屏' : ratio==='16:9' ? '横屏' : '方形'}}</span><span>{{taskSum}} 条</span>
+                </div>
+              </div>
+              <div class="check-notices" role="status">
+                <div class="check-card" v-if="!taskSum">请勾选框架并设置条数</div>
+                <div class="check-card" v-else-if="!taskRatios.length">请至少选择一种成片尺寸</div>
+                <div class="check-card" v-else-if="packCount>100">单任务最多生成 100 条，请减少条数或尺寸。</div>
+                <div class="check-card" v-else-if="taskCheck.error">{{taskCheck.error}}
+                  <button class="btn btn-sm btn-ghost" @click="ensureFwDetails(true)">重试</button>
+                </div>
+                <div class="check-card" v-else-if="taskCheck.busy">正在检查候选文件…</div>
+                <div class="check-card" v-else-if="taskCheck.issues.length">
+                  <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M12 8v5m0 3h.01"/></svg>{{taskCheck.missing}} 条缺少候选</strong>
+                  <button type="button" class="gap-link" v-for="(issue,i) in taskCheck.issues" :key="i" @click="taskFixGap(issue)">
+                    <span>「{{issue.fw}}」{{issue.sid ? issue.slot+(issue.strict ? ' · '+issue.ratio : '')+(issue.group ? ' · '+issue.group+' 组' : '') : '尚无槽位'}}</span>
+                    <b>{{issue.sid ? '去补候选' : '添加槽位'}} ›</b>
+                  </button>
+                </div>
+                <div v-else class="check-card">
+                  <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg>框架检查通过</strong>
+                  每个槽位都有可用的{{taskSwap==='fixed' ? ' '+taskGroup+' 组' : '已分配'}}候选。
+                </div>
+                <small v-if="!taskCheck.busy && !taskCheck.error && taskCheck.mixed">
+                  {{taskCheck.mixed}} 条将使用跨比例素材，按{{taskFill==='blur' ? '模糊背景' : taskFill==='black' ? '黑边' : '裁切'}}填充。
+                </small>
+              </div>
+              <div class="check-totals" aria-live="polite">
+                <div><span>符合选材条件</span><b>{{taskCheck.error || taskCheck.busy ? '—' : taskCheck.ready+' 条'}}</b></div>
+                <div><span>待补充</span><b>{{taskCheck.error || taskCheck.busy ? '—' : taskCheck.missing+' 条'}}</b></div>
+              </div>
+            </aside>
+          </div>
+
+            <div class="panel task-side-panel" v-show="taskTab!=='create'">
               <div class="tabs-wrap">
-                <div class="tabs" role="tablist" aria-label="任务视图">
+                <div class="tabs" role="group" aria-label="任务视图">
                   <span class="tab-ind" ref="tabInd" aria-hidden="true"></span>
-                  <div class="tab" role="tab" :aria-selected="taskTab==='q'" :class="{on: taskTab==='q'}" @click="taskTab='q'">队列 <span class="count" v-if="taskRunning">{{taskRunning}}</span></div>
-                  <div class="tab" role="tab" :aria-selected="taskTab==='r'" :class="{on: taskTab==='r'}" @click="taskTab='r'; taskLoadResults()">成片 <span class="count" v-if="taskResults.length">{{taskResults.length}}</span></div>
+                  <button type="button" class="tab" :aria-pressed="taskTab==='q'" :class="{on: taskTab==='q'}" @click="taskTab='q'">最近任务 <span class="count">{{taskFilteredList.length}}</span></button>
+                  <button type="button" class="tab" :aria-pressed="taskTab==='r'" :class="{on: taskTab==='r'}" @click="taskTab='r'">成片 <span class="count" v-if="taskSel">{{taskSel.result_count}}</span></button>
                 </div>
                 <span class="tab-tools">
                   <button type="button" class="btn btn-sm btn-ghost" v-if="taskTab==='r' && taskResults.length"
@@ -1108,10 +1338,11 @@
                 </span>
               </div>
 
-              <div v-show="taskTab==='q'">
+              <div v-show="taskTab==='q'" class="queue-list">
                 <div class="task-row" v-for="t in taskFilteredList" :key="t.id" v-clickable
                      :class="{fail: t.status==='error' || t.status==='cancelled' || t.status==='interrupted', on: taskSel && taskSel.id===t.id, 'done-now': taskDoneNow===t.id}" :aria-pressed="!!(taskSel && taskSel.id===t.id)" @click="taskSelect(t)">
-                  <span class="t-status" :class="'is-' + t.status">
+                  <img v-if="taskCover(t)" class="task-cover" :src="taskCover(t)" loading="lazy" alt="" @error="onImgError"/>
+                  <span v-else class="t-status" :class="'is-' + t.status">
                     <svg v-if="t.status==='done' || t.status==='partial'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
                     <svg v-else-if="t.status==='running' || t.status==='cancelling'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="spin-svg" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3"/></svg>
                     <svg v-else-if="t.status==='error' || t.status==='cancelled' || t.status==='interrupted'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
@@ -1121,16 +1352,17 @@
                     <div class="n">{{t.name}}</div>
                     <div class="m">
                       <span class="badge" :class="taskBadgeClass(t)"><span class="dot" v-if="t.status==='running'"></span>{{taskStatus(t)}}</span>
-                      <span class="mt" :title="taskMeta(t) + ' · ' + t.result_count + ' 条成片'">{{taskMeta(t)}} · {{t.result_count}} 条成片</span>
+                      <span class="mt" :title="taskMeta(t)">{{taskCounts(t)}}{{t.status==='running' && bcEta(t,t.progress) ? ' · 约剩 '+bcEta(t,t.progress) : ''}}</span>
                     </div>
                     <button type="button" class="t-reason" v-if="t.status==='error' || t.status==='cancelled' || t.status==='interrupted'" :title="taskFailReason(t)" @click.stop="openTaskLog(t)">
                       ⚠ {{taskFailReason(t)}}
                     </button>
                     <button type="button" class="t-reason" v-else-if="t.status==='partial' || (t.status==='done' && taskPlanned(t) > 0 && taskProduced(t) < taskPlanned(t))" :title="taskCounts(t)" @click.stop="openTaskLog(t)">
-                      {{taskCounts(t)}} · 查看日志
+                      查看原因与日志
                     </button>
                   </div>
                   <div class="t-actions">
+                    <button v-if="t.result_count" type="button" class="btn btn-sm btn-ghost" @click.stop="taskShowResults(t)">查看成片</button>
                     <button type="button" class="btn btn-icon t-log" title="查看日志" :aria-label="'查看日志：' + t.name" @click.stop="openTaskLog(t)">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
                     </button>
@@ -1155,13 +1387,28 @@
                   </div>
                 </div>
                 <div class="empty" v-if="!taskFilteredList.length" style="padding:40px">
-                  <div class="d">{{taskStatusFilter==='all' ? '还没有任务。左侧配置好后点右上角「开始出片」。' : '当前筛选下没有任务。'}}</div>
+                  <div class="d">{{taskStatusFilter==='all' ? '还没有任务。创建任务并完成输出与包装后，点击「开始出片」。' : '当前筛选下没有任务。'}}</div>
                   <button class="btn btn-sm btn-ghost" v-if="taskStatusFilter!=='all'" @click="setTaskStatus('all')">查看全部任务</button>
-                  <button class="btn btn-sm btn-ghost" v-else @click="setPage('fw')">去选框架</button>
+                  <button class="btn btn-sm btn-ghost" v-else @click="taskTab='create'">创建任务</button>
                 </div>
               </div>
 
+              <section class="queue-recent" v-if="taskTab==='q' && taskSel && taskFilteredList.length">
+                <div class="prod-header">
+                  <strong :title="taskSel.name">{{taskSel.name}}</strong><small>最近生成的成片</small>
+                  <span class="flex1"></span>
+                  <button type="button" class="btn btn-sm btn-ghost" v-if="taskResults.length" @click="taskTab='r'">查看全部 ›</button>
+                </div>
+                <div class="recent-grid" v-if="taskResults.length">
+                  <button type="button" v-for="r in taskResults.slice(-6).reverse()" :key="r.id" @click="taskPreview(r,$event)" :title="r.name" :aria-label="'预览 '+r.name">
+                    <img :src="taskResultThumb(r)" @error="onImgError" alt=""/>
+                    <span>{{fmtDur(r.duration)}}</span>
+                  </button>
+                </div>
+                <small v-else>{{taskResultsBusy ? '正在读取成片…' : '该任务还没有成片'}}</small>
+              </section>
               <div v-show="taskTab==='r'" class="pane-pad">
+                <div class="prod-header" v-if="taskSel"><strong>{{taskSel.name}}</strong><small>{{taskResults.length}} 条成片</small></div>
                 <div class="grid result-grid">
                   <div class="r-card" v-for="(r, i) in taskResults" :key="r.id" v-clickable :style="{'--i': i}"
                        :class="{selected: resSelMode && resSelected.includes(r.id)}"
@@ -1176,13 +1423,22 @@
                   </div>
                 </div>
                 <div class="empty" v-if="!taskResults.length" style="padding:40px">
-                  <div class="d">{{taskSel ? '该任务还没有成片。' : '先在「队列」里选择一个任务。'}}</div>
+                  <div class="d">{{taskResultsBusy ? '正在读取成片…' : taskSel ? '该任务还没有成片。' : '先在「队列」里选择一个任务。'}}</div>
                   <button class="btn btn-sm btn-ghost" v-if="taskSel" @click="openTaskLog(taskSel)">查看日志</button>
                 </div>
               </div>
             </div>
-          </div>
+          </template>
         </div>
+        <footer class="task-footer" v-if="taskTab==='create' && !taskLoading && !taskError">
+          <button type="button" class="task-path" :title="outSettings.resolved" @click="changeOutputDir">输出位置 · {{outSettings.resolved || '默认文件夹'}}</button>
+          <span class="flex1"></span>
+          <button type="button" class="btn btn-sm btn-ghost" @click="taskReset">清空</button>
+          <button type="button" class="btn task-next" :class="taskCheck.issues.length ? 'btn-ghost' : 'btn-primary'" ref="packEntry" @click="openPack($event)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>{{taskCheck.issues.length ? '输出与包装' : '下一步：输出与包装'}}
+          </button>
+          <button type="button" class="btn btn-primary" v-if="taskCheck.issues.length" @click="taskFixGap(taskCheck.issues[0])">去补候选</button>
+        </footer>
         </div>
       </section>
     </div>
@@ -1231,7 +1487,7 @@
       <aside class="pack-drawer" v-if="packDrawerOpen" ref="packDrawer" role="dialog" aria-modal="true" aria-labelledby="pack-title">
         <header class="pd-head">
           <h2 class="pd-title" id="pack-title">输出与包装</h2>
-          <span class="pd-meta">预计 {{packCount}} 条</span>
+          <span class="pd-meta">计划 {{packCount}} 条</span>
           <span class="pd-step" aria-label="第 2 步，共 2 步">2 / 2</span>
           <span class="flex1"></span>
           <button type="button" class="btn btn-icon pd-close" ref="packCloseBtn" aria-label="关闭输出与包装" title="关闭（Esc）" @click="closePack">
@@ -1794,7 +2050,7 @@
         </div>
 
         <footer class="pd-foot">
-          <span class="pd-foot-note">关闭后草稿保留，下次打开继续</span>
+          <span class="pd-foot-note">{{!packCount ? '请先选择框架、条数和成片尺寸' : packCount>100 ? '计划超过单任务 100 条上限' : taskCheck.error ? '请返回创建任务，重新检查候选' : taskCheck.busy ? '正在检查候选…' : taskCheck.missing ? '预计跳过 '+taskCheck.missing+' 条，符合选材条件 '+taskCheck.ready+' 条' : '关闭后草稿保留，下次打开继续'}}</span>
           <div class="pd-foot-right">
             <button type="button" class="btn btn-ghost" @click="closePack">取消</button>
             <button type="button" class="btn btn-primary pd-start" :disabled="!taskCanStart || taskStarting" :aria-busy="taskStarting"
@@ -1813,6 +2069,14 @@
   <div class="settings-scrim" v-if="settingsOpen" @click="closeSettings"></div>
   <div class="settings-pop" id="settingsPop" v-if="settingsOpen" role="dialog" aria-modal="false" aria-labelledby="set-title" ref="settingsPop" @keydown.esc="closeSettings">
     <h3 id="set-title">设置</h3>
+    <div class="set-row set-access">
+      <div><span class="set-label">授权信息</span><small>{{ license.status === 'trial' ? trialPillLabel.split('；')[0] : licenseLabel }}</small></div>
+      <button type="button" class="btn btn-sm btn-ghost" @click="openLicenseOverlay">{{ license.status === 'trial' ? '激活 WAMX' : '查看详情' }}</button>
+    </div>
+    <div class="set-row set-access">
+      <div><span class="set-label">在线热更新</span><small>{{ upd.current ? 'WAMX ' + upd.current : 'WAMX' }}{{ upd.available ? ' · 有新版' : '' }}</small></div>
+      <button type="button" class="btn btn-sm btn-ghost" @click="openUpdate">检查更新</button>
+    </div>
     <div class="set-row">
       <span class="set-label">主题</span>
       <span class="seg" role="group" aria-label="主题">
@@ -1850,87 +2114,104 @@
   </div>
 
   <!-- ==================== 素材详情弹窗 ==================== -->
-  <div class="modal" v-if="detail" role="dialog" aria-modal="true" aria-labelledby="detail-title" @click.self="closeDetail">
-    <div class="modal-box large">
-      <div class="modal-head">
+  <div class="modal review" v-if="detail" :inert.prop="license.overlay || upd.open" role="dialog" aria-modal="true" aria-label="快速查看">
+    <div class="modal-box review-box">
+      <header class="review-head">
+        <button class="btn btn-icon" aria-label="返回素材库" title="返回素材库（空格）" @click="closeDetail">
+          <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+        </button>
         <span class="detail-title-wrap">
-          <template v-if="detailRename">
-            <input class="input detail-rename" v-model="detailRenameValue" @keydown.enter.prevent.stop="commitDetailRename" @keydown.esc.prevent.stop="detailRename=false" @blur="commitDetailRename"/>
-          </template>
+          <input v-if="detailRename" class="input detail-rename" ref="reviewName" v-model="detailRenameValue" aria-label="重命名" @keydown.enter.prevent.stop="commitDetailRename" @keydown.esc.prevent.stop="detailRename=false" @blur="commitDetailRename"/>
           <template v-else>
             <h2 id="detail-title" :title="detail.name">{{detail.name}}</h2>
-            <button type="button" class="detail-rename-btn" title="重命名（仅软件内）" aria-label="重命名" @click="beginDetailRename"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+            <button type="button" class="detail-rename-btn" title="重命名（仅软件内）" aria-label="重命名" @click="beginDetailRename">
+              <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </button>
+            <span>快速查看</span>
           </template>
         </span>
-        <span class="badge" :class="detail.status==='missing' ? 'amber' : 'green'">{{detail.status==='missing' ? '⚠ 文件失效' : '正常'}}</span>
-        <button class="btn btn-icon" aria-label="关闭" @click="closeDetail">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        <button class="btn btn-icon" :title="detail.rating===5 ? '取消五星收藏' : '设为五星收藏'" :aria-pressed="detail.rating===5" @click="setRating(detail,detail.rating===5 ? 0 : 5)">
+          <svg viewBox="0 0 24 24"><path :fill="detail.rating===5 ? 'currentColor' : 'none'" d="m12 3 2.9 5.8 6.4.9-4.7 4.6 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.6 6.4-.9z"/></svg>
         </button>
-      </div>
-      <div class="preview-layout">
-        <div class="video-box">
-          <video v-if="detail.status!=='missing' && (detail.kind==='video' || detail.kind==='clip')"
-                 ref="detailVideo"
-                 :src="'/api/media/'+detail.id+'/file'" preload="auto" muted aria-label="素材预览" controls playsinline @loadeddata="onDetailVideoReady"></video>
-          <div v-else-if="detail.status==='missing'" class="missing-note">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
-            <span>文件失效，无法预览</span>
-          </div>
-          <img v-else :src="'/api/thumb/'+detail.id" alt=""/>
+        <button class="btn btn-icon" :aria-pressed="inspector" title="显示或隐藏素材信息" aria-label="素材信息" @click="inspector=!inspector">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        </button>
+        <button class="btn btn-icon" aria-label="关闭" title="关闭（Esc）" @click="closeDetail"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="review-body">
+        <div class="review-stage" tabindex="-1" data-autofocus>
+          <img class="review-ambient" :src="'/api/thumb/'+detail.id" alt="" @error="onImgError"/>
+          <video v-if="detail.status!=='missing' && !reviewFailed" :key="detail.id" ref="detailVideo"
+                 :src="'/api/media/'+detail.id+'/file'" :poster="'/api/thumb/'+detail.id" muted controls playsinline
+                 aria-label="素材预览" @error="reviewFailed=true"></video>
+          <div v-else role="status" class="review-unavailable">{{detail.status==='missing' ? '文件失效，无法预览' : '此视频无法播放，请检查文件或编码格式'}}</div>
+          <span class="review-index">{{detailIndex+1}} / {{total}}</span>
+          <button class="review-prev" :disabled="detailIndex<=0" @click="moveReview(-1)" title="上一条（←）" aria-label="上一条"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button class="review-next" :disabled="detailIndex+1>=total" @click="moveReview(1)" title="下一条（→）" aria-label="下一条"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
-        <div class="detail-side">
-          <div class="dl">
-            <div><label>类型</label><span>{{detail.kind==='clip' ? (detail.parent_id ? '片段（拆自成片 #'+detail.parent_id+'）' : '片段（独立导入）') : '成片 / 素材'}}</span></div>
-            <div><label>时长</label><span>{{fmtDur(detail.duration)}}</span></div>
-            <div><label>分辨率</label><span>{{detail.width}}×{{detail.height}}（{{detail.ratio}}）</span></div>
-            <div v-if="detail.tc_start != null"><label>时间码</label><span>{{fmtDur(detail.tc_start)}} ~ {{fmtDur(detail.tc_end)}}</span></div>
-            <div><label>大小</label><span>{{fmtSize(detail.size_bytes)}}</span></div>
-            <div><label>路径</label><span class="path">{{detail.abs_path}}</span></div>
-          </div>
-
-          <div class="edit-row"><label>评分</label>
-            <span class="stars-edit" role="group" :aria-label="'评分：' + (detail.rating || 0) + ' 星，共 5 星'">
-              <button type="button" v-for="n in 5" class="star" :class="{on: n <= detail.rating}"
-                      :aria-label="'设为 ' + n + ' 星'" :aria-pressed="n <= detail.rating"
-                      @click="setRating(detail, n, $event)">★</button>
-            </span>
-          </div>
-
-          <div class="edit-row"><label>标签</label>
-            <div class="chips-edit">
-              <span v-for="t in tags" class="chip chip-filter pick" :class="{on: hasTag(detail, t.id)}"
-                    @click="toggleTag(detail, t)">{{t.name}}</span>
-              <label class="tag-add" title="输入后回车添加">
-                <span class="tag-add-box">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                  <input placeholder="新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="addTagAndSet(detail, $event)"/>
-                </span>
-              </label>
+        <aside class="review-inspector" v-if="inspector">
+          <h3>{{detail.kind==='clip' ? '片段' : '成片'}}信息</h3>
+          <div class="review-fields">
+            <b>{{detail.name}}</b>
+            <div class="stars-edit" role="group" :aria-label="'评分 ' + (detail.rating || 0) + ' 星，共 5 星'">
+              <button v-for="n in 5" :key="n" class="star" :class="{on:n<=detail.rating}" :aria-label="'设为 '+n+' 星'" :aria-pressed="n<=detail.rating" @click="setRating(detail,n,$event)">★</button>
             </div>
+            <div class="review-tags">
+              <button type="button" v-for="t in tags" :key="t.id" :aria-pressed="hasTag(detail,t.id)" @click="toggleTag(detail,t)">{{t.name}}</button>
+              <input :key="detail.id" class="input" placeholder="＋ 新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="addTagAndSet(detail,$event)"/>
+            </div>
+            <dl>
+              <dt>画面</dt><dd>{{detail.width && detail.height ? detail.width+' × '+detail.height : '—'}}</dd>
+              <dt>比例</dt><dd>{{detail.ratio || '—'}}</dd>
+              <dt>时长</dt><dd>{{fmtDur(detail.duration)}}</dd>
+              <template v-if="detail.fps"><dt>帧率</dt><dd>{{detail.fps}} fps</dd></template>
+              <dt>文件大小</dt><dd>{{fmtSize(detail.size_bytes) || '—'}}</dd>
+              <dt>音轨</dt><dd>{{detail.has_audio ? '有' : '无'}}</dd>
+              <template v-if="detail.tc_start!=null"><dt>时间码</dt><dd>{{fmtDur(detail.tc_start)}} – {{fmtDur(detail.tc_end)}}</dd></template>
+              <template v-if="detail.parent_id"><dt>来源</dt><dd>成片 #{{detail.parent_id}}</dd></template>
+            </dl>
+            <label>文件夹<select class="select" :value="detail.folder_id || ''" aria-label="移动到文件夹" @change="updateReviewed(detail,{folder_id:Number($event.target.value)||null})">
+              <option value="">未分组</option>
+              <option v-for="f in folders" :key="f.id" :value="f.id">{{f.name}}</option>
+            </select></label>
+            <div class="review-path" :title="detail.abs_path">{{detail.abs_path}}</div>
           </div>
-
-          <div class="edit-row"><label>移动到</label>
-            <select class="select" v-model="detail.folder_id" aria-label="移动到文件夹" @change="moveFolder(detail)" style="height:32px;width:220px">
-              <option :value="null">（根目录）</option>
-              <option v-for="f in folders" :value="f.id">{{f.name}}</option>
-            </select>
-          </div>
-
-          <div class="modal-actions">
-            <template v-if="detail.kind==='video'">
-              <button class="btn btn-primary btn-sm" :disabled="detail.split_status==='processing'" :aria-busy="detail.split_status==='processing'" @click="split(detail)">
-                <span v-if="detail.split_status==='processing'" class="spinner"></span>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M8.1 15.9L20 4"/></svg>
+          <div class="review-actions">
+            <span v-if="detail.split_status==='error'" class="note" role="alert">拆条失败，请检查素材文件后重试。</span>
+            <button class="btn btn-primary" :disabled="detail.status==='missing'" @click="batchAddToSlot(detail)">＋ 加入框架</button>
+            <div>
+              <button v-if="detail.kind==='video'" class="btn btn-ghost btn-sm" :disabled="detail.split_status==='processing' || detail.status==='missing'" @click="split(detail)">
                 {{ detail.split_status==='processing' ? '拆条中…' : (detail.split_status==='done' ? '重新拆条' : '拆条入库') }}
               </button>
-              <span v-if="detail.split_status==='error'" class="note" role="alert">拆条失败，请检查素材文件是否可正常播放后重试。</span>
-            </template>
-            <button class="btn btn-danger btn-sm" @click="remove(detail)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
-              移出资源库
-            </button>
+              <button class="btn btn-danger btn-sm" @click="remove(detail)">移出资源库</button>
+            </div>
           </div>
-        </div>
+        </aside>
+      </div>
+      <div class="review-film" ref="film" role="group" aria-label="连续审片">
+        <button v-for="m in filmItems" :key="m.id" :aria-current="detail.id===m.id" :title="m.name" :aria-label="m.name" @click="openDetail(m)">
+          <img :src="'/api/thumb/'+m.id" alt="" @error="onImgError"/>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" v-if="destination" role="dialog" aria-modal="true" aria-labelledby="dest-title" @click.self="!destination.busy && (destination=null)">
+    <div class="modal-box small">
+      <div class="modal-head"><h2 id="dest-title">{{destination.type==='folder' ? '移动到文件夹' : '加入框架'}} · {{destination.ids.length}} 项</h2></div>
+      <div class="modal-body lib-dest">
+        <label v-if="destination.type==='folder'">文件夹
+          <select class="select" v-model="destination.folder" :disabled="destination.busy"><option :value="null">未分组</option><option v-for="f in folders" :value="f.id" :key="f.id">{{f.name}}</option></select>
+        </label>
+        <template v-else>
+          <label>框架<select class="select" :value="destination.frame" @change="chooseFrame(Number($event.target.value))" :disabled="destination.busy || !destination.frames.length"><option v-for="f in destination.frames" :key="f.id" :value="f.id">{{f.name}}</option></select></label>
+          <label>槽位<select class="select" v-model="destination.slot" :disabled="destination.busy || !destination.slots.length"><option v-for="slot in destination.slots" :key="slot.id" :value="slot.id">{{slot.name}}</option></select></label>
+          <p class="note">{{destination.loading ? '正在读取框架…' : !destination.frames.length ? '请先到框架库创建框架和槽位。' : !destination.slot ? '此框架还没有槽位，请到框架库添加。' : '候选将加入「未分配」，分组后才能参与出片。'}}</p>
+        </template>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" :disabled="destination.busy" @click="destination=null">取消</button>
+        <button class="btn btn-primary" :disabled="destination.busy || (destination.type==='slot' && !destination.slot)" @click="submitDestination">{{destination.type==='folder' ? '移动' : '加入'}}</button>
       </div>
     </div>
   </div>
@@ -2321,11 +2602,11 @@
     </div>
   </div>
 
-  <!-- ==================== v4.63 S4 上传音乐弹窗 ==================== -->
+  <!-- ==================== v4.63 S4 导入音乐弹窗 ==================== -->
   <div class="modal" v-if="musicUpload.open" role="dialog" aria-modal="true" aria-labelledby="music-upload-title" @click.self="closeMusicUpload">
     <div class="modal-box" style="width:min(560px,94vw)">
       <div class="modal-head">
-        <h2 id="music-upload-title">上传音乐</h2>
+        <h2 id="music-upload-title">导入音乐</h2>
         <button class="btn btn-icon" aria-label="关闭" @click="closeMusicUpload">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
@@ -2345,11 +2626,11 @@
         <div class="music-upload-list" v-if="musicUpload.files.length" aria-live="polite">
           <div class="music-up-row" v-for="row in musicUpload.files" :key="row.key" :class="row.state">
             <span class="up-name" :title="row.name">{{row.name}}</span>
-            <span class="up-size">{{musicUploadFileSize(row)}}</span>
+            <span class="up-size">{{musicSize(row.size)}}</span>
             <span class="up-state">
-              <template v-if="row.state==='ready'">等待上传</template>
-              <template v-else-if="row.state==='uploading'">上传中 {{row.pct}}%</template>
-              <template v-else-if="row.state==='ok'">已上传</template>
+              <template v-if="row.state==='ready'">等待导入</template>
+              <template v-else-if="row.state==='uploading'">导入中 {{row.pct}}%</template>
+              <template v-else-if="row.state==='ok'">已导入</template>
               <template v-else-if="row.state==='err'"><span class="err">{{row.reason}}</span></template>
             </span>
             <button type="button" class="btn btn-icon up-del" v-if="!musicUpload.busy && row.state!=='ok'" :aria-label="'移除 ' + row.name" title="移除" @click.stop="removeMusicFile(row)">
@@ -2361,10 +2642,10 @@
         <p class="note" v-else>还没有选择文件。可一次多选，也可以把文件直接拖进来。</p>
       </div>
       <div class="modal-foot">
-        <div class="left">上传完成后自动刷新音乐库</div>
+        <div class="left">导入完成后自动刷新音乐库</div>
         <button class="btn btn-ghost" @click="cancelMusicUpload">取消</button>
         <button class="btn btn-primary" :disabled="!musicUploadPending().length || musicUpload.busy" :aria-busy="musicUpload.busy" @click="startMusicUpload">
-          {{musicUpload.busy ? '上传中…' : '开始上传'}}
+          {{musicUpload.busy ? '导入中…' : '开始导入'}}
         </button>
       </div>
     </div>
@@ -2402,23 +2683,23 @@
   </div>
 
   <!-- ==================== v4.65 音乐库批量打标签弹窗 ==================== -->
-  <div class="modal" v-if="musicBatchTagOpen" role="dialog" aria-modal="true" aria-labelledby="music-batch-tag-title" @click.self="musicBatchTagOpen=false">
+  <div class="modal" v-if="musicBatchTagOpen" role="dialog" aria-modal="true" aria-labelledby="music-batch-tag-title" @click.self="!musicBatchTagBusy && (musicBatchTagOpen=false)">
     <div class="modal-box small" style="width:min(480px,94vw)">
       <div class="modal-head">
-        <h2 id="music-batch-tag-title">批量打标签 · {{musicSelected.length}} 首音乐</h2>
-        <button class="btn btn-icon" aria-label="关闭" @click="musicBatchTagOpen=false">
+        <h2 id="music-batch-tag-title">{{musicBatchRemove ? '批量移除标签' : '批量打标签'}} · {{musicSelected.length}} 首音乐</h2>
+        <button class="btn btn-icon" aria-label="关闭" :disabled="musicBatchTagBusy" @click="musicBatchTagOpen=false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
       <div class="modal-body">
-        <p class="note">勾选要加上的音乐标签；输入新名称回车即创建（只出现在音乐库）。</p>
+        <p class="note">{{musicBatchRemove ? '勾选要从这些曲目中移除的标签。其他曲目和标签本身会保留。' : '勾选要添加的音乐标签，或输入新名称后按回车创建。'}}</p>
         <div class="tag-pick" style="margin:10px 0 12px">
-          <button type="button" class="chip chip-filter" v-for="t in musicTags" :key="'mbt'+t.id"
+          <button type="button" class="chip chip-filter" v-for="t in musicBatchOptions" :key="'mbt'+t.id" :disabled="musicBatchTagBusy"
                   :class="{on: musicBatchTagSel.includes(t.id)}" :aria-pressed="musicBatchTagSel.includes(t.id)"
                   @click="toggleMusicBatchTag(t.id)">{{t.name}}</button>
-          <span class="note" v-if="!musicTags.length">还没有音乐标签，可在下方新建。</span>
+          <span class="note" v-if="!musicBatchOptions.length">{{musicBatchRemove ? '所选曲目没有标签。' : '还没有音乐标签，可在下方新建。'}}</span>
         </div>
-        <label class="tag-add block" title="输入后回车添加">
+        <label class="tag-add block" v-if="!musicBatchRemove" title="输入后回车添加">
           <span class="tag-add-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             <input v-model="musicBatchTagNew" placeholder="新建音乐标签，回车添加" aria-label="新建音乐标签，输入后回车添加" @keyup.enter="addMusicBatchTagNew"/>
@@ -2426,8 +2707,8 @@
         </label>
       </div>
       <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn btn-ghost" @click="musicBatchTagOpen=false">取消</button>
-        <button class="btn btn-primary" :disabled="!musicBatchTagSel.length || musicBatchTagBusy" :aria-busy="musicBatchTagBusy" @click="applyMusicBatchTag">{{musicBatchTagBusy ? '保存中…' : '应用'}}</button>
+        <button class="btn btn-ghost" :disabled="musicBatchTagBusy" @click="musicBatchTagOpen=false">取消</button>
+        <button class="btn btn-primary" :disabled="!musicBatchTagSel.length || musicBatchTagBusy" :aria-busy="musicBatchTagBusy" @click="applyMusicBatchTag">{{musicBatchTagBusy ? '保存中…' : musicBatchRemove ? '移除标签' : '应用'}}</button>
       </div>
     </div>
   </div>
@@ -2468,7 +2749,7 @@
           <template v-else>
             <div class="t">音乐库还没有音乐</div>
             <div class="d">上传一段音乐后就能在这里选择。</div>
-            <button class="btn btn-sm btn-primary" @click="musicPickGoLibrary">去音乐库上传</button>
+            <button class="btn btn-sm btn-primary" @click="musicPickGoLibrary">去音乐库导入</button>
           </template>
         </div>
       </div>
@@ -2571,33 +2852,6 @@
     </div>
   </div>
 
-  <!-- 素材库多选批量条 -->
-  <div class="batch-bar" v-if="selectMode" role="toolbar" aria-label="批量操作">
-    <span class="batch-cnt">已选 <b>{{selectedIds.length}}</b> / {{items.length}}</span>
-    <button type="button" class="bbtn" title="全选可见素材（Ctrl/⌘+A）" @click="selectAllVisible">全选</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" @click="openBatchRename">批量重命名</button>
-    <button type="button" class="bbtn" @click="openBatchRate">评分</button>
-    <button type="button" class="bbtn" @click="openBatchTag">标签</button>
-    <button type="button" class="bbtn" @click="openBatchMove">移动</button>
-    <button type="button" class="bbtn" @click="batchAddToSlot">加入框架</button>
-    <button type="button" class="bbtn" @click="batchCopyPaths">复制路径</button>
-    <button type="button" class="bbtn" @click="batchReveal">在文件夹中显示</button>
-    <button type="button" class="bbtn danger" @click="batchRemove">移除资源库</button>
-    <button type="button" class="bbtn danger" title="删除（多选态可按 Delete）" @click="batchDelete">删除</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" @click="exitSelectMode">取消</button>
-  </div>
-  <!-- v4.65 音乐库多选批量条 -->
-  <div class="batch-bar" v-if="musicSelMode && nav==='music'" role="toolbar" aria-label="音乐批量操作">
-    <span class="batch-cnt">已选 <b>{{musicSelected.length}}</b> / {{musicList.length}}</span>
-    <button type="button" class="bbtn" title="全选可见音乐（Ctrl/⌘+A）" @click="musicSelectAllVisible">全选</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" :disabled="!musicSelected.length" @click="openMusicBatchTag">打标签</button>
-    <button type="button" class="bbtn danger" :disabled="!musicSelected.length" title="批量删除（多选态可按 Delete，文件一并删除）" @click="musicBatchDelete">删除</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" @click="exitMusicSelMode">取消</button>
-  </div>
   <!-- B 成片多选批量条 -->
   <div class="batch-bar" v-if="resSelMode && nav==='task' && taskTab==='r'" role="toolbar" aria-label="成片批量操作">
     <span class="batch-cnt">已选 <b>{{resSelected.length}}</b> / {{taskResults.length}}</span>
@@ -2638,6 +2892,7 @@
   </div>
   <!-- v4.63：音乐库试听 / BGM 试听 / 裁剪选段共用一个 <audio>（同一时刻只播一条） -->
   <audio ref="auditionAudio" preload="none" class="audition-audio"
+         @play="audioPaused=false" @pause="audioPaused=true" @loadedmetadata="onAudioMetadata"
          @timeupdate="onAudioTimeUpdate" @ended="onAudioEnded" @error="onAudioError"></audio>
   <!-- v4.64：临时通知统一进黑卡；黑卡被弹窗 / 全屏抽屉遮挡或筛选栏收起时，同一通知浮在黑卡位置 -->
   <div class="bc-notice" ref="bcNotice" v-if="bcFloat" :class="[bcFloatKind, { dock: dockMode, stack: bcFloatStack }]" role="status" aria-live="polite">
@@ -2650,64 +2905,73 @@
 
 <!-- v0.9.2 Margin 授权：激活页模板（启动门禁与试用浮层共用同一张激活页；组件逻辑在 app.js） -->
 <template id="license-panel-tpl">
-  <section class="license-card" :class="['mode-' + mode, { 'is-done': success }]">
-    <button v-if="mode === 'overlay'" type="button" class="btn btn-icon license-close" :disabled="busy"
-            aria-label="关闭" title="关闭" @click="close">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
-    </button>
-
-    <div class="license-done" v-if="success" role="status" aria-live="polite">
-      <span class="license-done-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-      </span>
-      <b>已激活</b>
-      <p v-if="seats > 0">这个激活码共 {{ seats }} 个席位，正在打开 WAMX…</p>
-      <p v-else>正在打开 WAMX…</p>
-    </div>
-
-    <template v-else>
-      <header class="license-head">
-        <img class="license-lockup" src="/static/logo/wamx-lockup.png" alt="WAMX"/>
-        <div class="license-head-text">
-          <h2 class="license-title">{{ mode === 'overlay' ? '激活 WAMX' : 'WAMX 需要激活' }}</h2>
-          <p class="license-sub" v-if="mode === 'overlay' && trialEnded">试用已结束，请输入激活码继续使用。</p>
-          <p class="license-sub" v-else-if="mode === 'overlay' && trialText">试用中，{{ trialText }}（{{ trialEndText }} 到期）</p>
-          <p class="license-sub" v-else-if="mode === 'overlay'">到期后需要输入激活码才能继续使用。</p>
-          <p class="license-sub" v-else>本地千川素材自动混剪</p>
-        </div>
-      </header>
-
-      <label class="license-field">
-        <span class="license-label">激活码</span>
-        <input ref="codeInput" class="input license-code" :class="{ err: !!error }" :value="code"
-               :disabled="busy || unavailable" :aria-invalid="error ? 'true' : 'false'"
-               placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters"
-               spellcheck="false" maxlength="24" @input="onCodeInput" @keyup.enter="submit"/>
-      </label>
-      <p class="license-err" :class="{ warn: errorWarn }" role="alert" aria-live="polite"><template v-if="error">{{ error }}</template><a v-if="manageUrl" href="#" class="link-btn" @click.prevent="openManage">管理设备 ↗</a></p>
-      <button type="button" class="btn btn-primary license-submit" :class="{ 'is-busy': busy }"
-              :disabled="!canSubmit" @click="submit">
-        <span v-if="busy" class="spinner" aria-hidden="true"></span>
-        {{ busy ? '正在激活…' : '激活' }}
+  <section class="license-card activation-card" :class="{ 'is-done': success || licensed }">
+    <header class="license-head">
+      <div class="license-foil" aria-hidden="true"></div>
+      <button v-if="mode === 'overlay'" ref="closeButton" type="button" class="btn btn-icon access-close license-close"
+              :disabled="busy" aria-label="关闭" title="关闭" @click="close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
+      <img class="license-wordmark" src="/static/logo/wamx-wordmark-white-h91.png" alt="WAMX"/>
+      <h2 class="license-title">
+        <svg v-if="success || licensed" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12l3 3 7-7"/></svg>
+        {{ panelTitle }}
+      </h2>
+      <p class="license-sub" v-if="mode === 'gate' && !success">本地千川素材自动混剪</p>
+      <p class="license-sub" v-else-if="success || licensed">{{ preview ? '浏览器开发环境' : '已在这台电脑上激活' }}</p>
+      <p class="license-sub" v-else-if="trialEnded">试用已结束，请输入激活码继续使用。</p>
+      <p class="license-sub" v-else>试用中，{{ trialText }}<br>{{ trialEndText }} 到期</p>
+    </header>
+    <div class="license-body">
+      <div class="license-done" v-if="success" role="status">
+        <b>已激活</b>
+        <p>{{ seats > 0 ? '这个激活码共 ' + seats + ' 个席位，' : '' }}正在打开 WAMX…</p>
+      </div>
+      <template v-else-if="!licensed">
+        <label class="license-field">
+          <span class="license-label">激活码 <span>{{ codeLength }} / 20</span></span>
+          <input ref="codeInput" class="input license-code" :class="{ err: !!error && !errorWarn }" :value="code"
+                 :disabled="busy || unavailable" :aria-invalid="!!error && !errorWarn" aria-describedby="code-hint"
+                 placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters"
+                 spellcheck="false" @input="onCodeInput" @keyup.enter="submit"/>
+        </label>
+        <div id="code-hint" class="license-feedback">
+          <p class="license-err" :class="{ warn: errorWarn }" role="alert" aria-live="polite">{{ error }}<a v-if="manageUrl" href="#" class="link-btn" @click.prevent="openManage">管理设备 ↗</a></p>
+          <span v-if="!error">{{ codeLength === 20 ? '已输入完整激活码' : '粘贴或输入 20 位激活码，字母不区分大小写' }}</span>
+        </div>
+        <button type="button" class="btn btn-primary license-submit" :disabled="!canSubmit" @click="submit">
+          <span v-if="busy" class="spinner" aria-hidden="true"></span>
+          {{ busy ? '正在激活…' : '激活 WAMX' }}
+        </button>
+      </template>
       <ul class="license-notes">
-        <li>一个激活码可以在多台电脑上用（按席位数）。</li>
-        <li>激活后断网也能用一年，之后需要联网校验一次。</li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v11M4 16l-2 4h20l-2-4ZM4 16h16"/></svg>
+          <strong class="license-device" :title="deviceName">{{ deviceName || '本机' }}</strong>
+          <span v-if="licensed && seatCount > 0">共 {{ seatCount }} 个席位</span>
+          <span v-else-if="!licensed && !success">激活占用 1 个席位</span>
+        </li>
+        <li v-if="!preview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M2 9a15 15 0 0 1 4-2m5-1a16 16 0 0 1 11 3M5 13a10 10 0 0 1 5-2m6 0 3 2M9 17a6 6 0 0 1 6 0m-3 3h.01"/></svg>
+          {{ offlineEndText ? '可离线使用至 ' + offlineEndText + '，之后需联网校验' : '可按席位在多台电脑使用，离线 1 年后需联网校验' }}
+        </li>
+        <li v-else>授权状态仅在桌面客户端中校验。</li>
       </ul>
-      <footer class="license-foot">
-        <span class="license-device" :title="deviceName">本机：{{ deviceName || '…' }}</span>
-        <a href="#" class="link-btn" @click.prevent="openShop">没有激活码？前往 Margin 购买 ↗</a>
+      <footer class="license-foot" v-if="!licensed && !success">
+        <span>还没有激活码？</span>
+        <a href="#" class="link-btn" @click.prevent="openShop">前往 Margin 购买 ↗</a>
       </footer>
-    </template>
+      <button v-if="licensed" type="button" class="btn btn-primary license-submit" @click="close">返回工作台</button>
+    </div>
   </section>
 </template>
 
 <script src="/static/vendor/vue.global.prod.js"></script>
 <!-- v0.9.2 Margin 激活码 / 试用期：壳桥 + 纯函数（须在 app.js 之前） -->
 <script src="/static/license.js"></script>
+<script src="/static/update.js"></script>
+<script src="/static/library.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/frame.js"></script>
-<!-- v0.9.0 热更新一期：启动后静默检查更新 → 有新版让壳弹原生提示（非强制） -->
-<script src="/static/update.js"></script>
 </body>
 </html>

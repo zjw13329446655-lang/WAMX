@@ -523,6 +523,8 @@ struct LicenseStatusDto {
     status: &'static str,
     /// trial 时的到期时间（Unix 秒）
     ends_at: Option<u64>,
+    seats: Option<u32>,
+    offline_until: Option<u64>,
     /// unlicensed 时的原因代码（no_code / invalid_code / revoked / removed / needs_online / trial_ended / unavailable）
     reason: Option<&'static str>,
     detail: Option<String>,
@@ -542,6 +544,7 @@ struct LicenseMetaDto {
 struct LicenseActivateDto {
     ok: bool,
     seats: Option<u32>,
+    offline_until: Option<u64>,
     /// 失败代码：invalid_code / revoked / seats_full / rate_limited / unreachable
     failure: Option<&'static str>,
     /// seats_full 时服务端给的设备管理页
@@ -563,21 +566,27 @@ fn licensing_impl(app: &tauri::AppHandle) -> Result<std::sync::Arc<dyn licensing
 
 fn status_dto(check: licensing::Check) -> LicenseStatusDto {
     match check {
-        licensing::Check::Licensed => LicenseStatusDto {
+        licensing::Check::Licensed(info) => LicenseStatusDto {
             status: "licensed",
             ends_at: None,
+            seats: Some(info.seats),
+            offline_until: Some(info.offline_until),
             reason: None,
             detail: None,
         },
         licensing::Check::Trial { ends_at } => LicenseStatusDto {
             status: "trial",
             ends_at: Some(ends_at),
+            seats: None,
+            offline_until: None,
             reason: None,
             detail: None,
         },
         licensing::Check::Unlicensed(reason) => LicenseStatusDto {
             status: "unlicensed",
             ends_at: None,
+            seats: None,
+            offline_until: None,
             reason: Some(reason.code()),
             detail: reason.detail(),
         },
@@ -604,11 +613,13 @@ async fn license_activate(
         .await
         .map_err(|e| format!("激活失败：{e}"))?;
     match result {
-        Ok(seats) => {
+        Ok(info) => {
+            let seats = info.seats;
             licensing::log(&format!("激活成功（{seats} 席，码 {masked}）"));
             Ok(LicenseActivateDto {
                 ok: true,
                 seats: Some(seats),
+                offline_until: Some(info.offline_until),
                 failure: None,
                 manage_url: None,
             })
@@ -618,6 +629,7 @@ async fn license_activate(
             Ok(LicenseActivateDto {
                 ok: false,
                 seats: None,
+                offline_until: None,
                 failure: Some(failure.code()),
                 manage_url: failure.manage_url(),
             })

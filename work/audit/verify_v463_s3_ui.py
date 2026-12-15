@@ -82,11 +82,10 @@ def _http_ok(base: str) -> bool:
 
 
 def _free_port() -> int:
-    for port in range(8801, 8831):
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", port)) != 0:
-                return port
-    raise RuntimeError("8801–8830 都被占用，无法起临时实例")
+    # S8 也会扫描 8801 起的端口，避免同时启动时两个测试实例误用同一个库。
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def _prepare_library(lib: Path, out: Path) -> None:
@@ -168,9 +167,11 @@ def goto_task(page) -> None:
 
 def select_task(page, n: int = 6) -> None:
     """勾选第一个框架并分配 n 条（只改前端状态，不落库）。"""
+    if page.locator('[data-page=task] .content-head button', has_text="创建任务").is_visible():
+        page.locator('[data-page=task] .content-head button', has_text="创建任务").click()
     page.locator(".config-col .fw-row").first.click()
     page.wait_for_timeout(200)
-    for _ in range(n):
+    for _ in range(n-1):
         page.locator(".config-col .fw-row .stepper button").nth(1).click()
     page.wait_for_timeout(300)
 
@@ -230,19 +231,19 @@ def run_1366_light(browser) -> None:
     check("音乐库渲染四态之一（有数据/空/加载/错误）", states == 1, f"states={states}")
     check("音乐库页头工具行（搜索/标签/排序/视图/上传）",
           mp.locator(".content-head .search-wrap").count() == 1
-          and mp.locator(".music-menu-wrap > .btn").count() == 2
+          and mp.locator(".music-tools .music-menu-wrap > .btn").count() == 1
           and mp.locator(".view-btn").count() == 2
           and mp.locator(".content-head .music-upload-btn").count() == 1)
-    check("音乐库侧栏标题/说明", pg.locator(".side-head h1").inner_text().strip() == "音乐库"
-          and "首曲目" in pg.locator(".side-head .meta").inner_text())
-    check("音乐库侧栏 全部音乐/已用于任务/标签行",
+    check("音乐库侧栏标题/说明", pg.locator(".side-head h1").inner_text().strip() == "音乐管理"
+          and "首" in mp.locator(".music-count").inner_text())
+    check("音乐库侧栏 全部音乐/我的收藏/标签行",
           "全部音乐" in pg.locator(".side-scroll").inner_text()
-          and "已用于任务" in pg.locator(".side-scroll").inner_text()
+          and "我的收藏" in pg.locator(".side-scroll").inner_text()
           and "管理音乐标签" in pg.locator(".side-scroll").inner_text())
-    check("音乐库黑统计卡（曲目/总长/引用）",
+    check("音乐库黑统计卡（曲目/总长/收藏）",
           pg.locator(".stats-box .t").inner_text().strip() == "音乐统计"
           and pg.locator(".stats-box .cell").count() == 3
-          and [x.strip() for x in pg.locator(".stats-box .cell span").all_inner_texts()] == ["曲目", "总长", "引用"])
+          and [x.strip() for x in pg.locator(".stats-box .cell span").all_inner_texts()] == ["曲目", "总长", "收藏"])
     shot(pg, "1366-light-music.png")
 
     # 回任务第一步
@@ -253,7 +254,7 @@ def run_1366_light(browser) -> None:
           pg.locator(".page[data-page='task'] .content-head .task-start").count() == 0)
 
     check("包装摘要条已移除（v4.67）", pg.locator(".packbar").count() == 0)
-    check("页头唯一包装入口「下一步：输出与包装」",
+    check("底栏包装入口「下一步：输出与包装」",
           pg.locator(".task-next").count() == 1
           and "下一步：输出与包装" in pg.locator(".task-next").inner_text())
 
@@ -266,27 +267,26 @@ def run_1366_light(browser) -> None:
     check("旧「输出与包装」折叠面板已删除",
           pg.locator(".page[data-page='task'] .pack-panel").count() == 0
           and pg.locator(".page[data-page='task'] .pack-head").count() == 0)
-    check("页头主按钮「下一步：输出与包装」",
+    check("底栏主按钮「下一步：输出与包装」",
           "下一步：输出与包装" in pg.locator(".task-next").inner_text()
-          and pg.locator(".content-head .btn-ghost", has_text="清空").count() == 1)
+          and pg.locator(".task-footer .btn-ghost", has_text="清空").count() == 1)
 
     # 选中 6 条后确认摘要条/页头联动（只改前端状态）
     select_task(pg, 6)
-    check("预计产出联动（6 条）", "6" in pg.locator(".head-produce").inner_text())
+    check("预计产出联动（6 条）", "6" in pg.locator(".check-plan").inner_text())
     check("摘要条已移除（选中后也不出现）", pg.locator(".packbar").count() == 0)
 
     # 换片紧凑卡
     swap_panel = pg.locator(".page[data-page='task'] .config-col > .panel").nth(1)
     ph = swap_panel.bounding_box()["height"]
-    check("换片面板压到约 220（423 → 约 220）", 190 <= ph <= 250, f"h={ph:.1f}")
+    check("换片面板单行模式选择", 90 <= ph <= 150, f"h={ph:.1f}")
     cards = pg.locator(".swap-compact .swap-card")
     ys = pg.evaluate("[...document.querySelectorAll('.swap-compact .swap-card')].map(el=>Math.round(el.getBoundingClientRect().top))")
     check("紧凑换片卡三张一行", cards.count() == 3 and len(set(ys)) == 1, f"y={ys}")
-    check("紧凑卡标题 13 / 说明 11",
-          pg.locator(".swap-compact .sc-title").first.evaluate("el=>getComputedStyle(el).fontSize") == "13px"
-          and pg.locator(".swap-compact .sc-desc").first.evaluate("el=>getComputedStyle(el).fontSize") == "11px")
-    check("紧凑卡示意图 24 高",
-          abs(pg.locator(".swap-compact .swap-box").first.evaluate("el=>el.getBoundingClientRect().height") - 24) < 1)
+    check("紧凑方式按钮 13px 并保留使用说明",
+          cards.first.evaluate("el=>getComputedStyle(el).fontSize") == "13px"
+          and cards.evaluate_all("els=>els.every(e=>!!e.title)"))
+    check("创建任务右侧有实时出片检查", pg.locator(".task-check").is_visible())
     check("固定组切换移到面板头（功能不丢）",
           swap_panel.locator(".swap-head-group .seg button").count() == 3
           and "a 组" in swap_panel.locator(".swap-head-group .seg button.on").inner_text())
@@ -295,7 +295,8 @@ def run_1366_light(browser) -> None:
     shot(pg, "1366-light-swap-compact.png", el=swap_panel)
 
     # 队列 / 成片 tab 不受影响
-    check("任务右侧队列/成片 tab 仍在", pg.locator(".task-side-panel .tabs .tab").count() == 2)
+    pg.locator("[data-page=task] .content-head button", has_text="查看队列").click()
+    check("队列/成片 tab 仍在", pg.locator(".task-side-panel .tabs .tab").count() == 2)
     pg.locator(".task-side-panel .tab").nth(1).click()
     pg.wait_for_timeout(400)
     check("成片 tab 可切换", "成片" in pg.locator(".task-side-panel .tab.on").inner_text())
@@ -303,9 +304,10 @@ def run_1366_light(browser) -> None:
     pg.wait_for_timeout(300)
 
     # 清空
+    pg.locator("[data-page=task] .content-head button", has_text="创建任务").click()
     pg.get_by_role("button", name="清空").click()
     pg.wait_for_timeout(400)
-    check("清空仍可用", "0" in pg.locator(".head-produce").inner_text())
+    check("清空仍可用", "0" in pg.locator(".check-plan").inner_text())
     select_task(pg, 6)
 
     # 打开抽屉（先抓入场动效，再等动画结束做后续断言）
@@ -326,7 +328,7 @@ def run_1366_light(browser) -> None:
     check("抽屉打开", d.count() == 1 and d.is_visible())
     check("抽屉头部 标题/预计条数/步进 2/2",
           d.locator(".pd-title").inner_text().strip() == "输出与包装"
-          and "预计 6 条" in d.locator(".pd-meta").inner_text()
+          and "计划 6 条" in d.locator(".pd-meta").inner_text()
           and d.locator(".pd-step").inner_text().strip() == "2 / 2")
     check("蒙层存在", pg.locator(".pack-scrim").count() == 1)
     z = pg.evaluate("() => [getComputedStyle(document.querySelector('.pack-scrim')).zIndex,"
@@ -374,6 +376,9 @@ def run_1366_light(browser) -> None:
     check("底条 60：说明 + 取消 / 开始出片", 58 <= foot_h <= 61
           and "关闭后草稿保留" in pg.locator(".pd-foot-note").inner_text()
           and pg.locator(".pd-foot-right .btn").count() == 2, f"h={foot_h:.1f}")
+    # 下一步和开始出片现在都在右下，移开鼠标后再断言默认色。
+    pg.mouse.move(1, 1)
+    pg.wait_for_timeout(320)
     cta_bg = pg.locator(".pd-start").evaluate("el=>getComputedStyle(el).backgroundColor")
     check("开始出片为黑主按钮", cta_bg == "rgb(29, 29, 31)", cta_bg)
 
@@ -527,6 +532,8 @@ def run_1366_dark(browser) -> None:
     open_drawer(pg)
     check("深色抽屉 --bg-1 实底",
           pg.locator(".pack-drawer").evaluate("el=>getComputedStyle(el).backgroundColor") == "rgb(19, 19, 23)")
+    pg.mouse.move(1, 1)
+    pg.wait_for_timeout(320)
     check("深色开始出片为反白主按钮",
           pg.locator(".pd-start").evaluate("el=>getComputedStyle(el).backgroundColor") == "rgb(245, 245, 247)")
     for sec in ("spec", "visual", "package"):
@@ -686,7 +693,7 @@ def run_payload(browser) -> None:
     # v4.64 起 Toast 退役：读黑卡回执 / 浮层黑卡
     _t = (pg.locator(".bc-notice").inner_text() if pg.locator(".bc-notice").count()
           else (pg.locator(".kreceipt").inner_text() if pg.locator(".kreceipt").count() else ""))
-    check("开始后回执报任务已开始", "已开始" in _t, _t)
+    check("开始后回执报任务已提交", "已提交" in _t, _t)
     body = (posted["bodies"][-1] if posted["bodies"] else {}) or {}
     items = body.get("items") or []
     it = items[0] if items else {}
@@ -756,13 +763,14 @@ def run_pages(browser) -> None:
     pg.locator(".rail [aria-label='框架库']").click()
     pg.wait_for_timeout(900)
     check("框架库页面正常", pg.locator(".page[data-page='fw']").is_visible()
-          and pg.locator(".side-head h1").inner_text().strip() == "框架库")
+          and pg.locator(".side-head h1").inner_text().strip() == "框架管理")
     shot(pg, "1366-light-fw.png")
 
     pg.locator(".rail [aria-label='任务后台']").click()
     pg.wait_for_timeout(900)
+    pg.locator("[data-page=task] .content-head button", has_text="查看队列").click()
     check("任务页队列仍显示任务行", pg.locator(".task-side-panel .task-row").count() > 0)
-    pg.locator(".page[data-page='task'] .content-head").click(position={"x": 5, "y": 5})
+    pg.locator(".task-side-panel .tab").first.focus()
     pg.keyboard.press("?")
     pg.wait_for_timeout(300)
     check("? 快捷键帮助仍可用", pg.locator("#sc-title").count() == 1)

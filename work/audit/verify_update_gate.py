@@ -189,6 +189,79 @@ def calls(page) -> list[dict]:
     return page.evaluate("() => window.__WAMX_TAURI_CALLS__ || []")
 
 
+def test_manual_checks(browser) -> None:
+    """模拟桌面 IPC 和已验签的结果，不访问更新源或真实授权服务。"""
+    print("[F] 标题带、设置与到期门禁的主动检查")
+    ctx = browser.new_context(viewport={"width": 1024, "height": 700},
+                              color_scheme="dark", reduced_motion="reduce")
+    for expired in (False, True):
+        page = ctx.new_page()
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        license_state = ({"status": "unlicensed", "reason": "trial_ended"} if expired else
+                         {"status": "licensed", "seats": 3, "offline_until": 1859999999})
+        page.add_init_script(INIT_SCRIPT + """
+            window.__WAMX_LICENSE_FAKE__.status = () => (%s);
+            window.__TAURI__.core.invoke = cmd => Promise.resolve(
+                cmd === "show_update_dialog" ? "download" : "ok");
+            localStorage.setItem("wamx-update-skip", "9.9.9");
+        """ % json.dumps(license_state))
+        checks = []
+
+        def respond(route):
+            if "force=1" in route.request.url:
+                checks.append(route.request.url)
+                payload = {
+                    1: data(status="offline"),
+                    2: payload_self(can_self_update=False, mandatory=False, platform="macos-aarch64"),
+                }.get(len(checks), data())
+            else:
+                payload = data()
+            route.fulfill(json=payload)
+
+        page.route("**/api/update/check*", respond)
+        page.goto(BASE + "/?shell=tauri&frame=frameless")
+        page.locator(".access-update").wait_for()
+        if expired:
+            check("到期页只保留更新入口", page.locator(".access-license, .app-shell").count() == 0)
+            page.locator(".license-code").fill("ABCDE")
+            page.locator(".access-update").click()
+        else:
+            page.locator(".access-license").click()
+            account = page.locator(".license-modal")
+            check("授权详情来自 SDK", "3 个席位" in account.inner_text() and "可离线使用至" in account.inner_text())
+            check("授权详情不回显激活码", account.locator("input").count() == 0)
+            page.keyboard.press("Escape")
+            page.locator('.rail-btn[aria-label="设置"]').click()
+            page.locator(".set-access button").first.click()
+            check("从设置查看授权", account.is_visible() and not page.locator("#settingsPop").count())
+            page.keyboard.press("Escape")
+            page.locator('.rail-btn[aria-label="设置"]').click()
+            page.locator(".set-access button").last.click()
+        page.get_by_text("无法连接更新服务", exact=True).wait_for()
+        check("主动检查失败可见", len(checks) == 1)
+        page.get_by_text("重新检查", exact=True).click()
+        page.locator(".update-download").wait_for()
+        check("刷新忽略稍后记忆并显示新版标记", page.locator(".access-new").count() == 1)
+        page.locator(".update-download").click()
+        page.get_by_text("已打开下载页", exact=True).wait_for()
+        check("Mac 下载后有 DMG 安装指引", "DMG" in page.locator(".update-card").inner_text())
+        page.keyboard.press("Escape")
+        page.locator(".access-update").click()
+        page.get_by_text("已是最新版本", exact=True).wait_for()
+        check("更新至最新时去掉新版标记", not page.locator(".access-new").count())
+        page.keyboard.press("Escape")
+        if expired:
+            check("到期门禁未绕过，原输入仍保留",
+                  not page.locator(".app-shell").count() and page.locator(".license-code").input_value() == "ABCDE")
+        else:
+            check("关闭面板恢复工作台", page.locator(".app-shell").evaluate("el => !el.inert"))
+        check("主动检查没有页面异常", not errors, str(errors))
+        page.close()
+    ctx.close()
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     version = code_version()
@@ -288,6 +361,33 @@ def main() -> None:
             check("C2 场景无 console 错误", not page._wamx_errors, str(page._wamx_errors)[:160])
             page.close()
 
+            print("[C3] 下载和安装前分别核对任务，不打断排队或出片")
+            routes = Routes()
+            page = open_page(ctx, payload_self(mandatory=False), routes, query="?shell=tauri&probe=1&update=1")
+            activity = {"running": 1}
+            page.route("**/api/tasks/summary", lambda r: r.fulfill(json={"ok": True, "data": activity}))
+            page.locator(".update-download").click()
+            notice = page.get_by_text("仍有出片任务未结束", exact=False)
+            notice.wait_for(timeout=4000)
+            check("队列忙时保留稍后更新选项", page.locator(".update-later").is_visible() and not routes.status_calls)
+            activity["running"] = 0
+            page.locator(".update-download").click()
+            page.locator(".upd-progress").wait_for(timeout=4000)
+            activity["running"] = 1
+            notice.wait_for(timeout=5500)
+            check("下载期间新增任务，阻止安装和自动退出", routes.status_calls >= 3 and not
+                  any(c["cmd"] in ("apply_update", "quit_app") for c in calls(page)))
+            activity.clear()
+            page.locator(".update-download").click()
+            page.get_by_text("暂时无法确认出片队列状态", exact=False).wait_for(timeout=4000)
+            check("队列状态未知时不触发安装", not page.evaluate("window.__WAMX_APPLY_ARGS__.length"))
+            activity["running"] = 0
+            page.locator(".update-download").click()
+            page.get_by_text("正在替换程序文件", exact=False).wait_for(timeout=5500)
+            check("队列清空后可重新更新，仅触发一次安装", page.evaluate("window.__WAMX_APPLY_ARGS__.length") == 1)
+            check("C3 场景无 console 错误", not page._wamx_errors, str(page._wamx_errors)[:160])
+            page.close()
+
             # ── D 失败：重试 + 打开下载页兜底 ──
             print("[D] 下载失败：失败态 + 重试 + 下载页兜底")
 
@@ -331,6 +431,7 @@ def main() -> None:
                 check(f"{name}：不出现可选浮层", page.locator(".upd-optional").count() == 0)
                 page.close()
 
+            test_manual_checks(browser)
             browser.close()
     finally:
         proc.kill()

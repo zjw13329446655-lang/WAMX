@@ -163,6 +163,9 @@ CREATE TABLE IF NOT EXISTS music_tags(
   tag_id INTEGER NOT NULL,
   PRIMARY KEY(music_id, tag_id)
 );
+CREATE TABLE IF NOT EXISTS music_favorites(
+  music_id INTEGER PRIMARY KEY
+);
 """
 
 

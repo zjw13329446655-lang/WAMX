@@ -10,7 +10,11 @@
 """
 from __future__ import annotations
 
+import base64
+import subprocess
 import uuid
+from array import array
+from functools import lru_cache
 from pathlib import Path
 
 from . import db, naming, utils
@@ -56,8 +60,10 @@ def _attach_tags(conn, items: list[dict]) -> None:
 
 
 def _decorate(conn, items: list[dict]) -> list[dict]:
+    favorites = {row[0] for row in conn.execute("SELECT music_id FROM music_favorites")}
     for i in items:
         i["exists"] = (db.LIBRARY_ROOT / i["path"]).is_file()
+        i["favorite"] = i["id"] in favorites
     _attach_tags(conn, items)
     return items
 
@@ -201,8 +207,9 @@ def set_tags(conn, music_id: int, tag_ids) -> None:
     conn.commit()
 
 
-def update_music(conn, music_id: int, name: str | None = None, tag_ids=None) -> dict:
-    """改名 / 改标签（只改展示名，不移动文件）；None = 该字段不动。"""
+def update_music(conn, music_id: int, name: str | None = None, tag_ids=None,
+                 favorite: bool | None = None) -> dict:
+    """改名 / 改标签 / 收藏（只改展示名，不移动文件）；None = 该字段不动。"""
     if conn.execute("SELECT 1 FROM music WHERE id = ?", (music_id,)).fetchone() is None:
         raise ValueError("音乐不存在")
     new_name = None
@@ -213,6 +220,10 @@ def update_music(conn, music_id: int, name: str | None = None, tag_ids=None) -> 
     new_tags = _clean_tag_ids(conn, tag_ids) if tag_ids is not None else None
     if new_name is not None:
         conn.execute("UPDATE music SET name = ? WHERE id = ?", (new_name, music_id))
+    if favorite is True:
+        conn.execute("INSERT OR IGNORE INTO music_favorites(music_id) VALUES (?)", (music_id,))
+    elif favorite is False:
+        conn.execute("DELETE FROM music_favorites WHERE music_id = ?", (music_id,))
     if new_tags is not None:
         conn.execute("DELETE FROM music_tags WHERE music_id = ?", (music_id,))
         conn.executemany(
@@ -221,6 +232,23 @@ def update_music(conn, music_id: int, name: str | None = None, tag_ids=None) -> 
         )
     conn.commit()
     return get_music(conn, music_id)
+
+
+def batch_tags(conn, music_ids: list[int], tag_ids: list[int], remove: bool) -> int:
+    """只修改勾选的关联，保留每首曲目原有的其他标签。"""
+    ids = list(dict.fromkeys(music_ids))
+    tags = _clean_tag_ids(conn, tag_ids)
+    if not ids or not tags:
+        raise ValueError("请先选择音乐和标签")
+    marks = ",".join("?" * len(ids))
+    found = conn.execute(f"SELECT COUNT(*) FROM music WHERE id IN ({marks})", ids).fetchone()[0]
+    if found != len(ids):
+        raise ValueError("部分音乐已不存在，请刷新列表后重试")
+    sql = ("DELETE FROM music_tags WHERE music_id = ? AND tag_id = ?" if remove else
+           "INSERT OR IGNORE INTO music_tags (music_id, tag_id) VALUES (?, ?)")
+    updated = conn.executemany(sql, ((mid, tid) for mid in ids for tid in tags)).rowcount
+    conn.commit()
+    return updated
 
 
 def delete_music(conn, music_id: int, remove_file: bool = True) -> bool:
@@ -233,6 +261,7 @@ def delete_music(conn, music_id: int, remove_file: bool = True) -> bool:
         except OSError:
             pass
     conn.execute("DELETE FROM music_tags WHERE music_id = ?", (music_id,))
+    conn.execute("DELETE FROM music_favorites WHERE music_id = ?", (music_id,))
     conn.execute("DELETE FROM music WHERE id = ?", (music_id,))
     conn.commit()
     return True
@@ -244,3 +273,56 @@ def music_file(conn, music_id: int) -> Path | None:
         return None
     p = db.LIBRARY_ROOT / row["path"]
     return p if p.is_file() else None
+
+
+def _preview_bytes(path: Path, *options: str) -> bytes:
+    return subprocess.run(
+        [utils.ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", str(path),
+         *options, "pipe:1"],
+        capture_output=True, timeout=15, check=True,
+    ).stdout
+
+
+@lru_cache(maxsize=512)
+def preview(path: Path, mtime_ns: int, size: int) -> dict:
+    """仅为可见行生成试听摘要。缓存键包含文件状态，缺失的元数据不做推测。"""
+    info = utils.probe(path)
+    streams = info.get("streams") or []
+    fmt = info.get("format") or {}
+    tags = {k.lower(): v for src in [*streams, fmt] for k, v in (src.get("tags") or {}).items()}
+    result = {"wave": [], "bpm": None, "cover": None}
+    try:
+        bpm = float(tags.get("bpm") or tags.get("tbpm") or tags.get("tmpo") or 0)
+        if 0 < bpm < 1000:
+            result["bpm"] = round(bpm, 1)
+    except (TypeError, ValueError):
+        pass
+    art = next((s for s in streams if (s.get("disposition") or {}).get("attached_pic")), None)
+    if art is not None:
+        try:
+            jpg = _preview_bytes(path, "-map", f"0:{art['index']}", "-frames:v", "1",
+                                 "-vf", "scale=112:112:force_original_aspect_ratio=increase,crop=112:112",
+                                 "-f", "image2pipe", "-c:v", "mjpeg")
+            if jpg:
+                result["cover"] = "data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        # 下混后先取绝对值再降采样，得到音量包络。超长文件不截取局部冒充全曲。
+        if not 0 < float(fmt.get("duration") or 0) <= 3600:
+            return result
+        data = _preview_bytes(path, "-map", "0:a:0", "-t", "3600", "-af",
+                              "aformat=channel_layouts=mono,aeval=abs(val(0)),aresample=200",
+                              "-f", "s16le")
+        samples = array("h", data)
+        n, bars = len(samples), 48
+        if n >= bars:
+            envelope = []
+            for i in range(bars):
+                section = samples[i * n // bars:(i + 1) * n // bars]
+                envelope.append(max(0, sum(section) / len(section)))
+            peak = max(envelope) or 1
+            result["wave"] = [round(100 * v / peak) for v in envelope]
+    except (TypeError, ValueError, OSError, subprocess.SubprocessError):
+        pass
+    return result

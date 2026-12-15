@@ -70,10 +70,13 @@ for i in range(1, 13):
 # 6 个框架（项 4：列表限高需多框架）
 for i in range(1, 7):
     conn.execute("INSERT INTO frameworks(id,name) VALUES (?,?)", (i, "验收框架 %02d" % i))
-conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,1,'槽A',0)")
+conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,6,'槽A',0)")
 for i in range(1, 9):
     conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (?,1,?,?,?)",
                  (i, i, 'a', i))
+mock = os.path.join(root, 'mock.mp4')
+open(mock, 'wb').close()
+conn.execute("UPDATE media SET abs_path=? WHERE id=1", (mock,))
 conn.execute("INSERT INTO folders(id,name,sort_order) VALUES (1,'验收文件夹',1)")
 conn.execute("INSERT INTO tags(id,name,scope,sort_order) VALUES (1,'验收标签','media',1)")
 conn.execute("INSERT INTO tasks(id,name,config,status,total,done,progress) VALUES "
@@ -144,6 +147,8 @@ def vm(pg):
 def open_task_page(pg) -> None:
     pg.locator(".rail [aria-label='任务后台']").click()
     pg.wait_for_timeout(800)
+    if pg.locator('[data-page=task] .content-head button', has_text="创建任务").is_visible():
+        pg.locator('[data-page=task] .content-head button', has_text="创建任务").click()
 
 
 def select_framework(pg) -> None:
@@ -287,8 +292,8 @@ def check_item3_4(pg, tag: str) -> None:
     open_task_page(pg)
     # 项 3：三张换片方式卡 title
     titles = pg.evaluate("""() => [...document.querySelectorAll('.swap-card')].map(el => el.title || '')""")
-    ok = (len(titles) == 3 and "全部槽位统一用" in titles[0]
-          and "循环分配" in titles[1] and "独立随机抽取" in titles[2])
+    ok = (len(titles) == 3 and "所有槽位均使用" in titles[0]
+          and "循环取用" in titles[1] and "独立随机抽取" in titles[2])
     check(f"{tag} 项 3：三张换片卡 title 含完整说明", ok, str(titles))
 
     # 项 4：6 框架列表限高
@@ -308,11 +313,12 @@ def check_item3_4(pg, tag: str) -> None:
       };
     }""")
     check(f"{tag} 项 4：6 个框架行渲染", info["rows"] == 6, str(info["rows"]))
-    check(f"{tag} 项 4：框架列表 max-height=128px、可滚动",
-          info["maxH"] == "128px" and info["overflowY"] in ("auto", "scroll") and info["scrollH"] > info["clientH"],
+    check(f"{tag} 项 4：框架列表随窗口高度限高、可滚动",
+          148 <= float(info["maxH"][:-2]) <= 264 and info["overflowY"] in ("auto", "scroll") and info["scrollH"] > info["clientH"],
           f"{info['maxH']} {info['clientH']}/{info['scrollH']}")
-    check(f"{tag} 项 4：框架列表多时底部渐隐提示（scrollable + ::after）",
-          info["scrollable"] and info["afterContent"] not in ("none", "normal", ""), str(info["afterContent"]))
+    check(f"{tag} 项 4：框架列表多时可滚至最后一行",
+          info["scrollable"] and pg.locator(".fw-list-scroll").evaluate(
+              "el=>{el.scrollTop=el.scrollHeight;return el.lastElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1}"))
     # v4.77：成片尺寸面板新增「允许其他比例素材」开关行（24 高 + 12 上间距），
     # 第一步高度约 +36px；限高后 6 框架溢出从 71 变为 107，阈值同步放宽到 120。
     check(f"{tag} 项 4：6 框架时第一步 config-col 溢出 ≤ 120px（限高后，v4.77 开关行 +36）",
@@ -338,18 +344,19 @@ def check_item5(pg, tag: str, theme: str) -> None:
     check(f"{tag} 项 5：行不再用无宿主的 aria-pressed", roles["ariaPressed"] is None, str(roles["ariaPressed"]))
 
     # 多选态：role=checkbox + aria-checked
-    pg.locator(".page[data-page='music'] .content-head button", has_text="多选").first.click(); pg.wait_for_timeout(400)
+    pg.locator(".page[data-page='music'] .music-tools button", has_text="多选").first.click(); pg.wait_for_timeout(400)
     multi = pg.evaluate("""() => {
       const row = document.querySelector('.music-row');
       const list = document.querySelector('.music-list');
-      return { rowRole: row && row.getAttribute('role'), listRole: list && list.getAttribute('role'),
-               checked: row && row.getAttribute('aria-checked') };
+      const check = row.querySelector('.music-check');
+      return { rowRole: check.getAttribute('role'), listRole: list && list.getAttribute('role'),
+               checked: check.getAttribute('aria-checked') };
     }""")
     check(f"{tag} 项 5：多选态行 role=checkbox + aria-checked",
-          multi["rowRole"] == "checkbox" and multi["listRole"] == "group" and multi["checked"] in ("true", "false"),
+          multi["rowRole"] == "checkbox" and multi["listRole"] == "list" and multi["checked"] in ("true", "false"),
           str(multi))
     pg.locator(".music-row").first.click(); pg.wait_for_timeout(300)
-    checked = pg.evaluate("() => document.querySelector('.music-row').getAttribute('aria-checked')")
+    checked = pg.evaluate("() => document.querySelector('.music-row .music-check').getAttribute('aria-checked')")
     check(f"{tag} 项 5：选中后 aria-checked=true", checked == "true", str(checked))
     # 淡底行文字 = --text-1
     color = pg.evaluate("""() => {
@@ -367,8 +374,8 @@ def check_item5(pg, tag: str, theme: str) -> None:
 
     # progressbar：静态模板断言（真实播放需音频文件）
     html = (ROOT / "web" / "index.html").read_text()
-    check(f"{tag} 项 5：试听进度条模板 role=progressbar + aria-value*",
-          'role="progressbar"' in html and 'aria-label="试听进度"' in html and ":aria-valuenow=" in html)
+    check(f"{tag} 项 5：试听进度条模板 range + aria-valuetext",
+          'type="range" class="music-seek"' in html and 'aria-label="试听进度"' in html and ":aria-valuetext=" in html)
 
     # reduce：hover 圆钮不缩放
     pg.emulate_media(reduced_motion="reduce")
@@ -390,6 +397,8 @@ def run(browser, width: int, height: int, theme: str) -> None:
     pg = ctx.new_page()
     watch(pg, tag)
     captured = {}
+    pg.route("**/api/tasks", lambda route: route.fulfill(json={"ok": True, "data": {"id": 906}})
+             if route.request.method == "POST" else route.continue_())
     pg.on("request", lambda req: captured.update({"req": req.post_data}) if req.method == "POST"
           and req.url.endswith("/api/tasks") else None)
 

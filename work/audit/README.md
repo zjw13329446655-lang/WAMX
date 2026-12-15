@@ -1,9 +1,9 @@
 # work/audit · WAMX 验收脚本与回归套件
 
-> 本目录是 WAMX 的**验收 / 回归测试集**：44 个 `verify_*.py`、1 个临时实例启动器
+> 本目录是 WAMX 的**验收 / 回归测试集**：46 个 `verify_*.py`、1 个临时实例启动器
 > （`launch_c1_ui_server.py`）、3 个设计出图工具（`make_*`）、各轮交接报告（`*.md`）。
 >
-> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **28 套**；失败或**缺套件**都非 0 退出）。
+> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **30 套**；失败或**缺套件**都非 0 退出）。
 > - 运行产物（`logs/`、`shots/`、`__pycache__/`、`work/.cache/`、`work/ui-shots/`）**不入库**；
 >   报告 `.md` 与脚本入库（`.gitignore` 对 `work/` 走白名单，见仓库根 `.gitignore`）。
 
@@ -34,7 +34,7 @@ export QCMIX_FFMPEG_DIR=/path/to/ffmpeg-dir
 ### 1.2 跑法
 
 ```bash
-# 全量 28 套（约 16–26 分钟，M1 Pro 实测粗估）
+# 全量 30 套（约 16–26 分钟，M1 Pro 实测粗估）
 bash work/audit/run_regression_v095.sh
 
 # 单套（直接跑，脚本自己起临时实例/临时库）
@@ -59,7 +59,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 项 | 说明 |
 |---|---|
 | 退出码 | `0` = 全部通过；`非 0` = **失败套件数（含缺套件）**。缺 `.py` 会打印「缺套件 <name>」并记为失败，**不静默跳过**。 |
-| 默认套件 | 28 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
+| 默认套件 | 30 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
 | 过滤 | `WAMX_SUITES`（逗号或空格）→ 覆盖默认集；`WAMX_SKIP_SUITES` → 从选择集排除；`WAMX_TAGS`（`backend`/`ui`/`mac`，可逗号/竖线/空格多选）→ 按标签过滤。 |
 | 日志头 | 日期、`git rev-parse HEAD`（+ 工作树是否 dirty）、`uname -sm`、Python 版本、ffmpeg 首行版本、选择集。 |
 | 计时 | 每套记录 `EXIT <code> <耗时>s`；末尾打印 PASS/FAIL/缺套件与总耗时。 |
@@ -72,7 +72,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 
 ---
 
-## 2. 默认 28 套（`run_regression_v095.sh`）
+## 2. 默认 30 套（`run_regression_v095.sh`）
 
 依赖简写：`Py` = 纯 Python（临时库 + 临时端口），`PW` = Playwright（chromium），`FF` = ffmpeg/ffprobe，
 `壳` = 已构建 Tauri 壳，`.app` = `dist-mac/WAMX.app`。耗时为本机（Mac arm64）粗估，打 ⏱ 的是实测。
@@ -87,7 +87,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 6 | `verify_desktop_shell` | sidecar 契约：起停/端口冲突/退出释放/单实例 + 壳冒烟 + frameless 参数 | Py + 壳 | ~60s（无壳 SKIP） | mac |
 | 7 | `verify_mac_tauri` | macOS 客户端：.app 结构/Info.plist/资源/签名/冒烟/数据隔离 | .app | ~40s | mac |
 | 8 | `verify_v483` | 玻璃强度「只透外壳」+ 默认 Acrylic：tokens 单源、四页浮片/筛选栏/内容纸 alpha、降级 | PW | ⏱ 38s | ui |
-| 9 | `verify_v482` | 满窗卡片窗口：窗口=卡片、圆角描边、32px 标题带、窗口按钮、1024/1366 × 浅深 | PW | ~30s | ui |
+| 9 | `verify_v482` | 满窗卡片窗口：窗口=卡片、圆角描边、64px 共享标题带、窗口按钮、1024/1366 × 浅深 | PW | ~30s | ui |
 | 10 | `verify_v479` | 原生透明窗口：?shell=?glass= 属性、native/brand 两态、减少透明降级、抽屉不透明 | PW | ~30s | ui |
 | 11 | `verify_v474` | 页头浮片玻璃化（薄雾 B 方案）：alpha/blur/边框/高光、主按钮例外、搜索框回归 | PW | ~40s | ui |
 | 12 | `verify_v472` | 内容纸玻璃 + 卡片悬浮：内容纸 .80、卡片柔影 hover、抽屉弹窗不透明、降级三态 | PW | ~45s | ui |
@@ -107,6 +107,8 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 26 | `verify_p0_import` | A1 同名导入保护：A/B/坏文件/大小写/无 `.part`/重扫幂等 | Py + FF | ~10s | backend |
 | 27 | `verify_p0_task_status` | A2 任务状态：迁移 v4→v5 / 全跳过 / 部分 / 渲染中取消 / UI 文案 | PW + FF | ~25s | ui |
 | 28 | `verify_p0_av` | A3 音画：混音轨 / 慢放+水印 / BGM 时长 / 落库自检 / 快路径 | Py + FF | ~40s | backend |
+| 29 | `verify_library_ui` | 素材完整显示、列表、连续审片、多选、排序、按标签检索与加入框架 | PW + FF | ~15s | ui |
+| 30 | `verify_production_ui` | 候选矩阵、实时选材检查、分组补缺及多尺寸出片一致性 | PW + FF | ~30s | ui |
 
 **注意**：壳相关套件（5/6/7）在无壳/非 macOS 上会打 `SKIP` 行并仍 EXIT 0（SKIP 不是失败）；
 macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKIP_SINGLE_INSTANCE=1` 兜底，
@@ -114,7 +116,7 @@ macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKI
 
 ---
 
-## 3. 其他可用套件（不在默认 28 套，按需单跑或加进 `WAMX_SUITES`）
+## 3. 其他可用套件（不在默认 30 套，按需单跑或加进 `WAMX_SUITES`）
 
 | 套件 | 测什么 | 依赖 | 预计耗时 | 标签 |
 |---|---|---|---|---|

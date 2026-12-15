@@ -51,10 +51,26 @@ pub(crate) fn mask_code(code: &str) -> String {
 /// 启动校验的结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Check {
-    Licensed,
+    Licensed(Entitlement),
     /// 试用中；`ends_at` 是 Unix 秒。
     Trial { ends_at: u64 },
     Unlicensed(Reason),
+}
+
+/// 仅把 SDK 已校验的展示字段带给授权卡。有效性仍完全由 SDK 决定。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entitlement {
+    pub seats: u32,
+    pub offline_until: u64,
+}
+
+impl Entitlement {
+    fn new(seats: u32, verified_at: u64) -> Self {
+        Self {
+            seats,
+            offline_until: verified_at.saturating_add(license::OFFLINE_GRACE.as_secs()),
+        }
+    }
 }
 
 /// 停在激活页的原因。
@@ -125,8 +141,7 @@ impl ActivateFailure {
 /// 界面层依赖的授权接口。`status` 和 `activate` 会阻塞联网，只能在后台线程调用。
 pub trait Licensing: Send + Sync {
     fn status(&self) -> Check;
-    /// 成功返回这个码的席位数。
-    fn activate(&self, code: &str) -> Result<u32, ActivateFailure>;
+    fn activate(&self, code: &str) -> Result<Entitlement, ActivateFailure>;
     /// 启动校验会不会联网：会的话窗口先留空等结果，不会就直接显示激活页。
     fn checks_online(&self) -> bool;
     /// 上次输过的码（包括被服务端拒绝的），用来预填输入框。
@@ -184,7 +199,9 @@ struct Sdk(License);
 
 fn check_from_status(status: Status) -> Check {
     match status {
-        Status::Licensed { .. } => Check::Licensed,
+        Status::Licensed { seats, verified_at, .. } => {
+            Check::Licensed(Entitlement::new(seats, verified_at))
+        }
         Status::Trial { ends_at, .. } => Check::Trial { ends_at },
         Status::Unlicensed(why) => Check::Unlicensed(reason_from_unlicensed(why)),
     }
@@ -218,9 +235,9 @@ impl Licensing for Sdk {
         check
     }
 
-    fn activate(&self, code: &str) -> Result<u32, ActivateFailure> {
+    fn activate(&self, code: &str) -> Result<Entitlement, ActivateFailure> {
         match self.0.activate(code) {
-            Ok(Status::Licensed { seats, .. }) => Ok(seats),
+            Ok(Status::Licensed { seats, verified_at, .. }) => Ok(Entitlement::new(seats, verified_at)),
             Ok(_) => Err(ActivateFailure::Unreachable),
             Err(e) => Err(failure_from_error(e)),
         }
@@ -246,7 +263,7 @@ impl Licensing for Broken {
     fn status(&self) -> Check {
         Check::Unlicensed(Reason::Unavailable(self.0.clone()))
     }
-    fn activate(&self, _code: &str) -> Result<u32, ActivateFailure> {
+    fn activate(&self, _code: &str) -> Result<Entitlement, ActivateFailure> {
         Err(ActivateFailure::Unreachable)
     }
     fn checks_online(&self) -> bool {
@@ -262,7 +279,7 @@ impl Licensing for Broken {
 
 fn describe(check: &Check) -> String {
     match check {
-        Check::Licensed => "licensed".into(),
+        Check::Licensed(_) => "licensed".into(),
         Check::Trial { ends_at } => format!("trial（ends_at={ends_at}）"),
         Check::Unlicensed(why) => format!("unlicensed（{}）", why.code()),
     }
@@ -304,7 +321,7 @@ mod tests {
                 verified_at: 1,
                 offline: false,
             }),
-            Check::Licensed
+            Check::Licensed(Entitlement { seats: 3, offline_until: 1 + license::OFFLINE_GRACE.as_secs() })
         );
         assert_eq!(
             check_from_status(Status::Trial { ends_at: 42, offline: true }),

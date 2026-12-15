@@ -1,0 +1,169 @@
+/* 标题带左侧预留窗口控件与拖拽间隙，和主体工具栏共用一行。 */
+.access-tools {
+  position:absolute; top:calc((var(--titlebar-h) - 34px) / 2); left:var(--shell-pad);
+  height:34px; z-index:33; display:flex; align-items:center; padding:2px;
+  background:var(--glass-sheet-bg); box-shadow:inset 0 0 0 1px var(--line-1), var(--sh-float-chip);
+  border-radius:var(--r-pill); color:var(--text-1);
+}
+html[data-frame-os="mac"] .access-tools { left:86px; }
+.access-tools button, .update-recheck {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  color:inherit; border:0; background:transparent; border-radius:var(--r-pill);
+  font:550 var(--fs-12)/1.3 var(--font-ui); white-space:nowrap; cursor:pointer;
+  height:30px; padding:0 8px;
+}
+.access-tools svg, .activation-card svg, .update-card svg {
+  width:16px; height:16px; flex:none; stroke:currentColor; fill:none;
+  stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
+}
+.access-tools button:hover, .update-recheck:hover { background:var(--accent-bg); }
+.access-license + button::before {
+  content:""; width:1px; height:14px; margin:0 3px 0 -8px; background:var(--line-2);
+}
+.access-new {
+  display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r-pill);
+  background:var(--selection-bg); color:var(--selection-edge); padding:3px 5px;
+  font-size:var(--fs-11); font-weight:600; line-height:1.15;
+}
+@media (max-width:1259px) {
+  .access-new { width:6px; height:6px; background:var(--selection-edge); padding:0; }
+  .access-new span { display:none; }
+}
+.settings-pop { max-height:calc(100% - var(--titlebar-h) - var(--shell-pad)); overflow:auto; }
+.set-access small { display:block; margin-top:2px; font-size:var(--fs-12); color:var(--text-2); }
+.set-access .btn { flex:none; }
+.side-head .trial-pill {
+  border:0; background:none; color:var(--text-2); padding:0; margin-top:2px;
+  height:22px; font-size:var(--fs-12); border-radius:var(--r-1); vertical-align:top;
+}
+.side-head .trial-pill:is(.warn,.ended) { color:var(--text-1); font-weight:550; }
+.side-head .trial-pill:hover { text-decoration:underline; text-underline-offset:3px; }
+
+/* 主窗口仍保留拖动区和窗口命令，门禁不加载工作台。 */
+#app > .license-gate {
+  top:var(--titlebar-h); z-index:30; background:transparent; padding:12px;
+  -webkit-backdrop-filter:none; backdrop-filter:none;
+}
+#app:has(> .license-gate) { background:var(--glass-brand-base); }
+.modal.access-modal { z-index:110; padding:12px; overflow:auto; }
+html[data-frame="frameless"] #app:has(> .access-modal) .frame-chrome { z-index:111; pointer-events:none; }
+html[data-frame="frameless"] #app:has(> .access-modal) .frame-btns { pointer-events:auto; }
+html[data-transparency="solid"] .access-tools { background:var(--bg-1); }
+html[data-transparency="solid"] .access-modal { -webkit-backdrop-filter:none; backdrop-filter:none; }
+@media (prefers-reduced-transparency:reduce) {
+  .access-tools { background:var(--bg-1); }
+  .access-modal { -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
+.license-card:is(.activation-card,.update-card) {
+  --access-pad:clamp(16px,5vw,28px);
+  flex:none; max-width:100%; margin:auto; gap:0; border-radius:23px;
+  border:1px solid var(--line-2); box-shadow:var(--sh-2); overflow:hidden;
+  background:var(--bg-2); font-size:var(--fs-13);
+}
+.license-card .access-close {
+  position:absolute; top:14px; right:14px; z-index:1;
+  background:var(--bg-3); border-radius:50%; width:28px; height:28px; padding:0;
+}
+.license-card .access-close:hover { background:var(--line-2); }
+
+/* 激活卡。W 使用现有透明品牌标，刻度与金属纹理由渐变绘制。 */
+.license-card.activation-card { width:464px; padding:0; }
+.activation-card .license-head {
+  position:relative; isolation:isolate; display:block; padding:24px var(--access-pad) 22px;
+  color:#f8faf9;
+  background:radial-gradient(95% 155% at 91% 105%,#20463d,transparent 67%),
+             linear-gradient(122deg,#15171d,#1d2124 52%,#101413);
+}
+.activation-card .license-head::before, .activation-card .license-head::after {
+  content:""; position:absolute; inset:0; z-index:-2;
+  background:repeating-radial-gradient(ellipse 75% 135% at 110% 103%,transparent 0 3.1px,#b8f2d820 3.6px,transparent 4.2px);
+  -webkit-mask-image:linear-gradient(100deg,transparent 34%,black 88%);
+  mask-image:linear-gradient(100deg,transparent 34%,black 88%);
+}
+.activation-card .license-head::after {
+  top:auto; height:6px;
+  background:repeating-linear-gradient(90deg,transparent 0 7px,#edfff237 7px 8px);
+}
+.license-foil {
+  position:absolute; z-index:-1; top:21%; right:13%; height:68%; aspect-ratio:1.5;
+  -webkit-mask:url("/static/logo/wamx-mark-white-h250.png") center/contain no-repeat;
+  mask:url("/static/logo/wamx-mark-white-h250.png") center/contain no-repeat;
+  background:linear-gradient(132deg,#f2fff795,#87dcbb 19%,#bbffdc 35%,#629080 49%,#c3ffe5 66%,#5b9683 78%,#5e7c70 88%,#d5fbef);
+}
+.license-wordmark { display:block; height:24px; width:auto; margin-bottom:-7px; }
+.activation-card .license-close { color:#fff; background:#343d3c; box-shadow:inset 0 0 0 1px #fff2; }
+.activation-card .license-close:hover { background:#0a100e; }
+.activation-card .license-title {
+  display:flex; align-items:center; gap:8px; margin:23px 0 0; font-size:24px; font-weight:620; letter-spacing:-.5px;
+}
+.activation-card .license-title svg { width:22px; height:22px; color:var(--selection-mark); }
+.activation-card .license-sub { color:#d3d9d8; max-width:55%; font-size:12.5px; }
+.license-body { padding:20px var(--access-pad) 0; }
+.activation-card .license-label {
+  display:flex; align-items:center; justify-content:space-between; color:var(--text-1); font-size:var(--fs-14); font-weight:600;
+}
+.license-label span { color:var(--text-2); font-size:var(--fs-12); font-weight:500; font-variant-numeric:tabular-nums; }
+.activation-card input.license-code {
+  padding:0 6px; height:46px; text-align:center; border-radius:12px; letter-spacing:1.3px;
+  background:var(--bg-input); font:500 17px/1.4 ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  caret-color:var(--selection-edge);
+}
+.activation-card input.license-code::placeholder { color:var(--text-2); opacity:1; }
+.activation-card input.license-code:focus-visible { outline:2px solid var(--selection-edge); outline-offset:0; border-color:transparent; box-shadow:none; }
+.license-feedback { min-height:37px; padding:7px 2px 5px; color:var(--text-2); font-size:var(--fs-12); }
+.license-feedback .license-err { min-height:0; color:var(--text-1); }
+.activation-card .license-submit { height:40px; border-radius:13px; }
+.activation-card .license-submit:disabled { background:var(--bg-3); color:var(--text-2); opacity:1; border:0; box-shadow:none; }
+.activation-card .license-notes { margin:20px 0 18px; gap:8px; }
+.activation-card .license-notes li { display:flex; align-items:center; gap:8px; padding:0; font-size:12.5px; }
+.activation-card .license-notes li::before { display:none; }
+.activation-card .license-device { color:var(--text-1); margin-right:auto; font-weight:550; }
+.activation-card .license-device + span { flex:none; }
+.activation-card .license-foot { justify-content:center; flex-wrap:wrap; gap:4px; padding:11px 0 13px; }
+.activation-card .license-foot .link-btn { color:var(--text-1); font-weight:600; min-height:24px; display:inline-flex; align-items:center; }
+.activation-card.is-done .license-notes { margin-top:0; }
+.activation-card.is-done .license-submit { margin-bottom:20px; }
+.activation-card .license-done { padding:0 0 20px; }
+
+/* 更新卡。长更新日志可单独滚动，不挤出底部操作。 */
+.license-card.update-card { width:490px; padding:20px var(--access-pad); align-items:stretch; text-align:left; gap:18px; }
+.update-card:focus { outline:0; }
+.update-caption, .update-heading, .update-callout, .update-card .upd-actions {
+  display:flex; align-items:center; gap:8px;
+}
+.update-caption { height:24px; font-weight:600; }
+.update-heading { gap:16px; margin:6px 0; }
+.update-emblem {
+  display:grid; place-items:center; flex:none; position:relative;
+  width:61px; height:61px; border-radius:16px; box-shadow:inset 0 1px 1px #fff4,var(--sh-1);
+  background:linear-gradient(144deg,#2d3035,#111316 70%,#193d33);
+}
+.update-emblem img { width:41px; }
+.update-emblem svg {
+  position:absolute; bottom:0; right:0; color:var(--selection-ink); background:var(--selection-mark);
+  border-radius:50%; width:20px; height:20px; padding:2px; box-shadow:0 0 0 2px var(--bg-2);
+}
+.update-card .update-title { font-size:23px; font-weight:640; letter-spacing:-.7px; overflow-wrap:anywhere; }
+.update-card .update-text { margin-top:5px; font-size:12.5px; }
+.update-log, .update-card .upd-actions { padding-top:16px; border-top:1px solid var(--line-2); }
+.update-log h3 { font:600 var(--fs-13)/1.5 var(--font-ui); margin:0 0 8px; }
+.update-card .update-notes {
+  font-size:var(--fs-13); max-height:min(180px,25vh); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+  border:0; padding:0; background:none; border-radius:0; line-height:1.85; color:var(--text-1);
+}
+.update-callout { background:var(--bg-input); border-radius:11px; padding:11px 13px; font-size:12.5px; line-height:1.55; }
+.update-card .upd-actions { justify-content:flex-end; }
+.update-card .upd-actions .btn { margin:0; width:auto; height:36px; padding:0 18px; font-size:var(--fs-13); }
+.update-recheck { margin-right:auto; padding:0 4px; }
+.update-card .upd-note, .update-card .upd-err { overflow-wrap:anywhere; }
+.update-card .upd-bar, .update-card .upd-bar > i { border-radius:var(--r-pill); }
+.update-card .upd-meta { gap:8px; flex-wrap:wrap; }
+.update-card .upd-meta span:first-child { color:var(--text-1); font-weight:600; }
+.update-card .upd-link { align-self:flex-start; }
+@media (max-width:490px) {
+  .license-foil { top:30%; right:8%; width:31%; height:auto; }
+  .activation-card .license-title, .update-card .update-title { font-size:20px; }
+  .activation-card input.license-code { font-size:14px; letter-spacing:.5px; }
+  .update-emblem { width:48px; height:48px; }
+  .update-emblem img { width:32px; }
+}

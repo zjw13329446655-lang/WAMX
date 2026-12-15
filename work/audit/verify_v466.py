@@ -166,19 +166,15 @@ with sync_playwright() as p:
     pg.wait_for_timeout(800)
     lib_order = [x.split("\n")[0] for x in lib_rows.all_inner_texts()]
     ck(lib_order == ["素材乙", "素材甲"], "素材标签拖拽排序正常", lib_order)
-    frows = pg.locator("#sidePanel .side-scroll .side-item").filter(has_text="文件夹")
-    f_order0 = [x.split("\n")[0] for x in frows.all_inner_texts()]
-    real_folders = [x for x in f_order0 if x != "新建文件夹"]
-    if len(real_folders) == 2:
-        # 只在前两个真实文件夹之间拖拽（新建文件夹是追加行，固定末尾）
-        first = pg.locator("#sidePanel .side-item", has_text=real_folders[0]).first
-        last = pg.locator("#sidePanel .side-item", has_text=real_folders[1]).first
-        fbox = last.bounding_box()
-        first.drag_to(last, target_position={"x": 40, "y": fbox["height"] - 3})
-        pg.wait_for_timeout(800)
-        f_order1 = [x.split("\n")[0] for x in frows.all_inner_texts()]
-        ck(f_order1[:2] == list(reversed(real_folders)) and f_order1[-1] == "新建文件夹",
-           "文件夹拖拽排序正常", f_order1)
+    frows = pg.locator("#sidePanel .side-item[draggable=true]").filter(has_text="文件夹")
+    real_folders = [x.split("\n")[0] for x in frows.all_inner_texts()]
+    assert len(real_folders) == 2, real_folders
+    fbox = frows.last.bounding_box()
+    frows.first.drag_to(frows.last, target_position={"x": 40, "y": fbox["height"] - 3})
+    pg.wait_for_timeout(800)
+    f_order1 = [x.split("\n")[0] for x in frows.all_inner_texts()]
+    ck(f_order1 == list(reversed(real_folders)) and pg.locator('#sidePanel [aria-label="新建文件夹"]').is_visible(),
+       "文件夹拖拽排序正常", f_order1)
     ck(not errs, "UI 无 console/pageerror", errs[:5])
     b.close()
 print("RESULT:" + json.dumps(out, ensure_ascii=False))

@@ -1,8 +1,8 @@
 """v4.63 S4 音乐库 + S5 音频 BGM 前端验收（自起临时实例，可独立复跑）。
 
 覆盖：
-  S4 音乐库：侧栏（全部音乐/已用于任务/标签/黑卡真实统计）· 页头工具（搜索 220 / 标签下拉 /
-  排序下拉 / 列表·网格切换 / 上传音乐黑主按钮）· music-row 行规格 · 试听（同一时刻一条 +
+  S4 音乐库：侧栏（全部音乐/我的收藏/标签/黑卡真实统计）· 页头与列表工具（搜索 / 标签下拉 /
+  排序下拉 / 列表·网格切换 / 导入音乐黑主按钮）· music-row 行规格 · 试听（同一时刻一条 +
   行底进度条 + 正在试听文案）· 键盘 Enter/Space · 行菜单（改名 / 编辑标签 / 删除，Esc 关闭）·
   上传流程（多选 / 逐项进度 / 失败中文原因 / 取消）· 四态（有数据 / 空 / 加载 / 错误 + 重试）
   S5 音频 BGM：抽屉第 3 分区 · 未选曲时开关禁用 · 四范围切换（全局 / 批次 / 单条 / 片段）·
@@ -380,50 +380,35 @@ def run_music_1366_light(browser) -> None:
     page = pg.locator(".page[data-page='music']")
 
     check("音乐库页可见", page.is_visible())
-    check("侧栏标题「音乐库」+ 真实曲目/总长",
-          pg.locator(".side-head h1").inner_text().strip() == "音乐库"
-          and "3 首曲目" in pg.locator(".side-head .meta").inner_text())
-    check("侧栏 全部音乐 / 已用于任务（引用显示 —，不造假）",
-          "全部音乐" in pg.locator(".side-scroll").inner_text()
-          and "已用于任务" in pg.locator(".side-scroll").inner_text()
-          and "—" in pg.locator(".side-scroll").inner_text())
-    check("侧栏标签行（9px 品牌绿点 + 曲目数）",
-          pg.locator(".side-scroll .side-item .dot").count() >= 3
+    check("侧栏标题与真实曲目数", pg.locator(".side-head h1").inner_text().strip() == "音乐管理"
+          and "3 首" in page.locator(".music-count").inner_text())
+    check("侧栏全部音乐 / 我的收藏", "全部音乐" in pg.locator(".side-scroll").inner_text()
+          and "我的收藏" in pg.locator(".side-scroll").inner_text())
+    check("音乐标签与曲目数", pg.locator(".side-scroll .side-item .dot").count() >= 3
           and pg.locator(".side-scroll").get_by_text("轻快").count() >= 1)
-    dot = pg.locator(".side-scroll .side-item .dot").first.evaluate("el=>{const s=getComputedStyle(el);return [s.width,s.backgroundColor]}")
-    check("标签绿点 9px + 品牌绿", dot == ["9px", "rgb(201, 244, 91)"], str(dot))
-    check("黑统计卡 曲目/总长/引用",
-          pg.locator(".stats-box .t").inner_text().strip() == "音乐统计"
-          and pg.locator(".stats-box .cell").count() == 3
-          and [x.strip() for x in pg.locator(".stats-box .cell b").all_inner_texts()] == ["3", "0:44", "—"])
-
-    # 页头工具
-    check("搜索框 220 宽", abs(page.locator(".content-head .search-wrap").evaluate("el=>el.getBoundingClientRect().width") - 220) < 1)
-    check("标签 / 排序下拉按钮", page.locator(".music-menu-wrap > .btn").count() == 2)
-    check("列表/网格切换 + 上传音乐（黑主按钮唯一）",
-          page.locator(".view-btn").count() == 2
+    check("统计卡 曲目/总长/收藏",
+          [x.strip() for x in pg.locator(".stats-box .cell b").all_inner_texts()] == ["3", "0:44", "0"])
+    search = page.locator(".content-head .search-wrap")
+    check("搜索框响应式宽度", 164 <= search.evaluate("el=>el.getBoundingClientRect().width") <= 260)
+    check("排序下拉按钮", page.locator(".music-tools button[title=排序方式]").count() == 1)
+    check("列表/网格切换 + 导入音乐（黑主按钮唯一）",
+          page.locator(".music-tools .view-btn").count() == 2
           and page.locator(".content-head .btn-primary.music-upload-btn").count() == 1
           and page.locator(".content-head .btn-primary").count() == 1)
     check("页头工具行无横向溢出", no_hscroll(pg)["doc"] <= 0 and no_hscroll(pg)["body"] <= 0)
-    # v4.72 Phase A：内容纸面小字（全部音乐 · 共 N 首 · 总长）已删——汇总信息只在侧栏标题/黑统计卡
-    check("纸面小字已删（.content-sub 不存在；汇总只在侧栏）",
-          page.locator(".content-sub").count() == 0)
-
-    # 行规格
     rows = page.locator(".music-row")
     check("music-row 3 行（有数据态）", rows.count() == 3, str(rows.count()))
     cols = rows.first.evaluate("el=>getComputedStyle(el).gridTemplateColumns").split()
-    check("行 grid 5 列且首列 34px（试听钮/名称/标签/时长/更多）",
-          len(cols) == 5 and cols[0] == "34px", " ".join(cols))
-    check("试听圆钮 34 + 圆角", rows.first.locator(".music-play").evaluate(
-        "el=>[Math.round(el.getBoundingClientRect().width), getComputedStyle(el).borderRadius]") == [34, "50%"])
-    check("名称 13/500、第二行 11 等宽「时长 · 大小」",
-          rows.first.locator(".music-name").evaluate("el=>[getComputedStyle(el).fontSize,getComputedStyle(el).fontWeight]") == ["13px", "500"]
-          and "0:30 · 0.1 MB" == rows.first.locator(".music-sub").inner_text().strip())
-    check("标签 .badge + 时长 12 等宽 + 更多按钮",
-          rows.first.locator(".badge").count() >= 1
-          and rows.first.locator(".music-dur").evaluate("el=>getComputedStyle(el).fontSize") == "12px"
+    check("宽屏七列、48px 封面试听", len(cols) == 7 and cols[0] == "48px", " ".join(cols))
+    check("名称与实际格式、大小", rows.first.locator(".music-name").evaluate(
+        "el=>[getComputedStyle(el).fontSize,getComputedStyle(el).fontWeight]") == ["13px", "600"]
+        and rows.first.locator(".music-sub").inner_text().startswith("MP3 · "))
+    check("标签、时长与更多按钮", "卡点" in rows.first.locator(".music-tags").inner_text()
+          and rows.first.locator(".music-dur").inner_text() == "0:30"
           and rows.first.locator(".music-more").count() == 1)
+    rows.first.locator(".music-wave svg").wait_for()
+    check("音频波形与缺失 BPM 占位", rows.first.locator(".music-wave path").count() == 2
+          and rows.first.locator(".music-bpm").inner_text() == "—")
     shot(pg, "1366-light-music-data.png")
 
     # 试听：播放中状态 / 进度条 / 同一时刻只播一条
@@ -431,13 +416,29 @@ def run_music_1366_light(browser) -> None:
     first.locator(".music-play").click()
     pg.wait_for_timeout(1400)
     play_row = page.locator(".music-row.playing")
-    check("试听播放中：行高亮 + 圆钮黑底反白", play_row.count() == 1
-          and play_row.locator(".music-play").evaluate("el=>getComputedStyle(el).backgroundColor") == "rgb(29, 29, 31)")
-    sub = play_row.locator(".music-sub").inner_text()
-    check("播放中文案「正在试听 m:ss / m:ss · 大小」", sub.startswith("正在试听 ") and "/ 0:30 · 0.1 MB" in sub, sub)
-    bar_w = play_row.locator(".music-bar i").evaluate("el=>el.getBoundingClientRect().width")
-    check("行底 2px 进度条在走", bar_w > 2
-          and play_row.locator(".music-bar").evaluate("el=>getComputedStyle(el).height") == "2px", f"w={bar_w:.1f}")
+    player = page.locator(".music-player")
+    check("播放中行高亮与固定播放栏", play_row.count() == 1
+          and play_row.get_attribute("aria-current") == "true"
+          and "卡点鼓点" in player.locator(".music-name").inner_text())
+    seek = player.locator(".music-seek")
+    check("试听进度随播放更新", float(seek.input_value()) > 0)
+    player.locator(".music-play").click()
+    seek.click()
+    pg.wait_for_timeout(250)
+    check("暂停后可拖动至曲目中间", 14 < float(seek.input_value()) < 16)
+    player.locator(".music-play").click()
+    pg.wait_for_timeout(500)
+    check("继续试听时保留进度", float(seek.input_value()) > 15)
+    first.locator(".music-star").click()
+    pg.locator(".side-scroll .side-item", has_text="我的收藏").click()
+    pg.wait_for_timeout(500)
+    check("按收藏筛选时保持试听", rows.count() == 1 and play_row.count() == 1
+          and float(seek.input_value()) > 15)
+    player.locator(".music-use").click()
+    check("设为全局配乐", player.locator(".music-use.on").count() == 1)
+    first.locator(".music-star").click()
+    pg.locator(".side-scroll .side-item", has_text="全部音乐").click()
+    pg.wait_for_timeout(500)
     shot(pg, "1366-light-music-playing.png")
     page.locator(".music-row", has_text="舒缓钢琴").first.locator(".music-play").click()
     pg.wait_for_timeout(600)
@@ -506,12 +507,12 @@ def run_music_1366_light(browser) -> None:
           and pg.locator(".tag-pick .chip").count() >= 3
           and pg.locator(".tag-add input").count() == 1)
     shot(pg, "1366-light-music-tags.png")
-    before = page.locator(".music-row", has_text="舒缓钢琴").first.locator(".badge").count()
+    before = page.locator(".music-row", has_text="舒缓钢琴").first.locator(".music-tags").inner_text()
     pg.locator(".tag-pick .chip", has_text="卡点").first.click()
     pg.get_by_role("button", name="保存", exact=True).click()
     pg.wait_for_timeout(1200)
-    after = page.locator(".music-row", has_text="舒缓钢琴").first.locator(".badge").count()
-    check("标签保存生效（徽标数量变化）", after > before, f"{before} → {after}")
+    after = page.locator(".music-row", has_text="舒缓钢琴").first.locator(".music-tags").inner_text()
+    check("标签保存生效", "卡点" in after and "卡点" not in before, f"{before} → {after}")
     page.locator(".music-row", has_text="舒缓钢琴").first.locator(".music-more").click()
     pg.wait_for_timeout(250)
     pg.locator(".music-row-pop button", has_text="编辑标签").click()
@@ -521,7 +522,8 @@ def run_music_1366_light(browser) -> None:
     pg.wait_for_timeout(1000)
 
     # 标签下拉筛选
-    page.locator(".music-menu-wrap > .btn").nth(0).click()
+    page.locator(".panel-toggle").click()
+    page.locator("button[title=按标签筛选]").click()
     pg.wait_for_timeout(250)
     check("页头标签下拉打开", pg.locator(".music-drop").count() == 1)
     pg.locator(".music-drop button", has_text="轻快").first.click()
@@ -529,20 +531,21 @@ def run_music_1366_light(browser) -> None:
     check("标签筛选命中 1 首（v4.72 起纸面无「筛选结果」小字，只认行数）",
           page.locator(".music-row").count() == 1
           and page.locator(".content-sub").count() == 0)
+    page.locator(".panel-toggle").click()
     shot(pg, "1366-light-music-filter.png")
     pg.locator(".side-scroll .side-item", has_text="全部音乐").first.click()
     pg.wait_for_timeout(900)
     check("侧栏全部音乐清除筛选", page.locator(".music-row").count() == 3)
 
     # 排序下拉：按名称 / 时长
-    page.locator(".music-menu-wrap > .btn").nth(1).click()
+    page.locator("button[title=排序方式]").click()
     pg.wait_for_timeout(250)
     pg.locator(".music-drop button", has_text="时长").click()
     pg.wait_for_timeout(900)
     names = [x.strip() for x in page.locator(".music-row .music-name").all_inner_texts()]
     check("按时长排序（升序：4s → 10s → 30s）",
           names == ["轻快节奏", "舒缓钢琴", "卡点鼓点"], "/".join(names))
-    pg.locator(".music-menu-wrap > .btn").nth(1).click()
+    page.locator("button[title=排序方式]").click()
     pg.wait_for_timeout(250)
     pg.locator(".music-drop button", has_text="最近添加").click()
     pg.wait_for_timeout(800)
@@ -584,7 +587,7 @@ def run_music_upload(browser) -> None:
     page = pg.locator(".page[data-page='music']")
     check("上传前 3 首", page.locator(".music-row").count() == 3)
 
-    page.get_by_role("button", name="上传音乐").click()
+    page.get_by_role("button", name="导入音乐").click()
     pg.wait_for_timeout(450)
     check("上传弹窗：拖拽区 + 文件多选 + 支持格式说明",
           pg.locator("#music-upload-title").count() == 1
@@ -593,25 +596,25 @@ def run_music_upload(browser) -> None:
           and pg.locator("input.music-file-input").get_attribute("multiple") is not None)
     pg.set_input_files("input.music-file-input", [str(AUDIO / UPLOAD_TRACK[0])])
     pg.wait_for_timeout(300)
-    check("选中文件后出现逐项行（等待上传）",
+    check("选中文件后出现逐项行（等待导入）",
           pg.locator(".music-up-row").count() == 1
-          and "等待上传" in pg.locator(".music-up-row").inner_text())
-    pg.get_by_role("button", name="开始上传").click()
+          and "等待导入" in pg.locator(".music-up-row").inner_text())
+    pg.get_by_role("button", name="开始导入").click()
     pg.wait_for_timeout(3500)
     check("上传成功：弹窗关闭（列表已刷新）", pg.locator("#music-upload-title").count() == 0)
     check("列表自动刷新为 4 首", page.locator(".music-row").count() == 4)
     _t = notice_text(pg)
-    check("上传回执中文", "已上传" in _t, _t)
+    check("上传回执中文", "已导入" in _t, _t)
 
     # 失败原因：不支持的扩展名即时中文提示
-    page.get_by_role("button", name="上传音乐").click()
+    page.get_by_role("button", name="导入音乐").click()
     pg.wait_for_timeout(400)
     pg.set_input_files("input.music-file-input", [str(AUDIO / "坏文件.txt")])
     pg.wait_for_timeout(300)
     check("上传失败项显示中文原因",
           ".txt" in pg.locator(".music-up-row").inner_text()
           and "只支持" in pg.locator(".music-up-row").inner_text()
-          and pg.get_by_role("button", name="开始上传").is_disabled())
+          and pg.get_by_role("button", name="开始导入").is_disabled())
     shot(pg, "1366-light-music-upload-error.png")
     pg.get_by_role("button", name="取消").click()
     pg.wait_for_timeout(400)
@@ -655,10 +658,10 @@ def run_music_states(browser) -> None:
           and "还没有音乐" in empty.inner_text()
           and "MP3" in empty.inner_text()
           and empty.locator("svg").count() == 1
-          and empty.get_by_role("button", name="上传音乐").count() == 1)
-    check("空态侧栏统计为 0 · 总长 0:00", "0 首曲目" in pg.locator(".side-head .meta").inner_text())
+          and empty.get_by_role("button", name="导入音乐").count() == 1)
+    check("空态侧栏统计为 0 · 总长 0:00", [x.strip() for x in pg.locator(".stats-box .cell b").all_inner_texts()] == ["0","0:00","0"])
     shot(pg, "1366-light-music-empty.png")
-    empty.get_by_role("button", name="上传音乐").click()
+    empty.get_by_role("button", name="导入音乐").click()
     pg.wait_for_timeout(400)
     check("空态唯一出口可上传", pg.locator("#music-upload-title").count() == 1)
     ctx.close()
@@ -947,9 +950,9 @@ def run_bgm_1366_light(browser) -> None:
     pg.locator(".pd-start").click()
     pg.wait_for_timeout(3200)
     _t = notice_text(pg)
-    # 任务可能很快出完：回执可能先后是「任务 X 已开始」或「出片完成」，两者都算成功
-    check("真实创建任务成功（回执 任务已开始 / 出片完成）",
-          ("已开始" in _t) or ("出片完成" in _t), _t)
+    # 任务可能很快出完：回执可能先后是「任务 X 已提交」或「出片完成」，两者都算成功
+    check("真实创建任务成功（回执 任务已提交 / 出片完成）",
+          ("已提交" in _t) or ("出片完成" in _t), _t)
     check("抽屉提交后关闭", pg.locator(".pack-drawer").count() == 0)
     body = posted["bodies"][-1] if posted["bodies"] else {}
     music = body.get("music") or {}
@@ -995,8 +998,9 @@ def run_bgm_1366_light(browser) -> None:
 
     # 未启用 BGM：payload 传 {}（前端用假响应拦截，不再真建任务）
     posted["mode"] = "fake"
+    page.locator(".content-head button", has_text="创建任务").click()
     select_seed_fw(pg, 1)
-    page.locator(".content-head").click(position={"x": 6, "y": 6})
+    page.locator(".task-next").focus()
     pg.keyboard.press("Control+Enter")
     pg.wait_for_timeout(1200)
     last = posted["bodies"][-1] if posted["bodies"] else {}

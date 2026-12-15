@@ -236,13 +236,20 @@ def run_api_checks(client: httpx.Client, lib: Path, audio: dict[str, Path]) -> N
     item_a = next(i for i in items if i["id"] == mid_a)
     check("item_fields", set(item_a.keys()),
           {"id", "name", "path", "duration", "size_bytes", "sample_rate", "channels",
-           "created_at", "exists", "tags"})
+           "created_at", "exists", "tags", "favorite"})
     check("item_name", item_a["name"], "歌曲甲")
     check("item_created_at", bool(item_a["created_at"]), True, str(item_a["created_at"]))
     check("item_tags_initial_empty", item_a["tags"], [])
     check("item_path_in_music_dir", item_a["path"].startswith("music/"), True, item_a["path"])
     check("item_file_on_disk", (lib / item_a["path"]).is_file(), True)
     check("item_exists", item_a["exists"], True)
+    check("music_favorite_initial", item_a["favorite"], False)
+    _data(client.patch(f"/api/music/{mid_a}", json={"favorite": True}))
+    check("music_favorite_persisted", _data(client.get(f"/api/music/{mid_a}"))["favorite"], True)
+    preview = _data(client.get(f"/api/music/{mid_a}/preview"))
+    check("music_preview_wave", len(preview["wave"]), 48)
+    check("music_preview_range", all(0 <= v <= 100 for v in preview["wave"]), True)
+    check("music_preview_no_metadata", (preview["cover"], preview["bpm"]), (None, None))
     check("item_duration", 0.5 < float(item_a["duration"] or 0) < 10, True,
           f'{item_a["duration"]}s')
     check("item_size_bytes", item_a["size_bytes"], len(data_a))
@@ -268,6 +275,15 @@ def run_api_checks(client: httpx.Client, lib: Path, audio: dict[str, Path]) -> N
     print("[标签] 打标签 / 改标签 / 按标签筛选")
     t1 = _data(client.post("/api/tags", json={"name": "轻快", "color": "#16a34a", "scope": "music"}))["id"]
     t2 = _data(client.post("/api/tags", json={"name": "舒缓", "color": "#3b82f6", "scope": "music"}))["id"]
+    bulk = {"music_ids": [mid_a, mid_b], "tag_ids": [t1, t2]}
+    check("batch_tags_add", _data(client.post("/api/music/batch/tags", json=bulk))["changed"], 4)
+    check("batch_tags_add_idempotent", _data(client.post("/api/music/batch/tags", json=bulk))["changed"], 0)
+    bad = {**bulk, "tag_ids": [t1, 99999], "remove": True}
+    check("batch_tags_reject", client.post("/api/music/batch/tags", json=bad).status_code, 400)
+    remove = {**bulk, "tag_ids": [t1], "remove": True}
+    check("batch_tags_remove", _data(client.post("/api/music/batch/tags", json=remove))["changed"], 2)
+    check("batch_tags_preserve", [t["id"] for t in _data(client.get(f"/api/music/{mid_a}"))["tags"]], [t2])
+    _data(client.post("/api/music/batch/tags", json={**bulk, "remove": True}))
     d = _data(client.patch(f"/api/music/{mid_a}", json={"tag_ids": [t1]}))
     check("patch_tag_one", [t["id"] for t in d["tags"]], [t1])
     check("patch_tag_name_color", (d["tags"][0]["name"], d["tags"][0]["color"]),
@@ -376,6 +392,8 @@ def run_api_checks(client: httpx.Client, lib: Path, audio: dict[str, Path]) -> N
     finally:
         con.close()
     check("delete_no_orphan_music_tags", orphan, 0)
+    with sqlite3.connect(lib / "library.db") as conn:
+        check("delete_no_orphan_favorites", conn.execute("SELECT COUNT(*) FROM music_favorites").fetchone()[0], 0)
     check("delete_db_rows", left, 0)
 
 

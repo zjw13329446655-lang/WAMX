@@ -562,6 +562,8 @@ def list_media(
     unfiled: bool = False,
     offset: int = 0,
     limit: int = 60,
+    favorites: bool = False,
+    sort: str = "recent",
 ) -> tuple[list[dict], int]:
     where, params = [], []
     if folder_id is not None:
@@ -581,14 +583,26 @@ def list_media(
     if tag_id is not None:
         where.append("m.id IN (SELECT media_id FROM media_tags WHERE tag_id = ?)")
         params.append(tag_id)
+    if favorites:
+        where.append("m.rating = 5")
     if q:
-        where.append("m.name LIKE ?")
-        params.append(f"%{q}%")
+        where.append(
+            "(m.name LIKE ? OR m.id IN (SELECT mt.media_id FROM media_tags mt "
+            "JOIN tags t ON t.id = mt.tag_id WHERE t.scope = 'media' AND t.name LIKE ?))"
+        )
+        params.extend([f"%{q}%"] * 2)
+    # 排序先于分页，使用稳定的次序处理同名、同一秒导入等情况。
+    order = {
+        "name": "m.name COLLATE NOCASE ASC",
+        "duration": "m.duration DESC",
+        "size": "m.size_bytes DESC",
+        "rating": "m.rating DESC",
+    }.get(sort, "m.created_at DESC")
     w = ("WHERE " + " AND ".join(where)) if where else ""
     total = conn.execute(f"SELECT COUNT(*) AS c FROM media m {w}", params).fetchone()["c"]
     rows = conn.execute(
         f"SELECT {', '.join('m.' + f for f in MEDIA_FIELDS)} FROM media m {w} "
-        f"ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?",
+        f"ORDER BY {order}, m.id DESC LIMIT ? OFFSET ?",
         params + [limit, offset],
     ).fetchall()
     items = [dict(r) for r in rows]

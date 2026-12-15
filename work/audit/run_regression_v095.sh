@@ -1,9 +1,9 @@
 #!/bin/bash
 # =============================================================================
-# WAMX 0.9.5 标准档全量回归 runner（默认 28 套，串行）
+# WAMX 0.9.5 标准档全量回归 runner（默认 30 套，串行）
 #
 # 用法（详见 work/audit/README.md）：
-#   bash work/audit/run_regression_v095.sh                        # 默认 28 套
+#   bash work/audit/run_regression_v095.sh                        # 默认 30 套
 #   WAMX_SUITES="verify_v467 verify_v468" bash ...               # 只跑指定的（逗号/空格分隔，可带 .py）
 #   WAMX_SKIP_SUITES="verify_mac_tauri" bash ...                 # 从选择集中排除
 #   WAMX_TAGS="backend" bash ...                                 # 按标签过滤：backend | ui | mac
@@ -34,7 +34,7 @@ export WAMX_SKIP_SINGLE_INSTANCE=1
 export PYTHONUNBUFFERED=1
 
 # ---------------------------------------------------------------------------
-# 默认套件（24 套，顺序即执行顺序）
+# 默认套件（30 套，顺序即执行顺序）
 # ---------------------------------------------------------------------------
 DEFAULT_SUITES="
   verify_update_core
@@ -65,6 +65,8 @@ DEFAULT_SUITES="
   verify_p0_import
   verify_p0_task_status
   verify_p0_av
+  verify_library_ui
+  verify_production_ui
 "
 
 # ---------------------------------------------------------------------------
@@ -85,7 +87,7 @@ tags_of() {
       verify_v463_s3_ui | verify_v463_s4s5_ui | verify_v463_s8_ui | \
       verify_v465 | verify_v466 | verify_v467 | verify_v468 | verify_v469 | verify_v470 | \
       verify_v472 | verify_v474 | verify_v475 | verify_v476 | verify_v477 | \
-      verify_p0_task_status | \
+      verify_library_ui | verify_production_ui | verify_p0_task_status | \
       verify_v479 | verify_v480 | verify_v482 | verify_v483 | \
       verify_b_ui | verify_c1_ui | verify_c2_ui | verify_c3_ui)
       echo "ui" ;;

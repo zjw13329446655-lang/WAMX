@@ -1,14 +1,14 @@
 """v4.79 · 原生透明窗口（系统材质透桌面 + 内置品牌浅底降级）· 验收脚本。
 
 背景：v4.72 Phase A 只落了「内容纸玻璃」CSS，真桌面透显（窗口层）一直挂起；v4.79 让
-Tauri 壳（Win11 Mica / Win10 Acrylic / macOS Vibrancy）真正透明、页面根透明 + 40% 柔化层，
+Tauri 壳（Win11 Mica / Win10 Acrylic / macOS Vibrancy）真正透明、页面根透明并叠加柔化层，
 材质不可用时降级为「内置品牌浅底」（产品 2026-12-12 拍板）。见 DESIGN v4.78 / tokens v9.2。
 
 覆盖：
 1) URL 参数 → 属性：?shell=tauri|pywebview 落 data-shell；?glass=native|brand 落 data-glass；
    无参数（浏览器形态）两者都不落，页面仍 --bg-0 实底；
 2) native：html/body/.app-shell/.main-col 背景透明（alpha 0），.glass-wash 显示且浅色
-   rgba(245,245,247,.40) / 深色 rgba(10,10,14,.45)；内容纸/筛选栏/浮片玻璃口径不变（v4.72/v4.74）；
+   浅色 22%、深色 30%（v4.83 起），内容纸仍为 80%。
 3) brand：页面根铺 --glass-brand-base（近无彩浅渐变），.glass-wash 不显示，app-shell 透明，
    玻璃仍叠在浅底上；brand 浅底 × --text-2 对比度 ≥ 4.5；
 4) 轨（.rail）在两种形态下都保持黑面（背景 alpha=1，不因桌面透显掉成中灰）；
@@ -199,9 +199,9 @@ def page_state(pg) -> dict:
 def open_modal(pg) -> bool:
     """打开素材详情弹窗（.modal-box 不透明断言用）。"""
     try:
-        pg.locator('.page[data-page="lib"] .card').first.click()
-        pg.wait_for_timeout(500)
-        return pg.locator('.modal-box').count() > 0
+        pg.locator('.page[data-page="lib"] .card').first.dblclick()
+        pg.locator('.review .review-box').wait_for(state="visible", timeout=5000)
+        return True
     except Exception:
         return False
 
@@ -324,7 +324,7 @@ def test_opaque_overlays(browser) -> None:
     check("素材详情弹窗可打开", opened)
     if opened:
         box = pg.evaluate("""() => {
-          const el = document.querySelector('.modal-box'); const s = getComputedStyle(el);
+          const el = document.querySelector('.review-box'); const s = getComputedStyle(el);
           return { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || '' };
         }""")
         check("弹窗卡片不透明（alpha=1）", parse_color(box["bg"])[3] == 1, box["bg"])
@@ -334,7 +334,9 @@ def test_opaque_overlays(browser) -> None:
     # 任务页 C 全屏抽屉（输出与包装）
     pg.locator('.rail [aria-label="任务后台"]').click(); pg.wait_for_timeout(800)
     try:
-        pg.locator("text=下一步：输出与包装").first.click(); pg.wait_for_timeout(700)
+        pg.locator(".task-footer .task-next").click()
+        pg.locator(".pack-drawer").wait_for(state="visible", timeout=5000)
+        pg.wait_for_timeout(400)
         drawer = pg.evaluate("""() => {
           const el = document.querySelector('.pack-drawer');
           if (!el) return null; const s = getComputedStyle(el);

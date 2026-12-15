@@ -191,8 +191,8 @@ def check_focus_states(pg, tag: str, theme: str) -> None:
     check(f"{tag} 页头搜索框：聚焦后 outline = none", after is not None and after["outline"] == "none",
           after and after["outline"])
     check(f"{tag} 页头搜索框：聚焦后边框 = --text-2",
-          after is not None and parse_color(after["border"])[:3] == (110, 110, 115) if theme == "light"
-          else after is not None and parse_color(after["border"])[:3] == (161, 161, 166),
+          after is not None and parse_color(after["border"])[:3] == (93, 97, 105) if theme == "light"
+          else after is not None and parse_color(after["border"])[:3] == (177, 181, 188),
           after and after["border"])
     check(f"{tag} 页头搜索框：聚焦后 3px 淡墨外扩 + 保留浮片阴影/内高光",
           after is not None and "0px 0px 0px 3px" in after["shadow"] and "inset" in after["shadow"],
@@ -229,7 +229,7 @@ def check_focus_states(pg, tag: str, theme: str) -> None:
 def check_modal_search(pg, tag: str, theme: str) -> None:
     pg.locator(".rail [aria-label='框架库']").click()
     pg.wait_for_timeout(700)
-    add = pg.locator(".page[data-page='fw'] .content-head .btn-primary")
+    add = pg.locator(".page[data-page='fw'] .content-head button", has_text="添加候选")
     if add.count() == 0:
         check(f"{tag} 弹窗搜索框：找不到「添加候选」入口", False)
         return
@@ -260,8 +260,8 @@ def check_modal_search(pg, tag: str, theme: str) -> None:
       return { border: s.borderTopColor, outline: s.outlineStyle, shadow: s.boxShadow }; }""")
     check(f"{tag} 弹窗搜索框：聚焦后 outline = none", after["outline"] == "none", after["outline"])
     check(f"{tag} 弹窗搜索框：聚焦后边框 = --text-2",
-          (theme == "light" and parse_color(after["border"])[:3] == (110, 110, 115)) or
-          (theme == "dark" and parse_color(after["border"])[:3] == (161, 161, 166)),
+          (theme == "light" and parse_color(after["border"])[:3] == (93, 97, 105)) or
+          (theme == "dark" and parse_color(after["border"])[:3] == (177, 181, 188)),
           after["border"])
     check(f"{tag} 弹窗搜索框：聚焦后 3px 淡墨外扩",
           "0px 0px 0px 3px" in after["shadow"], after["shadow"])

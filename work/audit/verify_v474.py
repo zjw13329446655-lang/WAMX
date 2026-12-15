@@ -164,8 +164,9 @@ def head_styles(pg, key: str) -> dict:
       if (!page) return null;
       const head = page.querySelector('.content-head');
       const pick = (sel) => head.querySelector(sel);
-      const chip = pick('.search-wrap, .seg, .head-line, .auto-rule, .collapsed-title, .btn:not(.btn-primary)');
-      const primary = pick('.btn-primary');
+      const chip = pick('.search-wrap, .auto-rule, .btn:not(.btn-primary)');
+      // v4.87 素材导入是分体按钮，任务主操作在预检下方。
+      const primary = pick('.lib-import, .btn-primary') || page.querySelector('.task-footer .btn-primary');
       const read = (el) => {
         if (!el) return null;
         const s = getComputedStyle(el);

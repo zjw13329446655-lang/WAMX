@@ -8,6 +8,7 @@ const PLACEHOLDER = "data:image/svg+xml;utf8," + encodeURIComponent(
 const { createApp } = Vue;
 
 const app = createApp({
+  mixins: [libraryWorkspace],
   data() {
     return {
       nav: "lib",
@@ -15,7 +16,7 @@ const app = createApp({
       dockMode: (() => { try { return localStorage.getItem("wamx-nav") === "dock"; } catch (e) { return false; } })(),
       moreOpen: false, dockHoverIdx: -1, dockTip: "", dockTipX: 0,
       sideLitTimer: null, sideIndTimer: null,
-      taskStarting: false, lightIds: [], cardObs: null, _lastCard: null, _shared: null, _segObs: null,
+      taskStarting: false, lightIds: [], cardObs: null, _shared: null, _segObs: null,
       scanJob: { running: false, id: "", total: 0, done: 0, written: 0, added: 0, updated: 0,
                  skipped: 0, current: "", errors: [], canceled: false, ok: true, error: "" },
       scanPollT: null,
@@ -23,7 +24,7 @@ const app = createApp({
       taskDoneNow: null, _taskStatusMap: null, _doneT: null, _tabIndT: null, _tabLitT: null,
       // v4.30 侧栏黑卡状态机（紧凑 / 展开 / 回执）
       bcReceipt: null, _bcReceiptT: null, _bcAnim: null, _bcLastNav: "", _bcRunSince: {}, _bcSkipAnimUntil: 0,
-      selectMode: false, selectedIds: [], renamingId: null, renameValue: '', batchTagOpen: false, batchTagSel: [], batchTagNew: '', detailRename: false, detailRenameValue: '', _detailCache: {},
+      selectMode: false, selectedIds: [], renamingId: null, renameValue: '', batchTagOpen: false, batchTagSel: [], batchTagNew: '', detailRename: false, detailRenameValue: '',
       runningCount: 0,
       folders: [], tags: [], items: [], total: 0,
       page: 0, pageSize: 60,
@@ -39,17 +40,15 @@ const app = createApp({
       license: {
         ready: false, status: "", endsAt: 0, reason: "", detail: "", meta: null,
         gate: false, overlay: false, trial: null, activatedSeats: 0, activating: false,
+        preview: false, offlineEndText: "",
       },
-      /* v0.9.4 强制更新：检测到 mandatory 更新时锁屏（{version,current,notes,url}；null=不锁） */
-      updateGate: null,
-      /* v0.9.5 追加：应用内自更新流程（idle/downloading/verifying/installing/failed） */
+      /* 主动检查、可选与强制更新使用同一个面板。 */
       upd: {
+        open: false, available: false, mandatory: false, platform: "", linkError: "",
         state: "idle", title: "", percent: 0, downloaded: 0, total: 0, speed: 0,
         error: "", version: "", current: "", notes: "", url: "", path: "",
         canSelf: false, ctaText: "", metaText: "", pollTimer: null, applying: false,
       },
-      /* v0.9.5 追加：可选更新浮层（非强制；null=不显示） */
-      updOptional: null,
       /* v0.9.5 W1：首次启动引导（仅桌面客户端首次显示，localStorage 记忆） */
       onboard: { open: false },
       detail: null,
@@ -60,6 +59,7 @@ const app = createApp({
       confirmResolve: null,
       // 框架库（M2b）
       fwList: [], fwCurrentId: null, fwDetail: null, fwSlotId: null,
+      fwMatrixOpen: true, fwSuggestionIndex: 0, fwCheckTarget: null, fwAssigning: false,
       fwCandSel: [], fwTab: "", fwTabQuiet: false, fwDragOverId: null, fwDragSlotId: null,
       picker: { open: false, items: [], selected: [], q: "", ratio: "", kind: "clip", tag: null },
       taskVary: { speed: false, mirror: false, zoom: false, color: false },
@@ -85,6 +85,8 @@ const app = createApp({
       // v4.63 S4 音乐库（列表 / 标签筛选 / 试听 / 上传 / 改名 / 删除）
       musicList: [], musicAll: [], musicCache: {}, musicLoading: false, musicError: "",
       musicQ: "", musicTag: null, musicSort: "recent", musicView: "list",
+      musicFavoriteOnly: false, musicFavoriteBusy: false, musicPreviews: {}, libTrackId: null,
+      audioPaused: true, audioSeekTo: null, musicLoadSequence: 0, musicBatchRemove: false,
       musicTotal: 0, musicAllDuration: 0,
       musicTagMenuOpen: false, musicSortMenuOpen: false,
       musicRowMenu: { open: false, id: null, name: "", x: 0, y: 0 },
@@ -117,7 +119,8 @@ const app = createApp({
       resSelMode: false, resSelected: [], resBusy: false,
       resRenameDlg: { open: false, prefix: "", find: "", replace: "", preview: "", busy: false, err: "" },
       _resRenameT: null,
-      taskList: [], taskSel: null, taskTab: "q", taskResults: [],
+      taskList: [], taskSel: null, taskTab: "create", taskResults: [],
+      taskRequestedFw: null, taskResultsRequest: 0, taskResultsBusy: false,
       taskLogItem: null,
       taskStatusFilter: "all",
       taskPreviewItem: null, taskPreviewSegOn: -1,
@@ -140,6 +143,26 @@ const app = createApp({
   },
   computed: {
     /* v0.9.2 Margin 授权：试用到期时间（本地时区）与胶囊可读文案 */
+    licenseLabel() {
+      if (this.license.preview) return "开发预览";
+      return this.license.status === "licensed" ? "已激活" : "激活";
+    },
+    updateLocked() {
+      return this.upd.mandatory || ["preparing", "downloading", "verifying", "installing"].includes(this.upd.state);
+    },
+    updateAvailableTitle() {
+      return this.upd.mandatory ? "WAMX 需要更新" : "WAMX " + this.upd.version + " 可用";
+    },
+    updateSubtitle() {
+      const u = this.upd;
+      return [u.current && "当前版本 " + u.current, u.mandatory && "最新版本 " + u.version, u.platform].filter(Boolean).join(" · ");
+    },
+    updateMethod() {
+      if (this.upd.canSelf && this.upd.state !== "manual") return "下载完成后会自动安装并重启，素材库与成片不受影响。";
+      return this.upd.platform.startsWith("macOS")
+        ? "请下载 Mac 安装包，退出 WAMX 后打开 DMG 安装。"
+        : "请下载安装包，退出 WAMX 后完成安装，再重新启动应用。";
+    },
     licenseEndText() {
       return this.license.endsAt && window.WAMX_License
         ? window.WAMX_License.formatEndTime(this.license.endsAt) : "";
@@ -167,6 +190,53 @@ const app = createApp({
       if (!slot) return [];
       return slot.candidates.filter(c => (c.letter || "") === this.fwTab);
     },
+    // 分组矩阵：未分配仅作补选来源，空组不代表整个框架不可用。
+    fwMatrix() {
+      const slots = this.fwDetail ? this.fwDetail.slots : [];
+      const groups = [...this.fwGroups.slice(1), this.fwGroups[0]];
+      return slots.map(slot => ({
+        slot, cells: groups.map(g => {
+          const items = slot.candidates.filter(c => (c.letter || "") === g.key);
+          const valid = items.filter(c => c.available);
+          return { ...g, count: items.length, usable: valid.length, thumbs: valid.slice(0, 2) };
+        })
+      }));
+    },
+    fwHoles() {
+      const groups = new Set();
+      const holes = [];
+      for (const row of this.fwMatrix) {
+        for (const cell of row.cells) if (cell.key && cell.usable) groups.add(cell.key);
+      }
+      if (!groups.size) groups.add("a");
+      for (const row of this.fwMatrix) {
+        for (const c of row.cells) {
+          if (!c.usable && groups.has(c.key)) holes.push({ slot: row.slot, key: c.key });
+        }
+      }
+      return holes;
+    },
+    fwTarget() {
+      const t = this.fwCheckTarget;
+      return t && t.fid === this.fwCurrentId && t.sid === this.fwSlotId ? t : null;
+    },
+    fwNeedsGroup() {
+      if (!this.fwSlot || !this.fwTab) return false;
+      const t = this.fwTarget;
+      return !this.fwGroupCands.some(c => c.available && (!t || !t.strict || t.ratio === c.ratio));
+    },
+    fwSuggestions() {
+      const t = this.fwTarget;
+      if (!this.fwNeedsGroup) return [];
+      const items = this.fwSlot.candidates.filter(c => !c.letter && c.available);
+      if (!t) return items;
+      const same = items.filter(c => c.ratio === t.ratio);
+      return t.strict || same.length ? same : items;
+    },
+    fwSuggestion() {
+      const items = this.fwSuggestions;
+      return items.length ? items[this.fwSuggestionIndex % items.length] : null;
+    },
     fwRuleDesc() {
       const s = this.fwSlot;
       if (!s || !s.auto_rule) return "";
@@ -178,10 +248,58 @@ const app = createApp({
       } catch (e) { return ""; }
     },
     taskSum() {
-      return this.taskFws.filter(f => f.checked).reduce((n, f) => n + (f.count || 0), 0);
+      return this.musicSingleItems.reduce((n, f) => n + f.count, 0);
+    },
+    taskSelectionKey() {
+      return this.musicSingleItems.map(f => f.id).join(",");
+    },
+    // 对齐 tasks._pick_slot_candidate。轮换与随机按可用候选池选取，不要求 a、b、c 齐全。
+    // 同一框架、同一尺寸即使缺多个槽位也只扣一次。此处不预测解码或渲染能否成功。
+    taskCheck() {
+      const result = { issues: [], mixed: 0, ready: 0, missing: 0, busy: false, error: "" };
+      const group = this.taskSwap === "fixed" ? this.taskGroup : "";
+      for (const f of this.musicSingleItems) {
+        const fw = this._fwDetails[f.id];
+        if (!fw || fw.loading) { result.busy = true; continue; }
+        if (fw.error) { result.error = fw.error; continue; }
+        const count = f.count;
+        const reported = new Set();
+        const slots = fw.slots.map(slot => ({
+          slot, pool: slot.candidates.filter(c => c.available && ["a","b","c"].includes(c.letter)
+            && (!group || c.letter === group)),
+        }));
+        for (const ratio of this.taskRatios) {
+          let mixed = false;
+          const missing = [];
+          for (const {slot, pool} of slots) {
+            if (pool.some(c => c.ratio === ratio)) continue;
+            if (this.taskAllowMixed && pool.length) mixed = true;
+            else missing.push(slot);
+          }
+          if (!slots.length) missing.push(null);
+          if (missing.length) {
+            result.missing += count;
+            for (const slot of missing) {
+              // 跨比例开启时同一槽位补入一条素材即可，避免为每个尺寸重复列出同一入口。
+              if (reported.has(slot) && (!slot || this.taskAllowMixed)) continue;
+              reported.add(slot);
+              result.issues.push({ fid: f.id, fw: f.name, sid: slot?.id, slot: slot?.name,
+                group, ratio, strict: !this.taskAllowMixed });
+            }
+          } else {
+            result.ready += count;
+            if (mixed) result.mixed += count;
+          }
+        }
+      }
+      return result;
     },
     taskCanStart() {
-      return this.taskSum >= 1 && this.taskSum <= 100 && this.taskRatios.length > 0;
+      return this.packCount >= 1 && this.packCount <= 100 && !this.taskCheck.busy
+        && !this.taskCheck.error && this.taskCheck.ready > 0;
+    },
+    taskTitle() {
+      return { create: "创建任务", q: "任务队列", r: "已生成片" }[this.taskTab];
     },
     /* v4.58：命名模板（预设 → 模板字符串；自定义用输入框） */
     taskNameTplResolved() {
@@ -299,6 +417,23 @@ const app = createApp({
     /* ── v4.63 S4 音乐库 ── */
     musicPageMeta() {
       return this.musicAll.length + " 首曲目 · 总长 " + this.musicTotalText;
+    },
+    musicFilterTitle() {
+      if (this.musicFavoriteOnly) return "我的收藏";
+      const tag = this.musicTags.find(t => t.id === this.musicTag);
+      return tag ? tag.name : "全部音乐";
+    },
+    musicFavoriteCount() { return this.musicAll.filter(t => t.favorite).length; },
+    musicCurrent() {
+      return this.musicById(this.libTrackId) || this.musicList.find(t => t.exists) || null;
+    },
+    musicPlayerPos() {
+      return this.audioCtx === "lib" ? this.audioSeekTo ?? this.audioPos : 0;
+    },
+    musicBatchOptions() {
+      if (!this.musicBatchRemove) return this.musicTags;
+      const used = new Set(this.selectedMusicItems().flatMap(t => (t.tags || []).map(tag => tag.id)));
+      return this.musicTags.filter(t => used.has(t.id));
     },
     musicTotalText() { return this.fmtDur(this.musicAllDuration); },
     /* v4.65：音乐标签改为独立域，直接取 /api/tags?scope=music（带计数） */
@@ -458,7 +593,7 @@ const app = createApp({
       return Math.min(100, Math.round((j.done / j.total) * 100));
     },
     dialogDepth() {
-      return (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
+      return (this.destination ? 1 : 0) + (this.batchTagOpen ? 1 : 0) + (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
         (this.picker.open ? 1 : 0) + (this.ruleDlg ? 1 : 0) + (this.taskLogItem ? 1 : 0) + (this.taskPreviewItem ? 1 : 0) +
         (this.confirmDlg.open ? 1 : 0) + (this.nameDlg.open ? 1 : 0) + (this.shortcutsDlg ? 1 : 0) +
         (this.assetsDlg.open ? 1 : 0) + (this.trimDlg.open ? 1 : 0) +
@@ -470,16 +605,23 @@ const app = createApp({
     shortcutGroups() {
       return [
         { title: "全局", rows: [
+          { label: "设置", keys: [this.modKey + ","] },
+          { label: "收起或展开筛选栏", keys: [this.isMac ? "⌃⌘S" : "Ctrl+Shift+S"] },
           { label: "移动焦点", keys: ["Tab", "Shift+Tab"] },
           { label: "快捷键说明", keys: ["?"] },
           { label: "关闭 / 取消 / 退出多选", keys: ["Esc"] },
           { label: "确认 / 提交", keys: ["Enter"] },
         ] },
         { title: "素材库", rows: [
-          { label: "聚焦搜索", keys: ["/"] },
-          { label: "全选可见素材（多选）", keys: ["Ctrl/⌘", "A"] },
-          { label: "重命名当前素材", keys: ["F2"] },
-          { label: "删除选中（多选）", keys: ["Delete"] },
+          { label: "搜索素材或音乐", keys: [this.modKey + "F", "/"] },
+          { label: "导入素材", keys: [this.modKey + "I"] },
+          { label: "快速查看 / 返回", keys: ["空格"] },
+          { label: "上一条 / 下一条", keys: ["←", "→"] },
+          { label: "连续选择", keys: ["Shift", "单击"] },
+          { label: "增减选择", keys: [this.isMac ? "⌘" : "Ctrl", "单击"] },
+          { label: "全选已加载素材", keys: [this.modKey + "A"] },
+          { label: "重命名当前素材", keys: this.isMac ? ["Return", "F2"] : ["F2"] },
+          { label: "删除选中", keys: ["Delete"] },
         ] },
         { title: "框架库", rows: [
           { label: "重命名槽位", keys: ["F2"] },
@@ -487,7 +629,7 @@ const app = createApp({
           { label: "文件夹 / 标签菜单", keys: ["Shift+F10"] },
         ] },
         { title: "任务后台", rows: [
-          { label: "开始出片", keys: ["Ctrl/⌘", "Enter"] },
+          { label: "开始出片", keys: [this.modKey + "Enter"] },
         ] },
       ];
     },
@@ -498,7 +640,7 @@ const app = createApp({
     },
     /* ---- v3.0 外壳：侧栏筛选与统计（素材库 / 框架 / 任务）---- */
     libAllActive() {
-      return this.folder === null && this.tag === null && !this.kind && !this.status && !this.unfiled;
+      return !this.favorites && this.folder === null && this.tag === null && !this.kind && !this.status && !this.unfiled;
     },
     pageTitle() {
       return { lib: "素材库", fw: "框架库", music: "音乐库", task: "任务后台" }[this.nav] || "";
@@ -525,12 +667,13 @@ const app = createApp({
       };
     },
     taskStats() {
-      const s = { pending: 0, running: 0, error: 0, done: 0 };
+      const s = { pending: 0, running: 0, error: 0, partial: 0, done: 0 };
       for (const t of this.taskList) {
         if (t.status === "pending") s.pending++;
         else if (t.status === "running" || t.status === "cancelling") s.running++;
         else if (t.status === "error" || t.status === "cancelled" || t.status === "interrupted") s.error++;
         else if (t.status === "done") s.done++;
+        else if (t.status === "partial") s.partial++;
       }
       return s;
     },
@@ -549,7 +692,7 @@ const app = createApp({
         nums = [
           { v: this.musicAll.length, label: "曲目" },
           { v: this.musicTotalText, label: "总长" },
-          { v: "—", label: "引用" },
+          { v: this.musicFavoriteCount, label: "收藏" },
         ];
       } else if (nav === "lib") {
         nums = [
@@ -707,9 +850,17 @@ const app = createApp({
     fwCurrentId() { this.$nextTick(() => this.updateSideInd()); },
     fwSlotId() { this.$nextTick(() => this.updateSideInd()); },
     taskStatusFilter() { this.$nextTick(() => this.updateSideInd()); },
-    importKind() { this.$nextTick(() => this.morphImport()); },
+    musicTag() { this.$nextTick(() => this.updateSideInd()); },
+    musicFavoriteOnly() { this.$nextTick(() => this.updateSideInd()); },
+
+    taskSelectionKey() { this.ensureFwDetails(); },
     taskTab() {
-      this.$nextTick(() => this.updateTabInd());
+      this.$nextTick(() => {
+        this.updateSideInd();
+        this.updateTabInd(true);
+        if (this.$refs.taskBody) this.$refs.taskBody.scrollTop = 0;
+      });
+      if (this.taskTab !== "create") this.taskLoadResults();
       if (this.taskTab !== "r" && this.resSelMode) this.exitResSelectMode();
     },
   },
@@ -726,9 +877,11 @@ const app = createApp({
     this.initLicense();
     /* v0.9.5 W1：首次启动引导（只在桌面壳首次显示） */
     this.initOnboarding();
-    /* v0.9.4/v0.9.5 更新：update.js 检测到更新时调用（强制=锁主界面；可选=浮层） */
-    window.WAMX_ShowUpdateGate = (payload) => this.showUpdateGate(payload);
-    window.WAMX_ShowUpdateOptional = (payload) => this.showUpdateOptional(payload);
+    this.api("/api/version").then(info => {
+      if (info?.version) this.upd.current = info.version;
+      if (!this.upd.platform) this.upd.platform = window.WAMX_Update.platform(info?.platform);
+    }).catch(() => {});
+    window.WAMX_Update.schedule(() => this.checkUpdate(false));
     /* v4.34：滚动 / 缩放时行菜单不能悬空 */
     const closeFloating = () => {
       this.closeRowMenu(false);
@@ -786,61 +939,95 @@ const app = createApp({
       const u = this.upd;
       const total = u.total > 0 ? u.total : u.downloaded;
       const parts = [];
-      if (total > 0) parts.push(this.updSizeText(u.downloaded) + " / " + this.updSizeText(total));
+      if (total > 0) parts.push((this.updSizeText(u.downloaded) || "0 MB") + " / " + this.updSizeText(total));
       if (u.speed > 0) parts.push((Math.round(u.speed / 1024 / 100) / 10) + " MB/s");
       return parts.join(" · ");
     },
-    showUpdateGate(payload) {
-      const p = payload || {};
-      const canSelf = p.can_self_update === true;
-      this.updateGate = {
-        version: String(p.version || ""),
-        current: String(p.current || ""),
-        notes: String(p.notes || ""),
-        url: String(p.url || ""),
-      };
-      this.updOptional = null;
-      this.upd = Object.assign({}, this.upd, {
-        state: "idle", title: "WAMX 需要更新",
-        version: String(p.version || ""), current: String(p.current || ""),
-        notes: String(p.notes || ""), url: String(p.url || ""),
-        canSelf: canSelf, percent: 0, downloaded: 0,
-        total: Number(p.program_size || 0), speed: 0, error: "", path: "",
-        applying: false,
-      });
-      this.upd.ctaText = canSelf
-        ? ("立即更新" + (Number(p.program_size || 0) ? "（约 " + this.updSizeText(p.program_size) + "）" : ""))
-        : "去下载";
-      this.upd.metaText = "";
+    openUpdate() {
+      if (this.updateLocked || this.license.activating) return;
+      this.$refs.detailVideo?.pause();
+      this.moreOpen = false;
+      this.settingsOpen = false;
+      this.upd.open = true;
+      this.upd.title = "正在检查更新";
+      this.upd.state = "checking";
+      this.upd.error = "";
+      this.upd.linkError = "";
+      this.$nextTick(() => this.$refs.updateCard?.focus());
+      this.checkUpdate(true);
     },
-    showUpdateOptional(payload) {
-      const p = payload || {};
-      const canSelf = p.can_self_update === true;
-      this.updOptional = {
-        version: String(p.version || ""), current: String(p.current || ""),
-        notes: String(p.notes || ""), url: String(p.url || ""),
-        canSelf: canSelf, size: Number(p.program_size || 0),
-        ctaText: canSelf ? "立即更新" : "去下载",
-      };
-    },
-    acceptOptionalUpdate() {
-      const p = this.updOptional;
-      if (!p) return;
-      this.showUpdateGate({
-        version: p.version, current: p.current, notes: p.notes, url: p.url,
-        can_self_update: p.canSelf, program_size: p.size,
+    async checkUpdate(manual) {
+      const d = await window.WAMX_Update.check(manual);
+      if (!d) return; // 此前的请求已被主动刷新取代
+      const u = this.upd;
+      if (d.current) u.current = d.current;
+      if (d.platform) u.platform = window.WAMX_Update.platform(d.platform);
+      if (d.status !== "update_available") {
+        if (d.status === "up_to_date") u.available = false;
+        if (!manual || !u.open) return;
+        const titles = {
+          up_to_date: "已是最新版本", offline: "无法连接更新服务",
+          disabled: "更新检查未启用", error: "无法检查更新",
+        };
+        u.state = d.status === "up_to_date" ? "current" : d.status;
+        u.title = titles[d.status] || titles.error;
+        u.error = d.status === "offline" ? "请检查网络连接，然后重新检查更新。" : d.reason || "";
+        return;
+      }
+      Object.assign(u, {
+        available: true, state: "available", version: d.latest, notes: d.notes || "",
+        url: d.download_url, mandatory: d.mandatory === true, canSelf: d.can_self_update === true,
+        total: Number(d.program_size || 0), path: "", error: "", linkError: "",
       });
-      this.startUpdate();
+      u.title = this.updateAvailableTitle;
+      u.ctaText = u.canSelf
+        ? "立即更新" + (u.total ? "（约 " + this.updSizeText(u.total) + "）" : "")
+        : (u.mandatory ? "去下载" : "打开下载页 ↗");
+      // 仅强制更新可打断当前操作。可选更新在用户忙时保留入口标记。
+      if (u.mandatory || (!manual && d.prompt && this.license.ready && !this.license.gate && !this.license.overlay &&
+          !this.dialogDepth && !this.settingsOpen && !this.onboard.open)) {
+        this.$refs.detailVideo?.pause();
+        u.open = true;
+        this.$nextTick(() => this.$refs.updateCard?.focus());
+      }
+    },
+    closeUpdate() {
+      if (this.updateLocked) return;
+      this.upd.open = false;
+      this.$nextTick(() => this.$refs.updateEntry?.focus());
     },
     skipOptionalUpdate() {
-      const p = this.updOptional;
-      try { if (p && p.version) localStorage.setItem("wamx-update-skip", p.version); } catch (e) {}
-      this.updOptional = null;
+      window.WAMX_Update.skip(this.upd.version);
+      this.closeUpdate();
+    },
+    // 重启会停止本地服务。下载前和交给安装程序前都查询整个队列，含排队和正在取消的任务。
+    async canRestartForUpdate() {
+      let message;
+      try {
+        const summary = await this.api("/api/tasks/summary");
+        if (!Number.isInteger(summary?.running)) throw new Error();
+        if (summary.running > 0 || this.taskStarting) {
+          message = "仍有出片任务未结束。请等队列处理完毕后再更新，以免重启中断出片。";
+        } else if (this.importBusy || this.scanBusy || this.scanJob.running || this.musicUpload.busy) {
+          message = "正在导入或扫描文件，请完成后再更新。";
+        } else return true;
+      } catch {
+        message = "暂时无法确认出片队列状态，请稍后再试。";
+      }
+      Object.assign(this.upd, {
+        state: "available", applying: false, title: this.updateAvailableTitle, error: message,
+      });
+      return false;
     },
     /* 强制更新阻塞层/可选浮层：点「立即更新」；不支持自更新的平台回退「打开下载页」 */
-    startUpdate() {
+    async startUpdate() {
+      if (this.upd.state !== "available" && this.upd.state !== "failed") return;
+      this.upd.linkError = "";
       if (!this.upd.canSelf) { this.openUpdateDownload(); return; }
       this.stopUpdatePoll();
+      this.upd.state = "preparing";
+      this.upd.error = "";
+      if (!await this.canRestartForUpdate()) return;
       this.upd.state = "downloading";
       this.upd.title = "正在下载更新 v" + String(this.upd.version || "");
       this.upd.percent = 0;
@@ -849,18 +1036,24 @@ const app = createApp({
       this.upd.error = "";
       this.upd.applying = false;
       this.upd.metaText = this.updMetaText();
-      this.api("/api/update/download", { method: "POST" })
-        .then((d) => this.applyDownloadState(d || {}))
-        .catch((e) => this.updateFailed("下载启动失败：" + (e && e.message ? e.message : e)));
-      this.upd.pollTimer = setInterval(() => this.refreshUpdateStatus(), 700);
+      this.refreshUpdateStatus(true);
     },
-    refreshUpdateStatus() {
-      this.api("/api/update/download/status")
-        .then((d) => this.applyDownloadState(d || {}))
-        .catch((e) => this.updateFailed("读取下载进度失败：" + (e && e.message ? e.message : e)));
+    async refreshUpdateStatus(start = false) {
+      // 串行轮询，避免网络较慢时多个 ready 结果触发重复安装。
+      try {
+        const d = start ? await this.api("/api/update/download", {method: "POST"})
+          : await this.api("/api/update/download/status");
+        this.applyDownloadState(d || {});
+        if (!this.upd.applying && ["downloading", "verifying"].includes(this.upd.state)) {
+          this.upd.pollTimer = setTimeout(() => this.refreshUpdateStatus(), 700);
+        }
+      } catch (e) {
+        this.updateFailed((start ? "下载启动失败：" : "读取下载进度失败：") + (e.message || e));
+      }
     },
     stopUpdatePoll() {
-      if (this.upd.pollTimer) { clearInterval(this.upd.pollTimer); this.upd.pollTimer = null; }
+      clearTimeout(this.upd.pollTimer);
+      this.upd.pollTimer = null;
     },
     applyDownloadState(d) {
       const status = String(d.status || "idle");
@@ -893,15 +1086,13 @@ const app = createApp({
         this.updateFailed(String(d.error || "下载失败"));
         return;
       }
-      if (status === "cancelled") {
-        this.stopUpdatePoll();
-        this.upd.state = "idle";
-      }
+      this.updateFailed(status === "cancelled" ? "下载已取消。" : "没有获取到下载进度，请重试。");
     },
-    applyReadyUpdate(d) {
+    async applyReadyUpdate(d) {
       const invoke = this.updInvoke();
       if (!invoke) { this.updateFailed("当前环境不支持应用内更新，请使用下载页"); return; }
       this.upd.applying = true;
+      if (!await this.canRestartForUpdate()) return;
       invoke("apply_update", {
         zipPath: String((d && d.path) || this.upd.path || ""),
         version: String((d && d.version) || this.upd.version || ""),
@@ -923,33 +1114,30 @@ const app = createApp({
       this.upd.title = "更新没有完成";
       this.upd.error = String(msg || "更新失败，请重试");
     },
-    /* 兜底：打开系统浏览器下载页（原生提示框里点「去下载」走 opener） */
-    openUpdateDownload() {
-      const g = this.updateGate || {};
-      const url = String(g.url || "");
-      if (!url) return;
+    async openUpdateDownload() {
+      const u = this.upd;
       const invoke = this.updInvoke();
-      if (invoke) {
-        invoke("show_update_dialog", {
-          version: String(g.version || ""),
-          current: String(g.current || ""),
-          notes: String(g.notes || ""),
-          url: url,
-          mandatory: true,
-        }).catch(() => {});
-        return;
+      if (!invoke || !u.url) return;
+      u.linkError = "";
+      try {
+        const action = await invoke("show_update_dialog", {
+          version: u.version, current: u.current, notes: u.notes, url: u.url,
+          mandatory: u.mandatory,
+        });
+        if (action === "download" && u.state === "available") {
+          u.state = "manual";
+          u.title = "已打开下载页";
+        }
+      } catch (e) {
+        u.linkError = "无法打开下载页，请检查默认浏览器后重试。";
       }
-      try { window.open(url, "_blank", "noopener"); } catch (e) {}
-    },
-    /* 进度卡上的「改为手动下载 / 打开下载页」 */
-    openUpdateFallback() {
-      this.openUpdateDownload();
     },
     /* ── v0.9.2 Margin 授权：启动门禁 / 激活 ── */
     async initLicense() {
       const L = window.WAMX_License;
       if (!L) { this.license.ready = true; this.beginApp(); return; }
       const bridge = L.bridge();
+      this.license.preview = bridge.mode === "dev";
       let meta = null;
       try { meta = await bridge.meta(); } catch (e) {}
       this.license.meta = meta || { device_name: "", trial_days: 1, last_code: null, checks_online: false };
@@ -973,6 +1161,7 @@ const app = createApp({
         this.startTrialTimer();
         this.beginApp();
       } else if (status && status.status === "licensed") {
+        this.setEntitlement(status);
         this.license.status = "licensed";
         this.beginApp();
       } else {
@@ -994,9 +1183,13 @@ const app = createApp({
       Promise.allSettled([this.loadStats(), this.loadFolders(), this.loadTags(), this.loadMusicTags(), this.loadMedia(), this.loadOutputSettings(), this.loadAssets()])
         .finally(() => this.$nextTick(() => { if (window.WAMX_Splash) window.WAMX_Splash.appReady(); this.updateSideInd(true); this.observeNewCards(); this.updateTabInd(true); setTimeout(() => this.updateTabInd(true), 60); }));
     },
+    setEntitlement(payload) {
+      this.license.activatedSeats = Number(payload.seats) || 0;
+      this.license.offlineEndText = payload.offline_until
+        ? window.WAMX_License.formatEndTime(payload.offline_until) : "";
+    },
     onLicenseActivated(payload) {
-      const seats = payload && typeof payload.seats === "number" ? payload.seats : 0;
-      this.license.activatedSeats = seats;
+      this.setEntitlement(payload);
       this.stopTrialTimer();
       /* 激活成功页展示约 1 秒后进主界面 / 收起试用浮层（正在编辑的内容不受影响） */
       setTimeout(() => {
@@ -1026,7 +1219,8 @@ const app = createApp({
       this.license.trial = L.trialLeft(Math.floor(Date.now() / 1000), this.license.endsAt, days);
     },
     openLicenseOverlay() {
-      if (this.license.status !== "trial") return;
+      if (this.license.gate || this.license.overlay || this.upd.open) return;
+      this.$refs.detailVideo?.pause();
       /* 打开浮层：收起其它浮层，把试用状态带进同一张激活页（不另画一套） */
       this.moreOpen = false;
       this.closeRowMenu(false);
@@ -1040,6 +1234,7 @@ const app = createApp({
     closeLicenseOverlay() {
       if (this.license.activating) return;   /* 激活进行中不能关 */
       this.license.overlay = false;
+      this.$nextTick(() => this.$refs.licenseEntry?.focus());
     },
     onLicenseBusy(busy) {
       this.license.activating = !!busy;
@@ -1054,7 +1249,7 @@ const app = createApp({
         setTimeout(() => m.classList.remove("swap"), 360);
       }
       if (!this.sideOpen) {
-        const t = this.dockMode ? this.$refs.sideToggleDock : this.$refs.sideToggle;
+        const t = this.$refs.mainCol?.querySelector('.page[data-page="' + this.nav + '"] .panel-toggle');
         if (t) t.focus();
       } else {
         this.updateSideInd(true);
@@ -1259,26 +1454,6 @@ const app = createApp({
       });
     },
     /* ---------- v4.15 素材库多选 / 重命名 / 批量 ---------- */
-    toggleSelectMode() {
-      this.selectMode = !this.selectMode;
-      this.selectedIds = [];
-      document.body.classList.toggle('select-mode', this.selectMode);
-    },
-    exitSelectMode() { this.selectMode = false; this.selectedIds = []; document.body.classList.remove('select-mode'); },
-    onCardClick(m, ev) {
-      if (this.selectMode) { this.toggleSelect(m, ev); return; }
-      this.openDetail(m, ev);
-    },
-    toggleSelect(m, ev) {
-      const has = this.selectedIds.includes(m.id);
-      this.selectedIds = has ? this.selectedIds.filter(id => id !== m.id) : [...this.selectedIds, m.id];
-      if (ev && ev.shiftKey) this.selectedIds = this.items.filter(x => this.selectedIds.includes(x.id)).map(x => x.id);
-    },
-    selectAllVisible() {
-      const ids = this.items.map(m => m.id);
-      this.selectedIds = this.selectedIds.length === ids.length ? [] : ids;
-    },
-    selectedItems() { return this.items.filter(m => this.selectedIds.includes(m.id)); },
     async patchMedia(id, body) { return this.api('/api/media/' + id, { method: 'PATCH', body }); },
     startRename(m) {
       this.renamingId = m.id;
@@ -1297,6 +1472,7 @@ const app = createApp({
       try {
         const d = await this.patchMedia(m.id, { name: v });
         m.name = d.name;
+        if (this.q || this.libSort === "name") this.loadMedia();
         this.showToast('已重命名为「' + v + '」（仅软件内）', 'ok');
       } catch (e) { this.showToast(this.errText(e), 'err'); }
       this.renameValue = '';
@@ -1308,18 +1484,14 @@ const app = createApp({
       const p = v.play();
       if (p && p.catch) p.catch(() => {});
     },
-    beginDetailRename() { this.detailRenameValue = this.detail.name; this.detailRename = true; },
+    beginDetailRename() { this.detailRenameValue = this.detail.name; this.detailRename = true; this.$nextTick(() => this.$refs.reviewName?.select()); },
     async commitDetailRename() {
-      if (!this.detail || !this.detailRename) return;
-      const v = this.detailRenameValue.trim();
-      if (!v || v === this.detail.name) { this.detailRename = false; return; }
-      try {
-        const d = await this.patchMedia(this.detail.id, { name: v });
-        this.detail.name = d.name;
-        const it = this.items.find(x => x.id === this.detail.id); if (it) it.name = d.name;
-        this.showToast('已重命名为「' + v + '」（仅软件内）', 'ok');
-      } catch (e) { this.showToast(this.errText(e), 'err'); }
+      const m = this.detail;
+      if (!m || !this.detailRename) return;
+      const name = this.detailRenameValue.trim();
       this.detailRename = false;
+      if (!name || name === m.name) return;
+      await this.updateReviewed(m, { name });
     },
     async batchPatch(bodyFn, okText) {
       const items = this.selectedItems();
@@ -1327,8 +1499,7 @@ const app = createApp({
       try {
         await Promise.all(items.map(m => this.patchMedia(m.id, bodyFn(m))));
         this.showToast(okText.replace('{n}', items.length));
-        await this.loadMedia();
-        this.selectedIds = [];
+        await Promise.all([this.loadMedia(), this.loadStats()]);
       } catch (e) { this.showToast(this.errText(e), 'err'); }
     },
     async openBatchRename() {
@@ -1376,26 +1547,7 @@ const app = createApp({
         }));
         this.showToast('已为 ' + items.length + ' 个素材打上标签：' + this.batchTagSel.join('、'), 'ok');
         this.batchTagOpen = false;
-        await this.loadMedia(); await this.loadStats(); this.selectedIds = [];
-      } catch (e) { this.showToast(this.errText(e), 'err'); }
-    },
-    async openBatchMove() {
-      const v = await this.askName({ title: '批量移动到文件夹', label: '输入文件夹 ID（留空为根目录）', placeholder: '文件夹 ID', okText: '移动' });
-      if (v === null) return;
-      const id = v.trim() ? parseInt(v, 10) : null;
-      await this.batchPatch(() => ({ folder_id: id }), '已移动 {n} 个素材');
-    },
-    async batchAddToSlot() {
-      const items = this.selectedItems();
-      if (!items.length) return;
-      const fw = await this.askName({ title: '加入框架候选', label: '框架 / 槽位 ID（如 3/5）', placeholder: '框架ID/槽位ID', okText: '加入' });
-      if (!fw) return;
-      const parts = fw.split('/').map(x => parseInt(x, 10));
-      if (parts.length !== 2 || parts.some(isNaN)) { this.showToast('格式应为 框架ID/槽位ID', 'err'); return; }
-      try {
-        const r = await this.api('/api/slots/' + parts[1] + '/candidates', { method: 'POST', body: { media_ids: items.map(m => m.id) } });
-        this.showToast('已加入 ' + (r.added || items.length) + ' 条候选', 'ok');
-        await this.loadMedia(); this.selectedIds = [];
+        await Promise.all([this.loadMedia(), this.loadStats(), this.loadTags()]);
       } catch (e) { this.showToast(this.errText(e), 'err'); }
     },
     async batchCopyPaths() {
@@ -1416,7 +1568,7 @@ const app = createApp({
       try {
         await Promise.all(this.selectedIds.map(id => this.api('/api/media/' + id + '?remove_file=false', { method: 'DELETE' })));
         this.showToast('已移除 ' + n + ' 个（文件保留）', 'ok');
-        await this.loadMedia(); this.selectedIds = [];
+        await Promise.all([this.loadMedia(), this.loadStats(), this.loadFolders(), this.loadTags()]);
       } catch (e) { this.showToast(this.errText(e), 'err'); }
     },
     async batchDelete() {
@@ -1434,18 +1586,12 @@ const app = createApp({
       try {
         await Promise.all(this.selectedIds.map(id => this.api('/api/media/' + id + '?remove_file=' + (r.checked ? 'true' : 'false'), { method: 'DELETE' })));
         this.showToast('已删除 ' + n + ' 个' + (r.checked ? '（含文件）' : '（仅记录）'), 'ok');
-        await this.loadMedia(); this.selectedIds = [];
+        await Promise.all([this.loadMedia(), this.loadStats(), this.loadFolders(), this.loadTags()]);
       } catch (e) { this.showToast(this.errText(e), 'err'); }
-    },
-    prefetchDetail(m) {
-      if (!m || this._detailCache[m.id]) return;
-      if (this._prefetchT) clearTimeout(this._prefetchT);
-      this._prefetchT = setTimeout(async () => {
-        try { this._detailCache[m.id] = await this.api('/api/media/' + m.id); } catch (e) {}
-      }, 200);
     },
     openSettings() { this.moreOpen = false; if (!this.settingsOpen) this.toggleSettings(); },
     onDocClick(e) {
+      if (this.libMenu && !e.target.closest(".lib-popup, .lib-import, .card-rename, .lib-footer")) this.libMenu = "";
       if (this.rowMenu.open && !(e.target.closest && e.target.closest(".row-menu-pop"))) this.closeRowMenu(false);
       if (this.musicRowMenu.open && !(e.target.closest && (e.target.closest(".music-row-pop") || e.target.closest(".music-more")))) {
         this.closeMusicRowMenu(false);
@@ -1581,7 +1727,7 @@ const app = createApp({
       const r = e.currentTarget.getBoundingClientRect();
       const after = e.clientY > r.top + r.height / 2;
       if (!this.dragOverRow || this.dragOverRow.id !== item.id || this.dragOverRow.after !== after) {
-        this.dragOverRow = { type, id: item.id, after };
+        this.dragOverRow = { type, id: item.id, scope: oscope, after };
       }
     },
     onRowDragLeave(e, type, item, scope) {
@@ -1680,15 +1826,23 @@ const app = createApp({
       try { this.musicTags = await this.api("/api/tags?scope=music"); }
       catch (e) { console.warn("加载音乐标签失败", e); this.musicTags = []; }
     },
-    async loadMedia(append) {
+    async loadMedia(append = false) {
+      append = append === true;
+      // 后台导入/扫描完成时，保留正在浏览的胶片和当前页，退出审片后再刷新。
+      if (!append && this.detail) { this.refreshOnClose = true; return; }
       if (append) {
         if (this.loading || this.loadingMore || this.noMore) return;
         this.loadingMore = true;
       } else {
         this.loading = true; this.loadError = "";
+        this.libMenu = "";
+        this.exitSelectMode();
       }
+      const request = ++this.libRequest;
       try {
         const params = new URLSearchParams();
+        if (this.favorites) params.set("favorites", "true");
+        params.set("sort", this.libSort);
         if (this.folder != null) params.set("folder", this.folder);
         if (this.unfiled) params.set("unfiled", "1");
         if (this.tag != null) params.set("tag", this.tag);
@@ -1698,11 +1852,13 @@ const app = createApp({
         params.set("offset", append ? this.items.length : 0);
         params.set("limit", this.pageSize);
         const d = await this.api("/api/media?" + params.toString());
+        if (request !== this.libRequest) return;
         this.items = append ? this.items.concat(d.items) : d.items;
         this.total = d.total;
         this.noMore = this.items.length >= d.total;
         this.markEnter(d.items, append);
       } catch (e) {
+        if (request !== this.libRequest) return;
         if (append) {
           this.showToast(this.errText(e, "加载更多素材失败，请重试。"), "err");
         } else {
@@ -1713,12 +1869,14 @@ const app = createApp({
       this.loading = false; this.loadingMore = false;
     },
     resetAndLoad() {
+      clearTimeout(this.searchTimer);
       this.page = 0; this.noMore = false;
       this.loadMedia();
       if (this.$refs.libBody) this.$refs.libBody.scrollTop = 0;
     },
     search() { this.resetAndLoad(); },
     onLibScroll(e) {
+      this.libMenu = "";
       if (this.loading || this.loadingMore || this.noMore) return;
       const el = e.target;
       if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) this.loadMore();
@@ -1782,24 +1940,6 @@ const app = createApp({
       const el = this.$refs.importInput;
       if (el) el.click();
     },
-    morphImport() {
-      const el = this.$refs.importBtn;
-      if (!el) return;
-      const reduce = this.reduceMotion || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      if (reduce) { el.style.width = ""; return; }
-      const oldW = el.getBoundingClientRect().width;
-      el.style.transition = "none";
-      el.style.width = oldW + "px";
-      this.$nextTick(() => {
-        const newW = el.scrollWidth;
-        requestAnimationFrame(() => {
-          el.style.transition = "";
-          el.style.width = newW + "px";
-          clearTimeout(this._importT);
-          this._importT = setTimeout(() => { el.style.width = ""; el.style.transition = ""; }, 520);
-        });
-      });
-    },
     enterDelay(id) { return this.enterDelays[id] || 0; },
 
     /* ── v4 设置：只有主题 / 减少透明 / 减少动效 ── */
@@ -1854,7 +1994,7 @@ const app = createApp({
       document.documentElement.setAttribute("data-motion", this.reduceMotion ? "reduce" : "auto");
     },
     clearFilters() {
-      this.folder = null; this.tag = null; this.kind = ""; this.status = ""; this.q = ""; this.unfiled = false;
+      this.folder = null; this.tag = null; this.kind = ""; this.status = ""; this.q = ""; this.unfiled = false; this.favorites = false;
       this.resetAndLoad();
     },
     setFolder(id) { this.unfiled = false; this.folder = this.folder === id ? null : id; this.resetAndLoad(); },
@@ -1862,7 +2002,11 @@ const app = createApp({
     setUnfiled() { this.unfiled = !this.unfiled; this.folder = null; this.resetAndLoad(); },
     setKind(k) { this.kind = this.kind === k ? "" : k; this.resetAndLoad(); },
     setStatus(s) { this.status = this.status === s ? "" : s; this.resetAndLoad(); },
-    setTaskStatus(s) { this.taskStatusFilter = s; },
+    setTaskStatus(s) {
+      this.taskTab = "q";
+      this.taskStatusFilter = s;
+      if (!this.taskFilteredList.some(t => t.id === this.taskSel?.id)) this.taskSelect(this.taskFilteredList[0] || null);
+    },
     fmtDur(s) {
       if (s == null) return "--:--";
       s = Math.round(s);
@@ -1875,71 +2019,32 @@ const app = createApp({
     },
     onImgError(e) { e.target.onerror = null; e.target.src = PLACEHOLDER; },
 
-    async openDetail(m, ev) {
-      this.stopPoll();
-      const cardEl = ev && ev.currentTarget && ev.currentTarget.classList && ev.currentTarget.classList.contains("card") ? ev.currentTarget : null;
-      this._lastCard = cardEl || null;
-      const thumbEl = cardEl && cardEl.querySelector(".thumb");
-      const imgEl = thumbEl && thumbEl.querySelector("img");
-      const src = cardEl ? { card: cardEl.getBoundingClientRect(), thumb: thumbEl && thumbEl.getBoundingClientRect(), img: imgEl && imgEl.currentSrc } : null;
-      // 乐观渲染：先用卡片数据出弹窗 + 立刻开始共享元素，详情接口后台补
-      this.detail = Object.assign({}, m);
-      this.detailRename = false;
-      // v4.21：详情打开不做共享元素（共享元素会让视频首帧闪跳），直接出弹窗 + 静音播放
-      this.$nextTick(() => this.playDetailVideo());
-      try {
-        const d = this._detailCache[m.id] || await this.api("/api/media/" + m.id);
-        this._detailCache[m.id] = d;
-        this.detail = d;
-        if (d.split_status === "processing") this.startPoll(d.id);
-      } catch (e) { this.showToast(this.errText(e), "err"); }
-    },
     removeShared() { if (this._shared) { this._shared.forEach(el => el.remove()); this._shared = null; } },
-    closeDetail() {
-      if (!this.detail) return;
-      const cardEl = this._lastCard;
-      const box = document.querySelector(".modal .modal-box");
-      const media = document.querySelector(".modal .video-box");
-      this.stopPoll();
-      this.detail = null;
-      if (!cardEl || !box || !media) return;
-      const thumbEl = cardEl.querySelector(".thumb");
-      if (!thumbEl) return;
-      const reduce = this.reduceMotion || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      const cr = cardEl.getBoundingClientRect(), tr = thumbEl.getBoundingClientRect();
-      const br = box.getBoundingClientRect(), mr = media.getBoundingClientRect();
-      const dur = reduce ? 0 : 420, ease = "cubic-bezier(.22,1,.36,1)";
-      const card = document.createElement("div"); card.className = "shared shared-card";
-      card.style.left = br.left + "px"; card.style.top = br.top + "px"; card.style.width = br.width + "px"; card.style.height = br.height + "px";
-      const thumb = document.createElement("div"); thumb.className = "shared shared-thumb";
-      thumb.style.left = mr.left + "px"; thumb.style.top = mr.top + "px"; thumb.style.width = mr.width + "px"; thumb.style.height = mr.height + "px";
-      const imgEl = thumbEl.querySelector("img"); if (imgEl) { const im = document.createElement("img"); im.src = imgEl.currentSrc; thumb.appendChild(im); }
-      document.body.appendChild(card); document.body.appendChild(thumb);
-      this._shared = [card, thumb];
-      card.animate([
-        { left: br.left + "px", top: br.top + "px", width: br.width + "px", height: br.height + "px", borderRadius: "24px", opacity: 0 },
-        { left: cr.left + "px", top: cr.top + "px", width: cr.width + "px", height: cr.height + "px", borderRadius: "20px", opacity: 1 }
-      ], { duration: dur, easing: ease, fill: "both" });
-      thumb.animate([
-        { left: mr.left + "px", top: mr.top + "px", width: mr.width + "px", height: mr.height + "px", borderRadius: "0", opacity: 1 },
-        { left: tr.left + "px", top: tr.top + "px", width: tr.width + "px", height: tr.height + "px", borderRadius: "20px 20px 0 0", opacity: 1 }
-      ], { duration: dur, easing: ease, fill: "both" });
-      setTimeout(() => this.removeShared(), dur + 40);
-    },
     startPoll(id) {
       this.stopPoll();
       this.pollTimer = setTimeout(async () => {
         try {
-          this.detail = await this.api("/api/media/" + id);
+          const fresh = await this.api("/api/media/" + id);
+          if (this.detail?.id !== id) return;
+          this.detail.split_status = fresh.split_status;
+          this.detail.status = fresh.status;
           if (this.detail.split_status === "processing") this.startPoll(id);
-          else { this.loadMedia(); this.loadStats(); this.showToast("拆条完成", "ok"); }
+          else { this.refreshOnClose = true; this.loadStats(); this.showToast(fresh.split_status === "done" ? "拆条完成" : "拆条失败", fresh.split_status === "done" ? "ok" : "err"); }
         } catch (e) { this.stopPoll(); }
       }, 1500);
     },
     stopPoll() { if (this.pollTimer) { clearTimeout(this.pollTimer); this.pollTimer = null; } },
 
     async setRating(m, n, ev) {
-      try { await this.api("/api/media/" + m.id, { method: "PATCH", body: { rating: n } }); m.rating = n; }
+      try {
+        await this.patchMedia(m.id, { rating:n });
+        m.rating = n;
+        this.loadStats();
+        if (this.favorites || this.libSort === "rating") {
+          if (this.detail) this.refreshOnClose = true;
+          else this.loadMedia();
+        }
+      }
       catch (e) { this.showToast(this.errText(e), "err"); }
       if (ev && ev.target) {
         ev.target.classList.remove("star-pop");
@@ -1952,24 +2057,14 @@ const app = createApp({
       const names = (m.tags || []).map(x => x.name);
       const i = names.indexOf(t.name);
       if (i >= 0) names.splice(i, 1); else names.push(t.name);
-      try {
-        this.detail = await this.api("/api/media/" + m.id, { method: "PATCH", body: { tags: names } });
-        await this.loadTags(); this.loadMedia();
-      } catch (e) { this.showToast(this.errText(e), "err"); }
+      await this.updateReviewed(m, { tags:names });
     },
     async addTagAndSet(m, ev) {
       const name = ev.target.value.trim(); if (!name) return;
       ev.target.value = "";
       const names = (m.tags || []).map(x => x.name);
       if (!names.includes(name)) names.push(name);
-      try {
-        this.detail = await this.api("/api/media/" + m.id, { method: "PATCH", body: { tags: names } });
-        await this.loadTags(); this.loadMedia();
-      } catch (e) { this.showToast(this.errText(e), "err"); }
-    },
-    async moveFolder(m) {
-      try { await this.api("/api/media/" + m.id, { method: "PATCH", body: { folder_id: m.folder_id } }); this.loadFolders(); this.loadMedia(); }
-      catch (e) { this.showToast(this.errText(e), "err"); }
+      await this.updateReviewed(m, { tags:names });
     },
     async remove(m) {
       const ok = await this.askConfirm({
@@ -1990,7 +2085,7 @@ const app = createApp({
         });
         if (!ok) return;
       }
-      try { await this.api("/api/media/" + m.id + "/split", { method: "POST" }); m.split_status = "processing"; this.startPoll(m.id); }
+      try { await this.api("/api/media/" + m.id + "/split", { method: "POST" }); m.split_status = "processing"; if (this.detail?.id === m.id) this.startPoll(m.id); }
       catch (e) { this.showToast(this.errText(e), "err"); }
     },
     openScan() {
@@ -2302,8 +2397,8 @@ const app = createApp({
     },
     focusSearch() {
       /* 选材弹窗内 → 弹窗搜索；素材库 → 页头搜索；抽屉打开时背后页面不可用 */
-      if (this.packDrawerOpen && !this.picker.open) return false;
-      const el = this.picker.open ? this.$refs.pickerSearch : (this.nav === "lib" ? this.$refs.libSearch : null);
+      if ((this.dialogDepth || this.settingsOpen) && !this.picker.open) return false;
+      const el = this.picker.open ? this.$refs.pickerSearch : (this.nav === "lib" ? this.$refs.libSearch : this.nav === "music" ? this.$refs.musicSearch : null);
       if (!el) return false;
       el.focus();
       if (el.select) el.select();
@@ -2311,8 +2406,15 @@ const app = createApp({
     },
     onDocKeydown(e) {
       if (e.isComposing) return;             /* 中文输入法组合中不触发快捷键 */
-      if (this.license.gate || this.license.overlay) return;  /* v0.9.2 授权门禁/浮层拦截业务快捷键 */
+      if (this.upd.open) {
+        if (e.key === "Escape") { e.preventDefault(); this.closeUpdate(); }
+        if (e.key === "Tab") this.trapTab(e, this.$refs.updateCard);
+        return;
+      }
+      if (this.license.overlay && e.key === "Tab") this.trapTab(e, this.$refs.licenseModal);
+      if (this.license.gate || this.license.overlay || this.onboard.open) return;
       const editable = this.isEditableTarget(e.target);
+      if (this.libraryKey(e, editable)) { e.preventDefault(); return; }
 
       /* ?：快捷键说明（无弹窗、不在输入框） */
       if (e.key === "?" && !this.dialogDepth && !editable) {
@@ -2323,12 +2425,12 @@ const app = createApp({
         return;
       }
       /* / 或 Ctrl/⌘+K：聚焦搜索（选材弹窗内也可用） */
-      if ((e.key === "/" || ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K"))) && !editable) {
+      if ((e.key === "/" || ((e.metaKey || e.ctrlKey) && ["f","k"].includes(e.key.toLowerCase()))) && !editable) {
         if (this.focusSearch()) { e.preventDefault(); return; }
       }
       /* 任务后台：Ctrl/⌘+Enter = 开始出片（抽屉打开且没有二级弹窗时也生效） */
       const onlyDrawer = this.packDrawerOpen && this.dialogDepth === 1;
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && (!this.dialogDepth || onlyDrawer) && !editable && this.nav === "task") {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && (!this.dialogDepth || onlyDrawer) && !editable && this.nav === "task" && (this.taskTab === "create" || onlyDrawer)) {
         e.preventDefault();
         this.taskStart();
         return;
@@ -2339,10 +2441,17 @@ const app = createApp({
            危险确认不响应 Esc，也不能在它背后偷偷改状态。 */
         if (this.shortcutsDlg) { this.shortcutsDlg = false; return; }
         if (this.confirmDlg.open) return;
+        if (this.destination) { if (!this.destination.busy) this.destination = null; return; }
+        if (this.batchTagOpen) { this.batchTagOpen = false; return; }
+        if (this.libMenu) { this.libMenu = ""; return; }
         if (this.nameDlg.open) { this.nameClose(false); return; }
         if (this.musicRowMenu.open) { this.closeMusicRowMenu(); return; }
+        if (this.musicTagMenuOpen || this.musicSortMenuOpen) {
+          this.musicTagMenuOpen = this.musicSortMenuOpen = false;
+          return;
+        }
         if (this.musicUpload.open) { this.closeMusicUpload(); return; }
-        if (this.musicBatchTagOpen) { this.musicBatchTagOpen = false; return; }
+        if (this.musicBatchTagOpen) { if (!this.musicBatchTagBusy) this.musicBatchTagOpen = false; return; }
         if (this.musicTagsDlg.open) { this.musicTagsDlg.open = false; return; }
         if (this.musicTrim.open) { this.closeMusicTrim(); return; }
         if (this.musicPick.open) { this.closeMusicPick(); return; }
@@ -2362,7 +2471,7 @@ const app = createApp({
         if (this.settingsOpen) { this.closeSettings(); return; }
         if (this.resSelMode && this.nav === "task" && this.taskTab === "r") { this.exitResSelectMode(); return; }
         if (this.musicSelMode && this.nav === "music") { this.exitMusicSelMode(); return; }
-        if (this.selectMode && this.nav === "lib") { this.exitSelectMode(); return; }
+        if ((this.selectMode || this.selectedIds.length) && this.nav === "lib") { this.exitSelectMode(); return; }
         return;
       }
       if (this.dialogDepth) {
@@ -2391,14 +2500,8 @@ const app = createApp({
           e.preventDefault(); this.musicBatchDelete(); return;
         }
       }
-      /* 无弹窗：多选态快捷键 */
-      if (this.selectMode && this.nav === "lib" && !editable) {
-        if ((e.metaKey || e.ctrlKey) && (e.key === "a" || e.key === "A")) {
-          e.preventDefault(); this.selectAllVisible(); return;
-        }
-        if (e.key === "Delete" && this.selectedIds.length) {
-          e.preventDefault(); this.batchDelete(); return;
-        }
+      if (this.nav === "lib" && !editable && !this.settingsOpen && !this.libMenu && e.key === "Delete" && this.selectedIds.length) {
+        e.preventDefault(); this.batchDelete();
       }
     },
 
@@ -2434,6 +2537,7 @@ const app = createApp({
     },
     /* 列表加载：搜索 / 标签 / 排序走接口；未筛选时才刷新侧栏统计与标签计数 */
     async loadMusic() {
+      const sequence = ++this.musicLoadSequence;
       this.closeMusicRowMenu(false);   /* 列表重渲染后旧行菜单按钮会脱离 DOM，先收起 */
       this.musicLoading = true; this.musicError = "";
       const params = new URLSearchParams();
@@ -2443,16 +2547,21 @@ const app = createApp({
       params.set("sort", this.musicSort || "recent");
       try {
         const d = await this.api("/api/music?" + params.toString());
-        this.musicList = d.items || [];
-        this.musicTotal = d.total || 0;
-        this.cacheMusic(this.musicList);
+        if (sequence !== this.musicLoadSequence) return;
+        const items = d.items || [];
+        this.musicList = this.musicFavoriteOnly ? items.filter(t => t.favorite) : items;
+        this.musicTotal = this.musicList.length;
+        this.cacheMusic(items);
+        const visible = new Set(this.musicList.map(t => t.id));
+        this.musicSelected = this.musicSelected.filter(id => visible.has(id));
         if (!q && this.musicTag == null) {
-          this.musicAll = this.musicList.slice();
+          this.musicAll = items;
           this.musicAllDuration = Number(d.total_duration) || 0;
         }
       } catch (e) {
+        if (sequence !== this.musicLoadSequence) return;
         this.musicError = this.errText(e, "无法读取音乐库，请重试。");
-        this.musicList = []; this.musicTotal = 0;
+        this.musicList = []; this.musicTotal = 0; this.musicSelected = [];
       }
       this.musicLoading = false;
     },
@@ -2488,14 +2597,30 @@ const app = createApp({
       this.loadMusic();
     },
     musicSetTag(id) {
+      this.musicFavoriteOnly = false;
       this.musicTag = this.musicTag === id ? null : id;
       this.musicTagMenuOpen = false;
       this.loadMusic();
     },
-    musicShowAll() {
+    musicShowAll(favorites = false) {
+      this.musicFavoriteOnly = favorites === true;
+      this.musicTagMenuOpen = false;
       this.musicTag = null;
       this.musicQ = "";
       this.loadMusic();
+    },
+    async toggleMusicFavorite(t) {
+      if (!t || this.musicFavoriteBusy) return;
+      this.musicFavoriteBusy = true;
+      try {
+        const updated = await this.api("/api/music/" + t.id, { method: "PATCH", body: { favorite: !t.favorite } });
+        t.favorite = updated.favorite;
+        const original = this.musicAll.find(m => m.id === t.id);
+        if (original) original.favorite = updated.favorite;
+        this.cacheMusic([updated]);
+        if (this.musicFavoriteOnly) await this.loadMusic();
+      } catch (e) { this.showToast(this.errText(e), "err"); }
+      finally { this.musicFavoriteBusy = false; }
     },
     musicSetSort(s) {
       this.musicSort = s;
@@ -2503,25 +2628,23 @@ const app = createApp({
       this.loadMusic();
     },
     musicClearFilters() {
-      this.musicQ = ""; this.musicTag = null;
-      this.loadMusic();
+      this.musicShowAll();
     },
     musicUpdatedText(t) {
       const raw = (t && t.created_at) || "";
       return raw ? String(raw).replace("T", " ").slice(0, 16) : "";
     },
     /* ── 试听（同一时刻只播一条；库与抽屉共用同一个 <audio>）── */
-    isLibPlaying(t) { return this.audioCtx === "lib" && this.audioId === t.id; },
+    isLibPlaying(t) { return this.audioCtx === "lib" && this.audioId === t.id && !this.audioPaused; },
     musicProgressPct() {
-      const a = this.$refs.auditionAudio;
-      const dur = (a && a.duration) || 0;
-      if (!dur) return 0;
-      return Math.max(0, Math.min(100, ((a.currentTime || 0) / dur) * 100));
+      const dur = this.musicCurrent && this.musicCurrent.duration;
+      return dur ? Math.min(100, Math.max(0, this.musicPlayerPos * 100 / dur)) : 0;
     },
     stopAudition() {
       const a = this.$refs.auditionAudio;
       if (a) { try { a.pause(); } catch (e) {} }
       this.audioId = null; this.audioCtx = ""; this.audioPos = 0; this.audioTrimOut = null;
+      this.audioPaused = true; this.audioSeekTo = null;
       if (this.musicTrim) this.musicTrim.auditioning = false;
     },
     auditionToggle(trackId, ctx) {
@@ -2539,8 +2662,67 @@ const app = createApp({
       const p = a.play();
       if (p && p.catch) p.catch(() => { /* @error 统一提示，避免重复 toast */ });
     },
+    selectLibTrack(t) {
+      const a = this.$refs.auditionAudio;
+      if (!a || !t || !t.exists) return null;
+      this.libTrackId = t.id;
+      if (this.audioCtx !== "lib" || this.audioId !== t.id) {
+        this.stopAudition();
+        this.audioCtx = "lib";
+        this.audioId = t.id;
+        a.src = this.musicFileUrl(t.id);
+      }
+      return a;
+    },
     toggleLibAudition(t) {
-      this.auditionToggle(t.id, "lib");
+      const a = this.selectLibTrack(t);
+      if (!a) return;
+      if (!a.paused) { a.pause(); return; }
+      a.play().catch(e => {
+        if (e.name !== "AbortError" && this.audioId === t.id && !a.error) this.onAudioError();
+      });
+    },
+    stepLibTrack(step) {
+      const tracks = this.musicList.filter(t => t.exists);
+      if (!tracks.length) return;
+      const i = tracks.findIndex(t => t.id === this.musicCurrent?.id);
+      const next = i < 0 ? (step > 0 ? 0 : tracks.length - 1) : (i + step + tracks.length) % tracks.length;
+      const t = tracks[next];
+      if (!this.isLibPlaying(t)) this.toggleLibAudition(t);
+      this.$nextTick(() => document.querySelector('[data-page="music"] [data-music-id="' + t.id + '"]')?.scrollIntoView({block: "nearest"}));
+    },
+    seekLibTrack(value) {
+      const a = this.selectLibTrack(this.musicCurrent);
+      if (!a) return;
+      this.audioSeekTo = Number(value);
+      if (a.readyState >= 1) this.onAudioMetadata();
+      else if (a.networkState !== a.NETWORK_LOADING) a.load();
+    },
+    onAudioMetadata() {
+      if (this.audioCtx !== "lib" || this.audioSeekTo == null) return;
+      const a = this.$refs.auditionAudio;
+      a.currentTime = Math.min(this.audioSeekTo, a.duration || this.audioSeekTo);
+      this.audioPos = a.currentTime;
+      this.audioSeekTo = null;
+    },
+    isTaskTrack(t) {
+      const m = this.taskMusic;
+      return m.enabled && m.mode === "fixed" && m.track_ids[0] === t.id;
+    },
+    async setTaskTrack(t) {
+      if (!t || !t.exists || this.isTaskTrack(t)) return;
+      const m = this.taskMusic;
+      if (m.track_ids.length && (m.track_ids[0] !== t.id || m.mode !== "fixed")) {
+        const ok = await this.askConfirm({
+          type: "normal", title: "更换全局配乐", okText: "更换配乐",
+          msg: "将全局配乐改为「" + this.esc(t.name) + "」，清除原有裁剪范围。单独设置的配乐不变。",
+        });
+        if (!ok) return;
+        m.trim_in = m.trim_out = null;
+      }
+      m.enabled = true; m.mode = "fixed"; m.track_ids = [t.id];
+      this.taskMusicScope = "global";
+      this.showToast("已设为任务全局配乐 · " + t.name, "ok");
     },
     toggleBgMusicAudition() {
       const id = this.taskMusic.track_ids[0];
@@ -2552,7 +2734,7 @@ const app = createApp({
     },
     onAudioTimeUpdate() {
       const a = this.$refs.auditionAudio;
-      if (!a) return;
+      if (!a || !this.audioCtx) return;
       this.audioPos = a.currentTime || 0;
       if (this.audioTrimOut != null && a.currentTime >= this.audioTrimOut - 0.01) {
         const wasTrim = this.audioCtx === "trim";
@@ -2564,6 +2746,7 @@ const app = createApp({
       this.stopAudition();
     },
     onAudioError() {
+      if (!this.audioCtx) return;
       const wasTrim = this.audioCtx === "trim";
       this.stopAudition();
       if (wasTrim && this.musicTrim.open) this.musicTrim.err = "无法试听：音乐文件可能已损坏。";
@@ -2574,7 +2757,9 @@ const app = createApp({
       const btn = e && e.currentTarget;
       const r = btn ? btn.getBoundingClientRect() : { left: 120, bottom: 160, right: 150 };
       this._musicMenuFocus = btn || null;
-      this.musicRowMenu = { open: true, id: t.id, name: t.name, x: r.right - 150, y: r.bottom + 6 };
+      const context = e?.type === "contextmenu";
+      this.musicRowMenu = { open: true, id: t.id, name: t.name,
+        x: context ? e.clientX : r.right - 150, y: context ? e.clientY : r.bottom + 6 };
       this.$nextTick(() => {
         const m = this.$refs.musicRowMenuEl;
         if (!m) return;
@@ -2692,8 +2877,9 @@ const app = createApp({
       document.body.classList.toggle("select-mode", this.selectMode);
     },
     onMusicRowClick(t) {
-      if (!this.musicSelMode) return;
-      this.toggleMusicSel(t.id);
+      if (this.musicSelMode) this.toggleMusicSel(t.id);
+      else if (t.exists) this.selectLibTrack(t);
+      else this.showToast("找不到这首音乐的本地文件", "err");
     },
     toggleMusicSel(id) {
       const has = this.musicSelected.includes(id);
@@ -2706,8 +2892,9 @@ const app = createApp({
     selectedMusicItems() {
       return this.musicList.filter(t => this.musicSelected.includes(t.id));
     },
-    openMusicBatchTag() {
+    openMusicBatchTag(remove = false) {
       if (!this.musicSelected.length) return;
+      this.musicBatchRemove = remove === true;
       if (!this.musicTags.length) this.loadMusicTags();
       this.musicBatchTagSel = [];
       this.musicBatchTagNew = "";
@@ -2739,16 +2926,13 @@ const app = createApp({
       if (!items.length || !this.musicBatchTagSel.length) { this.showToast("先勾选至少一个标签", "info"); return; }
       if (this.musicBatchTagBusy) return;
       this.musicBatchTagBusy = true;
-      const add = [...this.musicBatchTagSel];
       try {
-        await Promise.all(items.map(t => {
-          const cur = (t.tags || []).map(x => x.id);
-          const next = Array.from(new Set([...cur, ...add]));
-          return this.api("/api/music/" + t.id, { method: "PATCH", body: { tag_ids: next } });
-        }));
+        const result = await this.api("/api/music/batch/tags", { method: "POST", body: {
+          music_ids: items.map(t => t.id), tag_ids: [...this.musicBatchTagSel], remove: this.musicBatchRemove,
+        } });
         this.musicBatchTagOpen = false;
         this.musicSelected = [];
-        this.showToast("已为 " + items.length + " 首音乐打上标签", "ok");
+        this.showToast(result.changed ? (this.musicBatchRemove ? "已移除所选标签" : "已添加所选标签") : "标签未变化", "ok");
         await this.refreshMusic();
       } catch (e) { this.showToast(this.errText(e), "err"); }
       finally { this.musicBatchTagBusy = false; }
@@ -2778,6 +2962,9 @@ const app = createApp({
     },
     /* 删除曲目后清掉任务里对它的引用，避免提交不存在的音乐 */
     musicDropRefs(id) {
+      delete this.musicCache[id];
+      delete this.musicPreviews[id];
+      if (this.libTrackId === id) this.libTrackId = null;
       const m = this.taskMusic;
       m.track_ids = (m.track_ids || []).filter(x => x !== id);
       const strip = list => (list || [])
@@ -2788,7 +2975,7 @@ const app = createApp({
       m.clips = strip(m.clips);
       if (!m.track_ids.length) m.enabled = false;
     },
-    /* ── 上传音乐弹窗（逐首上传，给每项独立进度与失败原因）── */
+    /* ── 导入音乐弹窗（逐首导入，给每项独立进度与失败原因）── */
     openMusicUpload() {
       this.musicUpload = { open: true, files: [], busy: false, dragOver: false };
       clearTimeout(this._musicQT);
@@ -2862,11 +3049,11 @@ const app = createApp({
           if (xhr.status >= 200 && xhr.status < 300) {
             const d = body.data || {};
             const errs = d.errors || [];
-            if (errs.length) { reject(new Error(errs[0].reason || "上传失败")); return; }
+            if (errs.length) { reject(new Error(errs[0].reason || "导入失败")); return; }
             row.pct = 100;
             resolve(d);
           } else {
-            reject(new Error(body.detail || xhr.statusText || "上传失败"));
+            reject(new Error(body.detail || xhr.statusText || "导入失败"));
           }
         };
         xhr.onerror = () => { this._musicUpXhr = null; reject(new Error("无法连接本地服务，请确认 WAMX 仍在运行。")); };
@@ -2894,7 +3081,7 @@ const app = createApp({
       U.busy = false;
       if (ok) {
         await this.refreshMusic();
-        this.showToast("已上传 " + ok + " 首音乐" + (err ? "，" + err + " 首未成功" : ""), err ? "err" : "ok");
+        this.showToast("已导入 " + ok + " 首音乐" + (err ? "，" + err + " 首未成功" : ""), err ? "err" : "ok");
       }
       if (!err && U.open) { U.open = false; U.files = []; }
     },
@@ -2907,11 +3094,11 @@ const app = createApp({
       this.musicUpload.files = [];
       this.musicUpload.dragOver = false;
       this.loadMusic();
-      this.showToast("已取消上传", "info");
+      this.showToast("已取消导入", "info");
     },
-    musicUploadFileSize(row) {
-      if (!row.file) return "";
-      return row.size > 1048576 ? (row.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(row.size / 1024)) + " KB";
+    musicSize(bytes) {
+      if (bytes == null) return "—";
+      return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
     },
 
     // ============================================================
@@ -2931,13 +3118,16 @@ const app = createApp({
     musicVolumeLabel() { return this.taskMusic.volume === 0.08 ? "低" : this.taskMusic.volume === 0.18 ? "高" : "中"; },
     musicSetVolume(v) { this.taskMusic.volume = v; },
     ensurePackMusic() { this.ensureMusicAll(); },
-    ensureFwDetails() {
+    ensureFwDetails(refresh = false) {
+      // 重新进入任务页时更换缓存，防止修复前尚在途的请求覆盖新结果。
+      if (refresh) this._fwDetails = {};
+      const details = this._fwDetails;
       for (const f of this.taskFws.filter(x => x.checked)) {
-        if (this._fwDetails[f.id]) continue;
-        this._fwDetails[f.id] = { loading: true };
+        if (details[f.id] && !details[f.id].error) continue;
+        details[f.id] = { loading: true };
         this.api("/api/frameworks/" + f.id)
-          .then(d => { this._fwDetails[f.id] = d; })
-          .catch(() => { delete this._fwDetails[f.id]; });
+          .then(d => { details[f.id] = d; })
+          .catch(e => { details[f.id] = { error: this.errText(e, "读取候选失败") }; });
       }
     },
     musicClipLoading() {
@@ -3319,14 +3509,20 @@ const app = createApp({
     async fwRefreshDetail() {
       if (!this.fwCurrentId) return;
       const d = await this.api("/api/frameworks/" + this.fwCurrentId);
+      if (d.id !== this.fwCurrentId) return;
       this.fwDetail = d;
+      this.fwSuggestionIndex = 0;
       if (this.fwSlotId && !d.slots.some(s => s.id === this.fwSlotId)) this.fwSlotId = null;
       if (!this.fwSlotId && d.slots.length) {
-        this.fwSlotId = d.slots[0].id;
-        this.fwTab = this.fwSmartTab(d.slots[0]);
+        // 首次看总览时优先定位有未分配素材、可以直接补齐的缺口。
+        const hole = this.fwMatrixOpen && this.fwHoles.find(h =>
+          h.slot.candidates.some(c => !c.letter && c.available));
+        this.fwSlotId = hole ? hole.slot.id : d.slots[0].id;
+        this.fwTab = hole ? hole.key : this.fwSmartTab(d.slots[0]);
       }
       if (!this.fwSlotId) this.fwTab = "";
       this.fwCandSel = [];
+      this.$nextTick(() => this.fwScrollSlot());
     },
     async fwSelect(id) {
       if (id != null) this.fwCurrentId = id;
@@ -3361,15 +3557,40 @@ const app = createApp({
       if (!this.fwDetail) return;
       const d = await this.api("/api/frameworks/" + this.fwDetail.id + "/slots", { method: "POST", body: { name: "新槽位" } });
       await this.fwRefreshDetail();
-      this.fwSlotId = d.id;
-      this.$nextTick(() => this.fwScrollSlot());
+      this.fwSelectSlot(d.id);
     },
     fwScrollSlot() {
-      let el = this.$refs["slot" + this.fwSlotId];
-      if (Array.isArray(el)) el = el[0];
-      if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (this.nav !== "fw" || !this.fwSlotId) return;
+      const table = this.$refs.fwTable;
+      const row = table && table.querySelector('[data-slot="' + this.fwSlotId + '"]');
+      if (row) {
+        const delta = row.getBoundingClientRect().top - table.getBoundingClientRect().top;
+        if (delta < 32) table.scrollTop += delta - 32;
+        else if (delta + row.offsetHeight > table.clientHeight) table.scrollTop += delta + row.offsetHeight - table.clientHeight;
+      }
+      const el = document.querySelector('.slot-side[data-slot-id="' + this.fwSlotId + '"]');
+      if (el) el.scrollIntoView({ block: "nearest" });
+    },
+    fwSelectCell(id, key) {
+      this.fwSelectSlot(id);
+      this.fwTabSelect(key);
+      this.$nextTick(() => {
+        if (this.$refs.fwSuggestion) this.$refs.fwSuggestion.scrollIntoView({block: "nearest"});
+      });
+    },
+    async fwAssignSuggestion() {
+      const c = this.fwSuggestion, letter = this.fwTab;
+      if (!c || !letter || this.fwAssigning) return;
+      this.fwAssigning = true;
+      try {
+        await this.api("/api/candidates/" + c.id, { method: "PATCH", body: { letter } });
+        await this.fwRefreshDetail();
+        this.showToast("已移至 " + letter + " 组", "ok");
+      } catch (e) { this.showToast(this.errText(e), "err"); }
+      finally { this.fwAssigning = false; }
     },
     fwSelectSlot(id) {
+      this.fwSuggestionIndex = 0;
       this.fwSlotId = id;
       this.fwCandSel = [];
       const slot = this.fwDetail && this.fwDetail.slots.find(s => s.id === id);
@@ -3613,11 +3834,29 @@ const app = createApp({
     },
 
     // ---------- 任务后台 ----------
+    taskFixGap(issue) {
+      if (!issue) return;
+      this.fwCheckTarget = issue;
+      this.fwCurrentId = issue.fid;
+      this.fwSlotId = issue.sid;
+      this.fwTab = issue.group || "a";
+      this.fwMatrixOpen = true;
+      this.setPage("fw");
+    },
+    fwToTask() {
+      if (!this.fwCheckTarget && !this.taskSum && this.fwTab) this.taskGroup = this.fwTab;
+      this.taskRequestedFw = this.fwCheckTarget ? null : this.fwCurrentId;
+      this.taskTab = "create";
+      this.setPage("task");
+    },
     async taskOpen() {
+      this.fwCheckTarget = null;
       this.taskLoading = true; this.taskError = "";
       try {
         await this.taskLoadFws();
+        this.ensureFwDetails(true);
         await this.taskLoadList(true);
+        if (this.taskTab !== "create") await this.taskLoadResults();
       } catch (e) {
         this.taskError = this.errText(e, "无法加载任务，请重试。");
       }
@@ -3634,8 +3873,7 @@ const app = createApp({
           await this.taskLoadList(true);
           const s = await this.api("/api/tasks/summary");
           this.runningCount = s.running;
-          if (this.taskSel && this.taskTab === "r") {
-            await this.taskLoadDetail(true);
+          if (this.taskSel && this.taskTab !== "create" && this.taskSel.result_count !== this.taskResults.length) {
             await this.taskLoadResults();
           }
           if (this.taskLogItem) await this.refreshTaskLog();
@@ -3647,11 +3885,23 @@ const app = createApp({
       const list = await this.api("/api/frameworks");
       const prev = {};
       for (const f of this.taskFws) prev[f.id] = { checked: f.checked, count: f.count };
-      this.taskFws = list.map(f => ({ ...f, checked: !!(prev[f.id] && prev[f.id].checked), count: (prev[f.id] && prev[f.id].count) || 0 }));
+      this.taskFws = list.map(f => ({ ...f, checked: !!prev[f.id]?.checked, count: prev[f.id]?.count || 0 }));
+      const requested = this.taskFws.find(f => f.id === this.taskRequestedFw);
+      if (requested && !requested.checked) this.taskToggleFw(requested);
+      this.taskRequestedFw = null;
       this.refreshNamePreview();
     },
-    taskStep(f, d) { f.count = Math.max(0, Math.min(100, (f.count || 0) + d)); },
-    taskClamp(f) { f.count = Math.max(0, Math.min(100, f.count || 0)); },
+    taskToggleFw(f) {
+      f.checked = !f.checked;
+      if (f.checked && !f.count) f.count = 1;
+      this.refreshNamePreview();
+    },
+    taskStep(f, d) { f.count = (Number(f.count) || 0) + d; this.taskClamp(f); },
+    taskClamp(f) {
+      f.count = Math.max(0, Math.min(100, Math.floor(Number(f.count) || 0)));
+      f.checked = !!f.count;
+      this.refreshNamePreview();
+    },
     taskToggleRatio(r) {
       const i = this.taskRatios.indexOf(r);
       if (i >= 0) this.taskRatios.splice(i, 1);
@@ -4048,7 +4298,7 @@ const app = createApp({
         zoom: this.taskVary.zoom ? this.taskVaryLevels.zoom : false,
         color: this.taskVary.color ? this.taskVaryLevels.color : false,
       };
-      const items = this.taskFws.filter(f => f.checked && f.count > 0).map(f => ({
+      const items = this.musicSingleItems.map(f => ({
         framework_id: f.id, count: f.count,
         swap_mode: this.taskSwap,
         fixed_group: this.taskGroup,
@@ -4058,14 +4308,15 @@ const app = createApp({
         ...this.taskOutputOpts(),
       }));
       try {
-        const total = items.reduce((n, it) => n + it.count, 0);
+        const total = this.packCount;
         const d = await this.api("/api/tasks", { method: "POST",
           body: { items, music: this.taskMusicPayload(), subtitle: this.taskSubtitlePayload() } });
         this.taskReset();
         if (this.packDrawerOpen) this.closePack();
         await this.taskLoadList();
-        this.taskTab = "q";
-        this.bcSetReceipt("任务 " + d.id + " 已开始 · 共 " + total + " 条", "task", "ok");
+        this.setTaskStatus("all");
+        this.taskSelect(this.taskList.find(t => t.id === d.id) || null);
+        this.bcSetReceipt("任务 " + d.id + " 已提交 · 计划 " + total + " 条", "task", "ok");
       } catch (e) { this.showToast(this.errText(e), "err"); }
       finally { this.taskStarting = false; }
     },
@@ -4102,7 +4353,10 @@ const app = createApp({
           const fresh = d.find(t => t.id === this.taskSel.id);
           if (fresh) this.taskSel = fresh;
         }
-        if (!this.taskSel && d.length) this.taskSel = d[0];
+        if (!this.taskSel || !d.some(t => t.id === this.taskSel.id)
+          || (this.taskTab === "q" && !this.taskFilteredList.some(t => t.id === this.taskSel.id))) {
+          this.taskSelect((this.taskTab === "q" ? this.taskFilteredList[0] : d[0]) || null);
+        }
       } catch (e) {
         /* P2-1：列表加载失败不能再静默成空态——错误横幅 + 重试替代队列空态 */
         this.taskError = this.errText(e, "无法加载任务，请重试。");
@@ -4110,8 +4364,23 @@ const app = createApp({
       }
     },
     taskSelect(t) {
+      if (this.taskSel?.id === t?.id) return;
       this.exitResSelectMode();
       this.taskSel = t;
+      this.taskResults = [];
+      if (this.taskTab !== "create") this.taskLoadResults();
+    },
+    taskShowResults(t) {
+      this.taskSelect(t);
+      this.taskTab = "r";
+    },
+    taskCover(t) {
+      if (t.cover_result_id) return "/api/results/" + t.cover_result_id + "/cover";
+      try {
+        const cfg = typeof t.config === "string" ? JSON.parse(t.config) : t.config;
+        const fw = this.taskFws.find(f => f.id === cfg?.[0]?.framework_id);
+        return fw?.cover_media_id ? "/api/thumb/" + fw.cover_media_id : "";
+      } catch (e) { return ""; }
     },
     /* ── v4.41 任务日志：按任务打开弹窗，替代原「日志」tab ── */
     async openTaskLog(t) {
@@ -4158,22 +4427,25 @@ const app = createApp({
         this.showToast("复制失败：浏览器不允许写入剪贴板，可在日志里手动选中复制。", "err");
       }
     },
-    listViewPlaceholder() { this.showToast("列表视图将在后续版本提供。", "info"); },
-    async taskLoadDetail(silent = false) {
-      if (!this.taskSel) return;
-      try { this.taskSel = await this.api("/api/tasks/" + this.taskSel.id); }
-      catch (e) { if (!silent) this.showToast(this.errText(e), "err"); }
-    },
     async taskLoadResults() {
-      if (!this.taskSel) return;
+      const request = ++this.taskResultsRequest;
+      const id = this.taskSel?.id;
+      this.taskResultsBusy = !!id;
+      if (!id) return;
       try {
-        this.taskResults = await this.api("/api/tasks/" + this.taskSel.id + "/results");
+        const results = await this.api("/api/tasks/" + id + "/results");
+        if (request !== this.taskResultsRequest || id !== this.taskSel?.id) return;
+        this.taskResults = results;
         if (this.resSelMode) {
-          const ids = new Set(this.taskResults.map(r => r.id));
-          this.resSelected = this.resSelected.filter(id => ids.has(id));
-          if (!this.taskResults.length) this.exitResSelectMode();
+          const ids = new Set(results.map(r => r.id));
+          this.resSelected = this.resSelected.filter(rid => ids.has(rid));
+          if (!results.length) this.exitResSelectMode();
         }
-      } catch (e) { this.showToast(this.errText(e), "err"); }
+      } catch (e) {
+        if (request === this.taskResultsRequest) this.showToast(this.errText(e), "err");
+      } finally {
+        if (request === this.taskResultsRequest) this.taskResultsBusy = false;
+      }
     },
     taskMeta(t) {
       try {
@@ -4354,7 +4626,6 @@ const app = createApp({
         this.resSelected = [];
         await this.taskLoadResults();
         await this.taskLoadList(true);
-        this.taskLoadDetail(true);
       } catch (e) { this.showToast("删除失败：" + this.errText(e), "err"); }
     },
     openResRename() {
@@ -4580,6 +4851,10 @@ app.component("license-panel", {
     trialText: { type: String, default: "" },
     trialEndText: { type: String, default: "" },
     trialEnded: { type: Boolean, default: false },
+    licensed: Boolean,
+    preview: Boolean,
+    offlineEndText: String,
+    seatCount: Number,
   },
   emits: ["activated", "close", "busy"],
   data() {
@@ -4592,8 +4867,19 @@ app.component("license-panel", {
     busy(v) { this.$emit("busy", !!v); },
   },
   computed: {
+    panelTitle() {
+      if (this.preview) return "开发预览";
+      if (this.success) return "激活成功";
+      if (this.licensed) return "已激活";
+      if (this.reason === "trial_ended" || this.trialEnded) return "试用已结束";
+      if (this.mode === "gate") return "WAMX 需要激活";
+      return /Mac/i.test(navigator.platform) ? "激活这台 Mac" : "激活这台电脑";
+    },
+    codeLength() {
+      return window.WAMX_License.normalizeCode(this.code).length;
+    },
     canSubmit() {
-      return !this.busy && !this.success && !this.unavailable &&
+      return !this.licensed && !this.busy && !this.success && !this.unavailable &&
         !!window.WAMX_License && window.WAMX_License.codeComplete(this.code);
     },
   },
@@ -4611,7 +4897,7 @@ app.component("license-panel", {
       }
     }
     document.addEventListener("keydown", this.onPanelKeydown, true);
-    this.$nextTick(() => { if (this.$refs.codeInput) this.$refs.codeInput.focus(); });
+    this.$nextTick(() => (this.$refs.codeInput || this.$refs.closeButton)?.focus());
   },
   beforeUnmount() {
     document.removeEventListener("keydown", this.onPanelKeydown, true);
@@ -4620,7 +4906,7 @@ app.component("license-panel", {
     applyMeta(meta) {
       if (!meta) return;
       this.deviceName = String(meta.device_name || "");
-      if (meta.last_code) this.code = window.WAMX_License.formatCode(meta.last_code);
+      if (!this.licensed && meta.last_code) this.code = window.WAMX_License.formatCode(meta.last_code);
     },
     onCodeInput(e) {
       const L = window.WAMX_License;
@@ -4651,7 +4937,7 @@ app.component("license-panel", {
         }
         self.success = true;
         self.seats = Number(res.seats) || 0;
-        self.$emit("activated", { seats: self.seats });
+        self.$emit("activated", { seats: self.seats, offline_until: res.offline_until });
       }).catch(function (err) {
         self.busy = false;
         self.error = L.reasonText("unavailable");
@@ -4663,7 +4949,7 @@ app.component("license-panel", {
     close() { if (!this.busy) this.$emit("close"); },
     onPanelKeydown(e) {
       /* 浮层：Esc 关闭（进行中不可关）；键盘输入不外漏到主界面（主界面另用 inert + 全局守卫） */
-      if (this.mode !== "overlay") return;
+      if (this.mode !== "overlay" || !this.$el.getClientRects().length) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -4672,6 +4958,50 @@ app.component("license-panel", {
     },
   },
 });
+
+// 音乐预览按可见行加载。最多同时解析两首，快速滚过或切换视图时跳过已离屏行。
+{
+  const queued = new Map();
+  const active = new Set();
+  const pump = async () => {
+    while (active.size < 2 && queued.size) {
+      const [el, { track, owner }] = queued.entries().next().value;
+      queued.delete(el);
+      const id = track.id;
+      if (active.has(id) || owner.musicPreviews[id] || !el.isConnected) continue;
+      active.add(id);
+      try {
+        const data = await owner.api("/api/music/" + id + "/preview");
+        const path = data.wave.map((v, i) => {
+          const h = Math.max(1, Math.round(v * .14));
+          return "M" + (i * 4 + 2) + " " + (16 - h) + "v" + (h * 2);
+        }).join("");
+        owner.musicPreviews[id] = { path, cover: data.cover, bpm: data.bpm };
+      } catch (e) { /* 单曲解析失败仍允许试听和编辑 */ }
+      finally { active.delete(id); }
+    }
+  };
+  const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const el = entry.target;
+      if (entry.isIntersecting && el.musicPreview) queued.set(el, el.musicPreview);
+      else queued.delete(el);
+    }
+    for (let worker = 0; worker < 2; worker++) pump();
+  });
+  app.directive("music-preview", {
+    mounted(el, binding) {
+      if (!observer || !binding.value.exists) return;
+      el.musicPreview = { track: binding.value, owner: binding.instance };
+      observer.observe(el);
+    },
+    unmounted(el) {
+      observer?.unobserve(el);
+      queued.delete(el);
+      delete el.musicPreview;
+    },
+  });
+}
 
 app.mount("#app");
 

@@ -240,6 +240,8 @@ def goto_task(page) -> None:
 
 
 def select_seed_fw(page, count: int = 1) -> None:
+    if page.locator('[data-page=task] .content-head button', has_text="创建任务").is_visible():
+        page.locator('[data-page=task] .content-head button', has_text="创建任务").click()
     row = page.locator(".config-col .fw-row", has_text=SEED["fw_name"]).first
     if "on" not in (row.get_attribute("class") or ""):
         row.click()
@@ -825,9 +827,9 @@ def run_payload(browser) -> None:
     pg2.wait_for_timeout(3000)
     _t2 = (pg2.locator(".bc-notice").inner_text() if pg2.locator(".bc-notice").count()
            else (pg2.locator(".kreceipt").inner_text() if pg2.locator(".kreceipt").count() else ""))
-    # 任务可能很快出完：回执可能先后是「任务 X 已开始」或「出片完成」，两者都算成功
-    check("真实创建任务成功（回执 任务已开始 / 出片完成）",
-          ("已开始" in _t2) or ("出片完成" in _t2), _t2)
+    # 任务可能很快出完：回执可能先后是「任务 X 已提交」或「出片完成」，两者都算成功
+    check("真实创建任务成功（回执 任务已提交 / 出片完成）",
+          ("已提交" in _t2) or ("出片完成" in _t2), _t2)
     pg2.wait_for_timeout(300)
     # 回执可能已被「出片完成」覆盖，不依赖文案解析 id，直接取最新任务
     tasks = api(BASE, "/api/tasks?limit=1")

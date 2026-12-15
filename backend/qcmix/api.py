@@ -123,6 +123,7 @@ def stats():
             {
                 "media": c("SELECT COUNT(*) FROM media WHERE kind='video'"),
                 "clips": c("SELECT COUNT(*) FROM media WHERE kind='clip'"),
+                "favorites": c("SELECT COUNT(*) FROM media WHERE rating=5"),
                 "missing": c("SELECT COUNT(*) FROM media WHERE status='missing'"),
                 "unfiled": c("SELECT COUNT(*) FROM media WHERE folder_id IS NULL"),
                 "folders": c("SELECT COUNT(*) FROM folders"),
@@ -255,6 +256,23 @@ def music_detail(music_id: int):
 class MusicPatchIn(BaseModel):
     name: str | None = None
     tag_ids: list[int] | None = None
+    favorite: bool | None = None
+
+
+class MusicTagsIn(BaseModel):
+    music_ids: list[int]
+    tag_ids: list[int]
+    remove: bool = False
+
+
+@app.post("/api/music/batch/tags")
+def music_tags(body: MusicTagsIn):
+    with db.connect() as conn:
+        try:
+            count = music_mod.batch_tags(conn, body.music_ids, body.tag_ids, body.remove)
+        except ValueError as e:
+            raise err(str(e))
+    return ok({"changed": count})
 
 
 @app.patch("/api/music/{music_id}")
@@ -263,7 +281,8 @@ def music_update(music_id: int, body: MusicPatchIn):
         if music_mod.get_music(conn, music_id) is None:
             raise err("音乐不存在", 404)
         try:
-            m = music_mod.update_music(conn, music_id, name=body.name, tag_ids=body.tag_ids)
+            m = music_mod.update_music(conn, music_id, name=body.name, tag_ids=body.tag_ids,
+                                       favorite=body.favorite)
         except ValueError as e:
             raise err(str(e))
         return ok(m)
@@ -284,6 +303,19 @@ def music_file(music_id: int):
     if p is None:
         raise err("音乐不存在", 404)
     return FileResponse(p)
+
+
+@app.get("/api/music/{music_id}/preview")
+def music_preview(music_id: int):
+    with db.connect() as conn:
+        p = music_mod.music_file(conn, music_id)
+    if p is None:
+        raise err("音乐不存在", 404)
+    try:
+        stat = p.stat()
+        return ok(music_mod.preview(p, stat.st_mtime_ns, stat.st_size))
+    except (RuntimeError, OSError, ValueError):
+        raise err("无法读取音乐预览")
 
 
 # ---------- 文件夹 ----------
@@ -477,11 +509,14 @@ def media_list(
     unfiled: bool = False,
     offset: int = 0,
     limit: int = 60,
+    favorites: bool = False,
+    sort: str = "recent",
 ):
     with db.connect() as conn:
         items, total = library.list_media(
             conn, folder_id=folder, kind=kind, tag_id=tag, q=q, status=status,
             ratio=ratio, unfiled=unfiled, offset=offset, limit=limit,
+            favorites=favorites, sort=sort,
         )
         return ok({"items": items, "total": total})
 
@@ -790,6 +825,8 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
         return None
     out = dict(fw)
     slots = []
+    # 仅向工作台返回可用性。素材被外部移动后，即使尚未重扫，也不能计作可出片。
+    available: dict[int, bool] = {}
     for s in conn.execute(
         "SELECT * FROM slots WHERE framework_id = ? ORDER BY position", (fid,)
     ).fetchall():
@@ -797,13 +834,22 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
         cands = []
         for c in conn.execute(
             "SELECT c.id, c.media_id, c.letter, c.position, c.trim_in, c.trim_out, "
-            "m.name AS media_name, m.duration, m.width, m.height, m.ratio, m.thumb, "
+            "m.name AS media_name, m.duration, m.width, m.height, m.ratio, m.thumb, m.abs_path, "
             "m.status AS media_status, m.tc_start, m.tc_end, m.kind AS media_kind "
             "FROM candidates c JOIN media m ON m.id = c.media_id "
             "WHERE c.slot_id = ? ORDER BY c.position",
             (s["id"],),
         ).fetchall():
-            cands.append(dict(c))
+            cand = dict(c)
+            path = Path(cand.pop("abs_path") or "")
+            mid = cand["media_id"]
+            if mid not in available:
+                try:
+                    available[mid] = cand["media_status"] != "missing" and path.is_file()
+                except OSError:
+                    available[mid] = False
+            cand["available"] = available[mid]
+            cands.append(cand)
         s["candidates"] = cands
         slots.append(s)
     out["slots"] = slots
@@ -817,7 +863,9 @@ def frameworks_list():
             "SELECT f.*, "
             "(SELECT COUNT(*) FROM slots s WHERE s.framework_id = f.id) AS slot_count, "
             "(SELECT COUNT(*) FROM candidates c JOIN slots s ON s.id = c.slot_id "
-            " WHERE s.framework_id = f.id) AS cand_count "
+            " WHERE s.framework_id = f.id) AS cand_count, "
+            "(SELECT c.media_id FROM slots s JOIN candidates c ON c.slot_id = s.id "
+            " WHERE s.framework_id = f.id ORDER BY s.position, c.position LIMIT 1) AS cover_media_id "
             "FROM frameworks f ORDER BY f.id DESC"
         ).fetchall()
         return ok([dict(r) for r in rows])
@@ -1537,7 +1585,9 @@ def tasks_summary():
 def tasks_list(offset: int = 0, limit: int = 50):
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT t.*, (SELECT COUNT(*) FROM results r WHERE r.task_id = t.id) AS result_count "
+            "SELECT t.*, (SELECT COUNT(*) FROM results r WHERE r.task_id = t.id) AS result_count, "
+            "(SELECT r.id FROM results r WHERE r.task_id = t.id AND r.cover != '' "
+            " ORDER BY r.id DESC LIMIT 1) AS cover_result_id "
             "FROM tasks t ORDER BY t.id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()

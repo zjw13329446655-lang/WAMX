@@ -298,6 +298,7 @@ def test_ui(port: int) -> None:
         page.goto(base + "/", wait_until="networkidle")
         page.wait_for_timeout(1200)
         page.locator(".rail [aria-label='任务后台']").click()
+        page.locator("[data-page=task] .content-head button", has_text="查看队列").click()
         page.wait_for_timeout(900)
         rows = page.locator(".task-row")
         check(rows.count() >= 4, "任务队列渲染出 4 条", rows.count())

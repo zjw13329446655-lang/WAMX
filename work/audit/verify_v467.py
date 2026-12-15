@@ -58,7 +58,8 @@ from qcmix import db, library
 db.init_db(); library.migrate(); db.set_schema_version()
 conn = sqlite3.connect(os.path.join(root, "library.db"))
 conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) "
-             "VALUES (1,'clip','素材A','/tmp/wamx_v467_a.mp4','9:16',720,1280,6,'ok')")
+             "VALUES (1,'clip','素材A',?,'9:16',720,1280,6,'ok')", (os.path.join(root,'mock.mp4'),))
+open(os.path.join(root, 'mock.mp4'), 'wb').close()
 conn.execute("INSERT INTO frameworks(id,name) VALUES (1,'验收框架')")
 conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,1,'槽A',0)")
 conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
@@ -115,16 +116,15 @@ with sync_playwright() as p:
     pg.click('nav[aria-label="主导航"] button[aria-label="任务后台"]'); pg.wait_for_timeout(900)
 
     # 1) 摘要条已移除
-    ck(pg.locator(".packbar").count() == 0, "任务页无包装摘要条（.packbar=0）")
+    ck("任务页无包装摘要条（.packbar=0）", pg.locator(".packbar").count() == 0)
     head = pg.locator(TASK + " .content-head")
-    ck("页头唯一包装入口「下一步：输出与包装」",
-       head.locator(".task-next").count() == 1 and "下一步：输出与包装" in head.locator(".task-next").inner_text())
+    ck("底栏包装入口「下一步：输出与包装」",
+       pg.locator(".task-footer .task-next").count() == 1 and "下一步：输出与包装" in pg.locator(".task-footer .task-next").inner_text())
     ck("第一步无「开始出片」按钮", head.locator(".task-start").count() == 0)
     # 2) 选 1 条框架 → 预计产出
     row = pg.locator(".config-col .fw-row", has_text="验收框架").first
     row.click(); pg.wait_for_timeout(250)
-    row.locator(".stepper button").nth(1).click(); pg.wait_for_timeout(300)
-    ck("预计产出 1 条", "1" in head.locator(".head-produce").inner_text(), head.locator(".head-produce").inner_text())
+    ck("预计产出 1 条", "1" in pg.locator(".check-plan").inner_text(), pg.locator(".check-plan").inner_text())
     # 3) 下一步打开抽屉；摘要只在卡片
     pg.locator(".task-next").click(); pg.wait_for_timeout(600)
     ck("点「下一步」打开抽屉", pg.locator(".pack-drawer").count() == 1)
@@ -137,7 +137,7 @@ with sync_playwright() as p:
     ck("关闭后焦点回「下一步」",
        pg.evaluate("document.activeElement && document.activeElement.classList.contains('task-next')"))
     # 5) 不打开抽屉 Ctrl/⌘+Enter 快捷出片（拦截 POST）
-    pg.locator(TASK + " .content-head").click(position={"x": 6, "y": 6})
+    pg.locator(TASK + " .task-next").focus()
     pg.wait_for_timeout(200)
     pg.keyboard.press("Control+Enter")
     pg.wait_for_timeout(1200)
@@ -145,7 +145,7 @@ with sync_playwright() as p:
        f"posts={posted['n']}")
     _t = (pg.locator(".kreceipt").inner_text() if pg.locator(".kreceipt").count()
           else (pg.locator(".bc-notice").inner_text() if pg.locator(".bc-notice").count() else ""))
-    ck("快捷出片回执「任务 88888 已开始」", "88888" in _t and "已开始" in _t, _t)
+    ck("快捷出片回执「任务 88888 已提交」", "88888" in _t and "已提交" in _t, _t)
     ck("回执后仍无摘要条", pg.locator(".packbar").count() == 0)
     # 6) 1024 无横向滚动
     pg.set_viewport_size({"width": 1024, "height": 768}); pg.wait_for_timeout(400)
@@ -179,10 +179,10 @@ def test_ui(port: int) -> None:
         check(False, "UI 结果解析", (r.stdout + r.stderr)[-900:])
         return
     labels = [
-        "任务页无包装摘要条（.packbar=0）", "页头唯一包装入口「下一步：输出与包装」",
+        "任务页无包装摘要条（.packbar=0）", "底栏包装入口「下一步：输出与包装」",
         "第一步无「开始出片」按钮", "预计产出 1 条", "点「下一步」打开抽屉",
         "摘要卡片 5 行（命名/BGM/字幕/水印/片尾）", "Esc 关闭抽屉", "关闭后焦点回「下一步」",
-        "Ctrl/⌘+Enter 直接出片（抽屉未开）", "快捷出片回执「任务 88888 已开始」",
+        "Ctrl/⌘+Enter 直接出片（抽屉未开）", "快捷出片回执「任务 88888 已提交」",
         "回执后仍无摘要条", "1024 无横向滚动", "UI 无 console/pageerror",
     ]
     fails = data["fail"]

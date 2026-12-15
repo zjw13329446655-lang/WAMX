@@ -132,7 +132,7 @@ def run(browser, width: int, theme: str) -> None:
         aligns = pg.evaluate(
             """(sel) => {
                 const out = [];
-                [' .head-line', ' .seg', ' .search-wrap', ' .auto-rule', ' .collapsed-title'].forEach(sub => {
+                [' .head-line', ' .lib-switch', ' .lib-import', ' .search-wrap', ' .auto-rule', ' .collapsed-title'].forEach(sub => {
                     document.querySelectorAll(sel + ' >' + sub).forEach(el => {
                         out.push({cls: sub.trim(), ai: getComputedStyle(el).alignItems,
                                   jc: getComputedStyle(el).justifyContent});
@@ -148,15 +148,14 @@ def run(browser, width: int, theme: str) -> None:
         check(f"{tag} {nav}：页头浮片内部对齐 center（逐个控件）", not bad,
               json.dumps(bad, ensure_ascii=False)[:160])
         # 标题 / 分段选中态 上下留白相等（对应产品框选的三处）
-        if page in ("fw", "task"):
-            g = gaps(pg, f"{head_sel} .head-line", f"{head_sel} .head-line .head-title")
+        if page in ("fw", "task", "lib", "music"):
+            g = gaps(pg, head_sel, f"{head_sel} .head-title")
             check(f"{tag} {nav}：标题文字垂直居中（上下留白相等）", centered(g), f"top/bottom={g}")
         if page == "lib":
-            g = gaps(pg, f"{head_sel} .seg", f"{head_sel} .seg button.on")
-            check(f"{tag} {nav}：成片/片段选中黑胶囊垂直居中", centered(g), f"top/bottom={g}")
-            g2 = gaps(pg, f"{head_sel} .seg button.on", f"{head_sel} .seg button.on")
-            check(f"{tag} {nav}：分段按钮为 26px 高（外框 36px → 上下各 5px）",
-                  abs(g[0] - 5) <= 1 and abs(g[1] - 5) <= 1, f"top/bottom={g}")
+            g = gaps(pg, f"{head_sel} .lib-switch", f"{head_sel} .lib-switch button[aria-pressed=true]")
+            check(f"{tag} {nav}：网格/列表选中按钮垂直居中", centered(g), f"top/bottom={g}")
+            check(f"{tag} {nav}：分段按钮为 28px 高（外框 34px，上下各 3px）",
+                  abs(g[0] - 3) <= 1 and abs(g[1] - 3) <= 1, f"top/bottom={g}")
         SHOTS.mkdir(parents=True, exist_ok=True)
         pg.screenshot(path=str(SHOTS / f"{tag}-{page}.png"))
     hs = pg.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")

@@ -46,6 +46,11 @@ db.init_db(); library.migrate(); db.set_schema_version()
 conn = sqlite3.connect(os.path.join(os.environ["QCMIX_LIBRARY_DIR"], "library.db"))
 for i in range(1, 4):
     conn.execute("INSERT INTO frameworks(id,name) VALUES (?,?)", (i, "验收框架 %02d" % i))
+mock = os.path.join(os.environ["QCMIX_LIBRARY_DIR"], "mock.mp4")
+open(mock, "wb").close()
+conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) VALUES (1,'clip','片段',?,'9:16',720,1280,6,'ok')", (mock,))
+conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,3,'主槽',0)")
+conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
 conn.commit(); conn.close()
 from qcmix.api import app
 uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning")
@@ -113,6 +118,8 @@ def no_hscroll(pg) -> dict:
 def open_task_page(pg) -> None:
     pg.locator(".rail [aria-label='任务后台']").click()
     pg.wait_for_timeout(800)
+    if pg.locator('[data-page=task] .content-head button', has_text="创建任务").is_visible():
+        pg.locator('[data-page=task] .content-head button', has_text="创建任务").click()
 
 
 def select_framework(pg) -> None:
@@ -138,9 +145,9 @@ def check_panel_and_switch(pg, tag: str, theme: str) -> None:
     """面板副标 + 开关存在 / 默认开 / 命中区 / 无 a11y 坑。"""
     panel = pg.locator(".config-col .panel", has=pg.locator(".panel-title", has_text="成片尺寸")).first
     check(f"{tag} 成片尺寸面板存在", panel.count() == 1, str(panel.count()))
-    small = panel.locator(".panel-title small").first.inner_text().strip()
-    check(f"{tag} 副标 = 同比例优先 · 其他比例自动填充",
-          small == "同比例优先 · 其他比例自动填充", small)
+    small = panel.locator(".panel-head small").first.inner_text().strip()
+    check(f"{tag} 副标 = 可多选",
+          small == "可多选", small)
 
     row = panel.locator(".ratio-mixed")
     check(f"{tag} 面板内有「允许其他比例素材」开关行", row.count() == 1, str(row.count()))
@@ -227,6 +234,7 @@ def check_payload(pg, tag: str, captured: dict) -> None:
           payload2 is not None and payload2.get("allow_mixed_ratio") is False,
           str(payload2 and payload2.get("allow_mixed_ratio")))
     # 复位：若已被 taskReset 打开，则点回关闭，供下一主题前截图用
+    open_task_page(pg)
     inp2 = pg.locator(".ratio-mixed .switch input").first
     if inp2.is_checked():
         pg.locator(".ratio-mixed .ratio-mixed-label").first.click()
@@ -239,6 +247,8 @@ def run(browser, width: int, height: int, theme: str) -> None:
     pg = ctx.new_page()
     watch(pg, tag)
     captured: dict = {}
+    pg.route("**/api/tasks", lambda route: route.fulfill(json={"ok": True, "data": {"id": 906}})
+             if route.request.method == "POST" else route.continue_())
     pg.on("request", lambda req: captured.update({"req": req.post_data}) if req.method == "POST"
           and req.url.endswith("/api/tasks") else None)
     pg.goto(BASE + "/", wait_until="networkidle")

@@ -4,15 +4,14 @@
 像「应用外面还套了一层底」。v4.82 改为满窗形态：
   · 窗口尺寸 = 内容尺寸（1366×800 / 最小 1024×700），不再有留缝；
   · #app 铺满窗口但保留 30 圆角 + 1px 描边（窗口四角透桌面），无投影；
-  · 顶部 32px 是卡片内标题带：拖拽区 + WAMX + 窗口按钮（mac 红黄绿左上 / Windows 玻璃三枚右上），
-    .app-shell 与筛选栏整体下移 32px；
+  · v4.87 起，顶部 64px 由拖拽区、窗口按钮、授权更新组与页面工具栏共用。
   · 最大化：贴屏、圆角/描边取消、标题带实底；减少透明：整窗实底。
 
 覆盖：
 1) URL 参数 → html[data-frame]（含 ?shell/?glass 组合）；无参数不落（浏览器 / Mac pywebview 不变）；
 2) 窗口=卡片：#app 固定铺满（0,0,1366,800）+ 圆角 30 + 1px 描边 + 无投影 + transform 包含块；body 透明；
-3) 卡片内标题带：32 高、55% 玻璃 + blur、底部 1px 线、覆盖拖拽区（data-tauri-drag-region=deep）、WAMX 字；
-4) 下移：.app-shell padding-top = 44（12+32）、筛选栏 top = 44；
+3) 64px 共享标题带透明，拖拽层覆盖全宽，控件能独立命中。
+4) 侧栏、导航轨与内容纸从标题带下沿开始。
 5) 窗口按钮：Windows 30×20 玻璃三枚右上、mac 12×12 红黄绿圆点左上（tokens --framectl-*、顺序 close/min/max）；
    aria-label 正确；浏览器无 IPC → 禁用 + data-frame-ipc=fail；
 6) 最大化：圆角/描边取消、标题带实底、按钮切「还原」；
@@ -191,7 +190,7 @@ def test_attr(browser) -> None:
 
 
 def test_layout(browser) -> None:
-    print("[B] 窗口=卡片：铺满 / 圆角 30 / 描边 / 无投影 / 标题带 32 / 下移 32")
+    print("[B] 窗口=卡片：铺满 / 圆角 30 / 描边 / 无投影 / 64px 共享标题带")
     ctx = new_ctx(browser, 1366, 800, "light")
     pg = ctx.new_page()
     watch(pg, "layout")
@@ -209,29 +208,38 @@ def test_layout(browser) -> None:
     body = pg.evaluate("() => getComputedStyle(document.body).backgroundColor")
     check("body 透明（四角透桌面）", body == "rgba(0, 0, 0, 0)", body)
     tb = rect(pg, ".frame-chrome")
-    check("标题带显示、高 32、位置贴卡片顶",
-          tb and tb["display"] == "flex" and abs(tb["h"] - 32) < 1 and abs(tb["y"] - 1) < 1.5,
+    check("标题带显示、高 64、位置贴卡片顶",
+          tb and tb["display"] == "flex" and abs(tb["h"] - 64) < 1 and abs(tb["y"] - 1) < 1.5,
           tb and f'{tb["display"]} h={tb["h"]:.0f} y={tb["y"]:.0f}')
-    check("标题带 42% 玻璃 + blur 24（v4.83）",
-          tb and "0.42" in (tb["bg"] or "") and "blur(24px)" in (tb["blur"] or ""), tb and f'{tb["bg"]} / {tb["blur"]}')
+    check("共享标题带不叠加第二层玻璃",
+          tb and tb["bg"] == "rgba(0, 0, 0, 0)" and tb["blur"] == "none", str(tb))
+    search = rect(pg, '.page[data-page="lib"] .search-wrap')
+    check("共享标题带内的搜索框保持 42% 玻璃与 24px 模糊",
+          search and "0.42" in search["bg"] and "blur(24px)" in search["blur"], str(search))
     bar = pg.evaluate("""() => { const b = document.querySelector('.frame-bar'); const t = document.querySelector('.frame-chrome');
       if (!b || !t) return null; const r = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
       return { drag: b.getAttribute('data-tauri-drag-region'), same: Math.abs(r.width - tr.width) < 1 && Math.abs(r.height - tr.height) < 1 }; }""")
     check("拖拽区覆盖整个标题带（data-tauri-drag-region=deep）",
           bar and bar["drag"] == "deep" and bar["same"], bar and str(bar))
-    title = pg.evaluate("""() => { const el = document.querySelector('.frame-title');
-      if (!el) return null; const r = el.getBoundingClientRect(); const t = document.querySelector('.frame-chrome').getBoundingClientRect();
-      return { text: el.textContent.trim(), inside: r.x >= t.x - 1 && r.right <= t.right + 1 && r.y >= t.y - 1 && r.bottom <= t.bottom + 1,
-               color: getComputedStyle(el).color }; }""")
-    check("标题带内有「WAMX」字", title and title["text"] == "WAMX" and title["inside"], title and str(title))
+    hits = pg.evaluate("""() => {
+      const atCenter = sel => {
+        const el = document.querySelector(sel), r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+      };
+      const hit = document.elementFromPoint(innerWidth/2, 6);
+      return { drag: hit.matches('.frame-bar'),
+               actions: ['.access-license','.access-update','.page[data-page="lib"] .search-wrap input',
+                         '.lib-import button'].every(atCenter) };
+    }""")
+    check("标题带空白处可拖拽，授权、更新、搜索与导入入口不被遮挡", all(hits.values()), str(hits))
+    tools = rect(pg, ".access-tools")
+    check("授权与更新组在标题带内垂直居中",
+          abs(tools["y"] + tools["h"]/2 - tb["y"] - tb["h"]/2) < 1, str(tools))
     pad = pg.evaluate("() => getComputedStyle(document.querySelector('.app-shell')).paddingTop")
-    side = pg.evaluate("() => getComputedStyle(document.querySelector('.app-shell > .side-panel')).top")
-    check("布局整体下移 32：.app-shell padding-top=44", pad == "44px", pad)
-    check("布局整体下移 32：筛选栏 top=44", side == "44px", side)
-    first = pg.evaluate("""() => { const el = document.querySelector('.page[data-page="lib"] .content-sheet')
-      || document.querySelector('.page .content-sheet'); if (!el) return null;
-      const r = el.getBoundingClientRect(); return { y: r.y }; }""")
-    check("内容区首屏在标题带下方（y ≥ 44）", first and first["y"] >= 44, first and first["y"])
+    check("44px 工具栏居中，顶部留 10px", pad == "10px", pad)
+    for sel in (".app-shell > .side-panel", ".app-shell > .rail", '.page[data-page="lib"] .content-sheet'):
+        box = rect(pg, sel)
+        check(f"{sel} 顶部对齐标题带下沿", box and abs(box["y"] - tb["y"] - tb["h"]) < 1, str(box))
     shot(pg, "frameless-mac-light")
     ctx.close()
 
@@ -251,7 +259,7 @@ def test_buttons(browser) -> None:
         list: btns.map(b => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
           return { act: b.getAttribute('data-frame-act'), x: r.x, w: r.width, h: r.height,
                    radius: cs.borderRadius, bg: cs.backgroundColor, aria: b.getAttribute('aria-label') }; }),
-        titleX: document.querySelector('.frame-title').getBoundingClientRect().x,
+        tools: document.querySelector('.access-tools').getBoundingClientRect().toJSON(),
       };
     }""")
     check("mac：data-frame-os=mac", mac["os"] == "mac", str(mac["os"]))
@@ -264,7 +272,9 @@ def test_buttons(browser) -> None:
     xs = {b["act"]: b["x"] for b in mac["list"]}
     check("mac：按钮在左、顺序 关闭→最小化→最大化",
           xs["close"] < xs["min"] < xs["max"] < 80, str(xs))
-    check("mac：WAMX 字在按钮右侧", mac["titleX"] > max(xs.values()), f'{mac["titleX"]:.0f} vs {max(xs.values()):.0f}')
+    check("mac：授权与更新组避开红黄绿和页面工具栏",
+          mac["tools"]["x"] >= max(xs.values()) + 12 and
+          mac["tools"]["right"] <= rect(pg, '.page[data-page="lib"] .content-head')["x"], str(mac["tools"]))
     aria_ok = all(b["aria"] in ("最小化", "最大化", "关闭") for b in mac["list"])
     check("mac：aria-label 三个齐全", aria_ok, str([b["aria"] for b in mac["list"]]))
     shot(pg, "frameless-mac-buttons")
@@ -285,7 +295,7 @@ def test_buttons(browser) -> None:
           const svg = b.querySelector('svg'); return { act: b.getAttribute('data-frame-act'), x: r.x, right: r.right,
                    w: r.width, h: r.height, radius: cs.borderRadius, bg: cs.backgroundColor,
                    svg: svg ? getComputedStyle(svg).display : null }; }),
-        tbRight: tb.right, titleX: document.querySelector('.frame-title').getBoundingClientRect().x,
+        tbRight: tb.right, tools: document.querySelector('.access-tools').getBoundingClientRect().toJSON(),
       };
     }""")
     check("win：无 data-frame-os（默认 Windows 形态）", win["os"] is None, str(win["os"]))
@@ -294,7 +304,9 @@ def test_buttons(browser) -> None:
     check("win：按钮组贴标题带右侧（右缘 ≈ 卡片右 - 12）",
           all(b["right"] <= win["tbRight"] - 11 for b in win["list"]), f'{max(b["right"] for b in win["list"]):.0f} / {win["tbRight"]:.0f}')
     check("win：按钮图标显示", all(b["svg"] == "block" for b in win["list"]), str([b["svg"] for b in win["list"]]))
-    check("win：WAMX 字在按钮左侧", win["titleX"] < min(b["x"] for b in win["list"]), f'{win["titleX"]:.0f}')
+    head = rect(pg, '.page[data-page="lib"] .content-head')
+    check("win：授权与更新组、页面工具栏、窗口控件从左向右不重叠",
+          win["tools"]["right"] <= head["x"] and head["x"] + head["w"] <= min(b["x"] for b in win["list"]), str(head))
     ipc = pg.evaluate("() => document.getElementById('frameChrome').getAttribute('data-frame-ipc')")
     check("浏览器内 IPC 不可用标记 data-frame-ipc=fail", ipc == "fail", ipc)
     disabled = pg.evaluate("() => Array.from(document.querySelectorAll('.frame-btn')).every(b => b.disabled)")
@@ -305,7 +317,7 @@ def test_buttons(browser) -> None:
 
 def test_maximized(browser) -> None:
     print("[D] 最大化：贴满、圆角/描边取消、标题带实底、按钮切「还原」")
-    ctx = new_ctx(browser, 1366, 800, "light")
+    ctx = new_ctx(browser, 1366, 800, "light", platform="win")
     pg = ctx.new_page()
     pg.goto(BASE + "/?frame=frameless", wait_until="networkidle")
     wait_ready(pg)
@@ -376,18 +388,29 @@ def test_overlays_inside_card(browser) -> None:
     drawer = rect(pg, ".pack-drawer")
     inside = drawer and drawer["x"] >= -1 and drawer["y"] >= -1 and drawer["x"] + drawer["w"] <= 1367 and drawer["y"] + drawer["h"] <= 801
     check("输出与包装抽屉在卡片内", inside, drawer and f'{drawer["x"]:.0f},{drawer["y"]:.0f} {drawer["w"]:.0f}×{drawer["h"]:.0f}')
+    check("包装抽屉打开时授权组不会覆盖抽屉", not pg.locator(".access-tools").is_visible())
     shot(pg, "frameless-drawer")
     pg.keyboard.press("Escape")
     pg.wait_for_timeout(400)
     # 素材详情弹窗
     pg.locator(".rail [aria-label='素材库']").click()
     pg.wait_for_timeout(600)
-    pg.locator(".card").first.click()
-    pg.wait_for_timeout(500)
-    modal = rect(pg, ".modal")
+    pg.locator('.page[data-page="lib"] .card').first.click()
+    check("单击只选择，不自动打开审片", not pg.locator(".review").count())
+    pg.keyboard.press("Space")
+    pg.locator(".review").wait_for(state="visible")
+    modal = rect(pg, ".review")
     inside2 = modal and modal["x"] >= -1 and modal["y"] >= -1 and modal["x"] + modal["w"] <= 1367 and modal["y"] + modal["h"] <= 801
     check("素材详情弹窗在卡片内", inside2, modal and f'{modal["x"]:.0f},{modal["y"]:.0f} {modal["w"]:.0f}×{modal["h"]:.0f}')
     shot(pg, "frameless-modal")
+    for selector in (".access-license", ".access-update"):
+        pg.locator(selector).click(timeout=5000)
+        pg.locator(".access-modal").wait_for(state="visible", timeout=3000)
+        check(f"审片时 {selector} 可用，审片层暂停接收输入", pg.locator(".review").evaluate("el => el.inert"))
+        pg.keyboard.press("Escape")
+        pg.locator(".access-modal").wait_for(state="hidden", timeout=3000)
+        check(f"关闭 {selector} 后返回审片", pg.locator(".review").evaluate("el => !el.inert"))
+
     ctx.close()
 
 
@@ -401,16 +424,22 @@ def test_four_pages(browser) -> None:
             pg.goto(BASE + "/?frame=frameless", wait_until="networkidle")
             wait_ready(pg)
             bad = []
+            overlaps = []
             for key, label in PAGES:
                 if key != "lib":
                     pg.locator(f".rail [aria-label='{label}']").click()
                     pg.wait_for_timeout(600)
+                tools = rect(pg, ".access-tools")
+                head = rect(pg, f'.page[data-page="{key}"] .content-head')
+                if not tools or not head or tools["x"] + tools["w"] > head["x"] + 1:
+                    overlaps.append(label)
                 hs = no_hscroll(pg)
                 if hs["doc"] > 0 or hs["body"] > 0:
                     bad.append(f"{label}:{hs}")
                 if w == 1366 and theme == "light":
                     shot(pg, f"frameless-{key}-1366")
             check(f"{w}×{h} {theme}：四页无横向滚动", not bad, ",".join(bad))
+            check(f"{w}×{h} {theme}：四页授权与更新组均避开页面操作", not overlaps, ",".join(overlaps))
             if w == 1024:
                 shot(pg, f"frameless-1024-{theme}")
             ctx.close()
@@ -424,6 +453,7 @@ def test_non_frameless(browser) -> None:
     wait_ready(pg)
     chrome = pg.evaluate("() => getComputedStyle(document.querySelector('.frame-chrome')).display")
     check("非 frameless：窗口 chrome 隐藏", chrome == "none", chrome)
+    check("浏览器开发预览保留授权与更新入口", pg.locator(".access-tools button:visible").count() == 2)
     app = app_geom(pg)
     check("非 frameless：#app 不固定定位", app and app["pos"] == "static", app and app["pos"])
     body = pg.evaluate("() => getComputedStyle(document.body).backgroundColor")

@@ -7,8 +7,7 @@
 覆盖（对应交接文档 §4.1）：
 1) 四个主界面 .content-sheet computed backgroundColor alpha = 0.80（浅/深），backdropFilter
    含 blur(24px) 与 saturate(1.4)；
-2) .card / .r-card / .cand .cv 静止态 box-shadow != none、背景 alpha ≥ 0.92（93%）；hover 抬升
-   柔影增强（--sh-card-float-hover）；
+2) v4.87 素材卡和候选无常驻阴影，悬停时强调边界或操作。成片卡保留画面衬底，外层无常驻阴影。
 3) 抽屉 .pack-drawer 与弹窗 .modal-box 背景 alpha = 1、无 backdrop-filter（保持不透明）；
 4) document.querySelectorAll('.content-sub').length === 0（音乐库/任务页两处小字已删）；
 5) 减少透明降级：html[data-transparency="solid"] → .content-sheet 不透明 --bg-1、
@@ -193,6 +192,8 @@ def card_style(pg, sel: str) -> dict:
 
 
 def alpha_of(color: str) -> float:
+    if color.startswith("color(srgb "):
+        return float(color.split("/")[1].rstrip(")")) if "/" in color else 1.0
     return parse_color(color)[3]
 
 
@@ -254,6 +255,7 @@ def check_contrast(pg, theme: str) -> None:
 
 
 def open_drawer(pg) -> bool:
+    pg.locator("[data-page=task] .content-head button", has_text="创建任务").click()
     pg.locator(".task-next").click()
     try:
         pg.locator(".pack-drawer").wait_for(state="visible", timeout=3000)
@@ -265,7 +267,8 @@ def open_drawer(pg) -> bool:
 
 def open_scan_modal(pg) -> bool:
     nav(pg, "素材库")
-    pg.get_by_role("button", name="扫描文件夹").click()
+    pg.get_by_role("button", name="导入与扫描选项").click()
+    pg.locator(".lib-popup button", has_text="扫描文件夹").click()
     try:
         pg.locator(".modal-box").first.wait_for(state="visible", timeout=3000)
         pg.wait_for_timeout(300)
@@ -303,26 +306,28 @@ def run_page_theme(browser, width: int, height: int, theme: str) -> None:
     # 2) 三层卡：素材卡 / 框架候选卡 / 成片卡
     nav(pg, "素材库")
     card = card_style(pg, ".page[data-page='lib'] .card")
-    check(f"{tag} 素材卡：静止柔影 != none 且背景 alpha ≥ 0.92",
-          card is not None and card["shadow"] != "none" and alpha_of(card["bg"]) >= 0.92, str(card))
-    pg.locator(".page[data-page='lib'] .card").first.hover()
+    check(f"{tag} 素材卡：透明、无外层阴影",
+          card is not None and card["shadow"] == "none" and alpha_of(card["bg"]) == 0, str(card))
+    thumb = pg.locator(".page[data-page='lib'] .card .thumb").first
+    initial = thumb.evaluate("el => getComputedStyle(el).boxShadow")
+    thumb.hover()
     pg.wait_for_timeout(350)
-    hover_shadow = pg.evaluate("""() => getComputedStyle(document.querySelector('.page[data-page="lib"] .card')).boxShadow""")
-    check(f"{tag} 素材卡：hover 柔影增强（≠ 静止）", card is not None and hover_shadow != card["shadow"],
-          f"{card and card['shadow']} -> {hover_shadow}")
+    check(f"{tag} 素材卡：hover 时强调画面边界",
+          thumb.evaluate("el => getComputedStyle(el).boxShadow") != initial)
     shot(pg, VS / f"{tag}-card-hover.png")
 
     nav(pg, "框架库")
     cand = card_style(pg, ".page[data-page='fw'] .cand .cv")
-    check(f"{tag} 框架候选卡：静止柔影 != none 且背景 alpha ≥ 0.92",
-          cand is not None and cand["shadow"] != "none" and alpha_of(cand["bg"]) >= 0.92, str(cand))
+    check(f"{tag} 框架候选卡：画面有不透明底色，无常驻柔影",
+          cand is not None and cand["shadow"] == "none" and alpha_of(cand["bg"]) >= 0.92, str(cand))
     page_fw = pg.locator(".page[data-page='fw'] .cand").first
     page_fw.hover()
     pg.wait_for_timeout(350)
-    cand_hover = pg.evaluate("""() => getComputedStyle(document.querySelector('.page[data-page="fw"] .cand .cv')).boxShadow""")
-    check(f"{tag} 框架候选卡：hover 柔影增强", cand_hover != (cand or {}).get("shadow"), f"{(cand or {}).get('shadow')} -> {cand_hover}")
+    check(f"{tag} 框架候选卡：hover 显示移除按钮",
+          page_fw.locator(".crm").evaluate("el => getComputedStyle(el).opacity === '1'"))
 
     nav(pg, "任务后台")
+    pg.locator("[data-page=task] .content-head button", has_text="查看队列").click()
     task_row = pg.locator(".task-side-panel .task-row").first
     check(f"{tag} 任务列表有任务行", task_row.count() == 1)
     task_row.click()
@@ -330,8 +335,12 @@ def run_page_theme(browser, width: int, height: int, theme: str) -> None:
     pg.locator(".task-side-panel .tab", has_text="成片").click()
     pg.wait_for_timeout(700)
     rcard = card_style(pg, ".page[data-page='task'] .r-card")
-    check(f"{tag} 成片卡：静止柔影 != none 且背景 alpha ≥ 0.92",
-          rcard is not None and rcard["shadow"] != "none" and alpha_of(rcard["bg"]) >= 0.92, str(rcard))
+    check(f"{tag} 成片卡：透明、无外层阴影",
+          rcard is not None and rcard["shadow"] == "none" and alpha_of(rcard["bg"]) == 0, str(rcard))
+    result = pg.locator(".r-card .thumb").first
+    check(f"{tag} 成片卡：画面不透明，完整容纳",
+          alpha_of(result.evaluate("el => getComputedStyle(el).backgroundColor")) == 1 and
+          result.locator("img").evaluate("el => getComputedStyle(el).objectFit") == "contain")
 
     # 3) 抽屉保持不透明
     if open_drawer(pg):

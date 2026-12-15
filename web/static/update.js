@@ -1,119 +1,70 @@
-/* WAMX v0.9.5 · 热更新：启动后静默检查更新
- *
- * 链路：页面 fetch /api/update/check（sidecar 里检查 + 验 minisign 签名）
- *      → status=update_available 时：
- *        · 支持应用内自更新（Windows 程序 zip）→ 页面内进度卡：下载 → 校验 → 安装 → 自动重启
- *        · 不支持（macOS / 自测 probe / 没有 program 包）→ 原「去下载」路径：打开系统浏览器下载页
- *
- * 原则（2026-12-13 产品拍板：更新改为强制）：
- *   · 只在桌面壳里跑（浏览器开发态没有 IPC，直接跳过，不发请求）；
- *   · 断网 / 服务器异常 / 签名失败 → 后端返回 offline/error，这里静默；
- *   · manifest 带 mandatory=true（发布侧默认）→ 页面全屏进度卡锁住主界面、每次启动都提示、不写 skip；
- *   · 非强制版本（mandatory=false）→ 可选浮层（「立即更新 / 稍后」），「稍后」按版本记 localStorage；
- *   · 启动后延迟 3s 再查（不抢开屏与首屏渲染）；壳冒烟 `?probe=1` 时立即查，供自动化验收；
- *   · `?update=1` 可强制立即检查一次并忽略「已跳过」记录（真机验收用）。
- */
+/* 更新入口共用同一次版本检查。启动保留缓存和「稍后」，主动刷新跳过二者。
+ * 验签、选取平台安装包与 Windows 应用内下载仍由本地服务负责。 */
 (function () {
   "use strict";
+  const params = new URLSearchParams(location.search);
+  const probe = params.get("probe") === "1";
+  const force = params.get("update") === "1";
+  const skipKey = "wamx-update-skip";
+  const platforms = {
+    "macos-aarch64": "macOS · Apple 芯片",
+    "macos-x86_64": "macOS · Intel",
+    "windows-x86_64": "Windows · x64",
+  };
+  let timer;
+  let latestRequest = 0;
 
-  var html = document.documentElement;
-  var SKIP_KEY = "wamx-update-skip";
-  var q = {};
-  try {
-    var sp = new URLSearchParams(location.search);
-    q.probe = sp.get("probe") === "1";
-    q.force = sp.get("update") === "1";
-  } catch (e) { q.probe = false; q.force = false; }
+  function desktop() {
+    return document.documentElement.dataset.shell === "tauri" &&
+      typeof window.__TAURI__?.core?.invoke === "function";
+  }
 
-  function ipcInvoke() {
+  function schedule(check) {
+    if (!desktop()) return;
+    const start = () => {
+      if (!latestRequest) timer = setTimeout(check, probe || force ? 0 : 3000);
+    };
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true });
+  }
+
+  async function check(manual) {
+    clearTimeout(timer);
+    const request = ++latestRequest;
+    if (!desktop()) {
+      return { status: "disabled", reason: "请在 WAMX 桌面客户端中检查并安装更新。" };
+    }
+    let result;
     try {
-      var t = window.__TAURI__;
-      if (t && t.core && typeof t.core.invoke === "function") return t.core.invoke;
-    } catch (e) {}
-    return null;
+      const response = await fetch("/api/update/check" + (manual || force ? "?force=1" : ""), {cache: "no-store"});
+      const body = await response.json();
+      if (response.ok && body.ok && body.data) result = body.data;
+    } catch (e) { /* 服务不可达，手动检查时才提示 */ }
+    if (request !== latestRequest) return null;
+    if (!result) return {status: "error", reason: "无法连接本地更新服务，请稍后重试。"};
+    if (result.status !== "update_available") return result;
+    if (!result.latest || !result.download_url) {
+      return {status: "error", reason: "没有找到适用于此设备的安装包。"};
+    }
+
+    let skipped = false;
+    try { skipped = localStorage.getItem(skipKey) === result.latest; } catch (e) {}
+    result.prompt = result.mandatory === true || manual || force || !skipped;
+    // 客户端冒烟检查依赖原生探针日志。正式界面仅在用户确认下载时打开原生对话框。
+    if (probe && !manual && result.prompt && !result.can_self_update) {
+      window.__TAURI__.core.invoke("show_update_dialog", {
+        version: result.latest, current: result.current, notes: result.notes || "",
+        url: result.download_url, mandatory: result.mandatory === true,
+      }).catch(() => {});
+    }
+    return result;
   }
 
-  function skipped() {
-    try { return localStorage.getItem(SKIP_KEY) || ""; } catch (e) { return ""; }
-  }
-  function rememberSkip(version) {
-    try { if (version) localStorage.setItem(SKIP_KEY, version); } catch (e) {}
-  }
-
-  function showGate(payload) {
-    try {
-      if (typeof window.WAMX_ShowUpdateGate === "function") window.WAMX_ShowUpdateGate(payload);
-    } catch (e) { }
-  }
-  function showOptional(payload) {
-    try {
-      if (typeof window.WAMX_ShowUpdateOptional === "function") {
-        window.WAMX_ShowUpdateOptional(payload);
-        return true;
-      }
-    } catch (e) { }
-    return false;
-  }
-
-  function checkAndPrompt() {
-    // 只在桌面壳（Tauri）里跑：浏览器形态/无 IPC 时静默跳过，避免无意义的网络请求
-    var invoke = ipcInvoke();
-    if (!invoke) return;
-    if (html.getAttribute("data-shell") !== "tauri") return;
-
-    var url = "/api/update/check" + (q.force ? "?force=1" : "");
-    fetch(url, { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (res) {
-        if (!res || !res.ok) return;
-        var d = res.data || {};
-        if (d.status !== "update_available" || !d.latest || !d.download_url) return;
-        var mandatory = d.mandatory === true;
-        var canSelf = d.can_self_update === true;
-        // 强制更新不记 skip、每次启动都提示；可选更新按版本记忆
-        if (!mandatory && !q.force && skipped() === d.latest) return;
-        var payload = {
-          version: String(d.latest),
-          current: String(d.current || ""),
-          notes: String(d.notes || ""),
-          url: String(d.download_url),
-          can_self_update: canSelf,
-          program_size: Number(d.program_size || 0),
-        };
-        if (mandatory) {
-          showGate(payload);
-          // 不支持应用内自更新时，保留原生提示（一期路径；probe 自测也走这里）
-          if (!canSelf) {
-            invoke("show_update_dialog", {
-              version: payload.version,
-              current: payload.current,
-              notes: payload.notes,
-              url: payload.url,
-              mandatory: true,
-            }).catch(function () { });
-          }
-          return;
-        }
-        // 可选更新：支持自更新时用页面浮层；否则（macOS / probe 自测）走原生提示（保持一期行为）
-        if (canSelf && showOptional(payload)) return;
-        invoke("show_update_dialog", {
-          version: payload.version,
-          current: payload.current,
-          notes: payload.notes,
-          url: payload.url,
-          mandatory: false,
-        }).then(function (action) {
-          if (action === "skip") rememberSkip(d.latest);
-        }).catch(function () { });
-      })
-      .catch(function () { /* 静默：更新检查失败不影响使用 */ });
-  }
-
-  function schedule() {
-    var delay = q.probe || q.force ? 0 : 3000;
-    setTimeout(checkAndPrompt, delay);
-  }
-
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
+  window.WAMX_Update = {
+    schedule, check,
+    platform: id => platforms[id] || id || "",
+    skip(version) {
+      try { if (version) localStorage.setItem(skipKey, version); } catch (e) {}
+    },
+  };
 })();

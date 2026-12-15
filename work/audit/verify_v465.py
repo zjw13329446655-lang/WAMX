@@ -248,7 +248,7 @@ with sync_playwright() as p:
     mus_items = [x.replace("\n", "/") for x in pg.locator("#sidePanel .side-item").all_inner_texts()]
     ck(any("音乐标签" in x for x in mus_items) and not any("素材标签" in x for x in mus_items), "音乐库侧栏只列音乐标签", mus_items)
     # 多选 + 批量打标签
-    pg.locator(MUS + ' .content-head button[title="多选（Esc 退出）"]').click(); pg.wait_for_timeout(300)
+    pg.locator(MUS + ' .music-tools button[title="多选（Esc 退出）"]').click(); pg.wait_for_timeout(300)
     ck(pg.locator(".batch-bar").count() == 1, "音乐多选批量条出现")
     rows = pg.locator(MUS + " .music-row")
     rows.nth(0).click(); rows.nth(1).click(); pg.wait_for_timeout(300)
@@ -260,9 +260,16 @@ with sync_playwright() as p:
     pg.locator(".modal .modal-foot button", has_text="应用").click(); pg.wait_for_timeout(1200)
     tags_now = [t.inner_text() for t in pg.locator(MUS + " .music-row .music-tags").all()]
     ck(tags_now == ["音乐标签", "音乐标签"], "批量打标签生效", tags_now)
+    pg.locator(MUS + " .music-row").first.click()
+    pg.locator(".music-batch button", has_text="移除标签").click()
+    pg.locator(".modal .tag-pick .chip").first.click()
+    pg.locator(".modal .modal-foot button", has_text="移除标签").click()
+    pg.wait_for_timeout(600)
+    tags_after = pg.locator(MUS + " .music-row .music-tags").all_inner_texts()
+    ck(tags_after == ["—", "音乐标签"], "批量移除标签不影响未选曲目", tags_after)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     # 批量删除
-    pg.locator(MUS + ' .content-head button[title="多选（Esc 退出）"]').click(); pg.wait_for_timeout(300)
+    pg.locator(MUS + ' .music-tools button[title="多选（Esc 退出）"]').click(); pg.wait_for_timeout(300)
     pg.locator(MUS + " .music-row").nth(1).click(); pg.wait_for_timeout(200)
     pg.locator(".batch-bar button", has_text="删除").click(); pg.wait_for_timeout(400)
     pg.locator(".modal-foot button", has_text="确认删除").click(); pg.wait_for_timeout(1500)
@@ -275,6 +282,7 @@ with sync_playwright() as p:
     pg.click('nav[aria-label="主导航"] button[aria-label="任务后台"]'); pg.wait_for_timeout(1000)
     card = pg.locator(".stats-box.bc").inner_text()
     ck("正在出片" in card, "黑卡显示出片进度", card.replace("\n", " | "))
+    pg.locator(".page[data-page='task'] .content-head button", has_text="查看队列").click()
     pg.locator(".page[data-page='task'] .tabs .tab", has_text="成片").first.click(); pg.wait_for_timeout(700)
     pg.locator(".page[data-page='task'] button", has_text="导出清单").first.click(); pg.wait_for_timeout(700)
     ck(pg.locator(".bc-notice").count() == 1, "通知改浮层黑卡出现", pg.locator(".bc-notice").inner_text())
@@ -306,7 +314,7 @@ def test_ui(port: int) -> None:
         return
     checks = [
         "素材库侧栏只列素材标签", "音乐库侧栏只列音乐标签", "音乐多选批量条出现", "选中两首",
-        "批量打标签只出现音乐标签", "批量打标签生效", "批量删除生效（2 → 1）",
+        "批量打标签只出现音乐标签", "批量打标签生效", "批量移除标签不影响未选曲目", "批量删除生效（2 → 1）",
         "音乐标签管理标题", "黑卡显示出片进度", "通知改浮层黑卡出现",
         "浮层出现时黑卡仍是出片进度（卡不动）", "浮层叠在卡上方而不是盖住",
         "4s 后浮层消失、进度卡不受影响", "UI 无 console/pageerror",
