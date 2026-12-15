@@ -17,10 +17,10 @@
   })();
   </script>
   <script>
-  /* v4.79 桌面壳透明/降级：壳加载界面时带 ?shell=tauri|pywebview&glass=native|brand，
+  /* v4.88 桌面壳背景：壳加载界面时带 ?shell=tauri|pywebview&glass=native|brand，
      v4.80 再带 &frame=frameless（无边框圆角窗口），
-     在样式表之前落属性，避免启动闪一下实底（native=原生材质透壁纸，brand=内置品牌浅底）。
-     ?window=1 仍是浏览器里的模拟桌面预览，与 data-glass 可叠加（预览终态观感用 native）。 */
+     在样式表之前落属性，避免启动闪一下实底（brand=默认内置明暗背景，native=显式启用原生材质）。
+     ?window=1 仍是浏览器里的模拟桌面预览，与 data-glass 可叠加。 */
   (function () {
     var q = new URLSearchParams(location.search);
     var shell = q.get("shell");
@@ -99,6 +99,16 @@
 })();
 </script>
 
+<!-- 导航图标共用同一个渐变，按 24 × 24 画布取色，水平线条也能显示。 -->
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;pointer-events:none">
+  <defs>
+    <linearGradient id="wamx-aurora" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
+      <stop offset="0%" stop-color="var(--brand-300)"/>
+      <stop offset="45%" stop-color="var(--brand-500)"/>
+      <stop offset="100%" stop-color="var(--brand-600)"/>
+    </linearGradient>
+  </defs>
+</svg>
 <div id="app" v-cloak>
   <div class="frame-chrome" id="frameChrome">
     <div class="frame-bar" data-tauri-drag-region="deep"></div>
@@ -2086,7 +2096,7 @@
       </span>
     </div>
     <div class="set-row">
-      <span class="set-label" title="花哨壁纸或低端机时改用实底">减少透明</span>
+      <span class="set-label" title="将渐变背景和半透明面板切换为实色">减少透明</span>
       <label class="switch" title="减少透明">
         <input type="checkbox" v-model="reduceTransparency" @change="applyTransparency" aria-label="减少透明"/>
         <span class="track"></span><span class="knob"></span>

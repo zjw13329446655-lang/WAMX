@@ -34,12 +34,14 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def window(exe, data, maximized):
+def window(exe, data, maximized, native=False):
     data.mkdir()
     state = data / "window-state.json"
     state.write_text(json.dumps(dict(x=30, y=50, w=1060, h=690, maximized=maximized)), encoding="utf-8")
     port = port_number()
     env = dict(environment(), WAMX_PORT=str(port), WAMX_DATA_ROOT=str(data), WAMX_SHELL_SMOKE="1")
+    if native:
+        env["WAMX_GLASS"] = "native"
     subprocess.run([exe], cwd=exe.parent, env=env, check=True, timeout=135,
                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     logs = data / "logs"
@@ -52,9 +54,12 @@ def window(exe, data, maximized):
             f"窗口没有正确响应 {probe}，请查看窗口状态和 IPC")
     if os.name == "nt":
         require("Windows Job Object 已关联" in log, "进程组未关联")
+    if not native:
+        require(smoke["glass"] == "brand" and smoke["material"] is None and
+                "glass=brand" in smoke["url"], "默认窗口应使用固定背景，不能透出桌面")
     else:
         radius = 0 if maximized else 30
-        require(smoke["material"] == "vibrancy" and
+        require(smoke["glass"] == "native" and smoke["material"] == "vibrancy" and
                 log.split("macOS vibrancy radius=")[-1].startswith(str(radius) + "pt"),
                 f"原生圆角未同步为 {radius}pt")
     time.sleep(1)
@@ -176,6 +181,9 @@ def validate(app, sample, version, commit):
         root = Path(temp).resolve()  # macOS 的 /var 可能是 /private/var 的符号链接
         result = render(resources, root / "render", sample, version, commit)
         result["windows"] = [window(exe, root / str(m), m) for m in (False, True)]
+        if not win:
+            result["nativeOverride"] = [window(exe, root / f"native-{m}", m, native=True)
+                                        for m in (False, True)]
         return result
 
 

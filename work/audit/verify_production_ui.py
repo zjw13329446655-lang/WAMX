@@ -24,6 +24,15 @@ def seed(lib):
                            (sid, pos % 2 + 1, letter, pos))
 
 
+def check_selection(page):
+    for selector in ('.config-col .check input:checked + .box', '.swap-card.on', '.ratio-card.on'):
+        target = page.locator(selector).first
+        expect(target).to_be_visible()
+        assert 'linear-gradient' in target.evaluate('el => getComputedStyle(el).backgroundImage'), selector
+    assert page.locator('.ratio-card:not(.on)').first.evaluate(
+        'el => getComputedStyle(el).backgroundImage') == 'none'
+
+
 def exercise(page, port, lib):
     errors = []
     page.on('pageerror', lambda err: errors.append(str(err)))
@@ -40,6 +49,7 @@ def exercise(page, port, lib):
     expect(page.locator('.check-card strong')).to_have_text('20 条缺少候选')
     expect(page.locator('.check-totals b').first).to_have_text('20 条')
     expect(page.locator('.check-notices small')).to_contain_text('10 条将使用跨比例素材')
+    check_selection(page)
     page.screenshot(path=SHOTS / 'form.png')
     page.locator('.task-footer button', has_text='去补候选').click()
     expect(page.locator('.fw-cell[aria-pressed=true]')).to_have_text('待补')
@@ -74,6 +84,7 @@ def exercise(page, port, lib):
     page.set_viewport_size({'width':1024,'height':720})
     page.evaluate("document.documentElement.setAttribute('data-theme','dark')")
     page.wait_for_timeout(450)
+    check_selection(page)
     page.screenshot(path=SHOTS / 'form-dark.png')
     page.locator('[data-page=task] .content-head button', has_text='查看队列').click()
     expect(page.locator('.recent-grid button')).to_have_count(2)

@@ -100,6 +100,7 @@ def main() -> None:
     port = free_port()
     data = Path(tempfile.mkdtemp(prefix="wamx-mac-verify-"))
     env = dict(os.environ, WAMX_SHELL_SMOKE="1", WAMX_PORT=str(port), WAMX_DATA_ROOT=str(data))
+    env.pop("WAMX_GLASS", None)
     proc = subprocess.Popen([str(exe)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         out, _ = proc.communicate(timeout=120)
@@ -116,9 +117,8 @@ def main() -> None:
         check("页面真实加载（page_loaded）", d.get("page_loaded") is True, json.dumps(d, ensure_ascii=False)[:120])
         check("导航 URL 带壳参数", "shell=tauri" in (d.get("url") or ""), str(d.get("url")))
         check("窗口形态 frameless", d.get("frame") == "frameless", str(d.get("frame")))
-        if d.get("material") == "vibrancy":
-            log = (data / "logs" / "desktop-shell.log").read_text(encoding="utf-8")
-            check("页面与原生材质圆角同步", "macOS vibrancy radius=30pt" in log)
+        check("默认使用固定工作台背景", d.get("glass") == "brand" and d.get("material") is None
+              and "glass=brand" in d.get("url", ""))
     check("数据根 logs 生成（用户目录/临时目录可写）", (data / "logs").is_dir(), str(data / "logs"))
     for sub in ("library", "output"):
         print(f"  INFO 数据根 {sub} 存在：{(data / sub).is_dir()}（后端首次启动会创建）")
@@ -129,7 +129,7 @@ def main() -> None:
     fake_home = Path(tempfile.mkdtemp(prefix="wamx-mac-home-"))
     port2 = free_port()
     env2 = {k: v for k, v in os.environ.items() if k != "WAMX_DATA_ROOT"}
-    env2.update(HOME=str(fake_home), WAMX_SHELL_SMOKE="1", WAMX_PORT=str(port2))
+    env2.update(HOME=str(fake_home), WAMX_SHELL_SMOKE="1", WAMX_PORT=str(port2), WAMX_GLASS="native")
     proc2 = subprocess.Popen([str(exe)], env=env2, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         out2, _ = proc2.communicate(timeout=120)
@@ -142,6 +142,11 @@ def main() -> None:
     check("默认数据根 = ~/Library/Application Support/WAMX", default_root.is_dir(), str(default_root))
     smoke2 = default_root / "logs" / "shell-smoke.json"
     check("默认数据根下写出冒烟状态", smoke2.is_file(), str(smoke2))
+    if smoke2.is_file():
+        d2 = json.loads(smoke2.read_text(encoding="utf-8"))
+        log = (default_root / "logs" / "desktop-shell.log").read_text(encoding="utf-8")
+        check("指定原生材质时同步 30pt 圆角", d2.get("glass") == "native" and
+              d2.get("material") == "vibrancy" and "macOS vibrancy radius=30pt" in log)
     check("壳日志打印资源根 = .app/Contents/Resources",
           "Contents/Resources" in out2, (out2 or "")[-160:])
     shutil.rmtree(fake_home, ignore_errors=True)

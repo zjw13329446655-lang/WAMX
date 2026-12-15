@@ -22,11 +22,11 @@ html[data-frame-os="mac"] .access-tools { left:86px; }
 }
 .access-new {
   display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r-pill);
-  background:var(--selection-bg); color:var(--selection-edge); padding:3px 5px;
+  background:var(--selection-fill); color:var(--selection-edge); padding:3px 5px;
   font-size:var(--fs-11); font-weight:600; line-height:1.15;
 }
 @media (max-width:1259px) {
-  .access-new { width:6px; height:6px; background:var(--selection-edge); padding:0; }
+  .access-new { width:6px; height:6px; background:var(--selection-control); padding:0; }
   .access-new span { display:none; }
 }
 .settings-pop { max-height:calc(100% - var(--titlebar-h) - var(--shell-pad)); overflow:auto; }
@@ -140,7 +140,7 @@ html[data-transparency="solid"] .access-modal { -webkit-backdrop-filter:none; ba
 }
 .update-emblem img { width:41px; }
 .update-emblem svg {
-  position:absolute; bottom:0; right:0; color:var(--selection-ink); background:var(--selection-mark);
+  position:absolute; bottom:0; right:0; color:var(--selection-ink); background:var(--aurora-grad);
   border-radius:50%; width:20px; height:20px; padding:2px; box-shadow:0 0 0 2px var(--bg-2);
 }
 .update-card .update-title { font-size:23px; font-weight:640; letter-spacing:-.7px; overflow-wrap:anywhere; }
@@ -156,6 +156,7 @@ html[data-transparency="solid"] .access-modal { -webkit-backdrop-filter:none; ba
 .update-card .upd-actions .btn { margin:0; width:auto; height:36px; padding:0 18px; font-size:var(--fs-13); }
 .update-recheck { margin-right:auto; padding:0 4px; }
 .update-card .upd-note, .update-card .upd-err { overflow-wrap:anywhere; }
+.update-card .upd-bar > i { background:var(--selection-progress); }
 .update-card .upd-bar, .update-card .upd-bar > i { border-radius:var(--r-pill); }
 .update-card .upd-meta { gap:8px; flex-wrap:wrap; }
 .update-card .upd-meta span:first-child { color:var(--text-1); font-weight:600; }

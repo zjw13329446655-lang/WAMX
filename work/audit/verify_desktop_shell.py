@@ -213,6 +213,7 @@ def run_shell_smoke(extra_env: dict | None = None) -> tuple[subprocess.Popen, st
     if marker.is_file():
         marker.unlink()
     env = dict(os.environ)
+    env.pop("WAMX_GLASS", None)
     env.update({
         "QCMIX_LIBRARY_DIR": str(lib),
         "QCMIX_OUTPUT_DIR": str(out),
@@ -248,10 +249,11 @@ def test_tauri_shell() -> None:
         check("页面加载完成: http://127.0.0.1" in text, "壳内 WebView 真实加载了 127.0.0.1 页面")
         check("SMOKE: 页面就绪" in text, "壳日志包含 smoke 就绪标记")
         check("shell=tauri" in text, "导航 URL 带壳参数 shell=tauri", _first(text, "shell=tauri"))
-        check("glass=native" in text or "glass=brand" in text, "导航 URL 带玻璃形态 glass=native|brand",
+        check("glass=brand" in text, "默认导航 URL 使用固定工作台背景",
               _first(text, "glass="))
         state = json.loads(marker.read_text()) if marker.is_file() else {}
-        check(state.get("glass") in ("native", "brand"), "冒烟状态文件写出 glass 形态", str(state.get("glass")))
+        check(state.get("glass") == "brand" and state.get("material") is None,
+              "默认不启用系统材质", str(state.get("glass")))
         check("shell=tauri" in str(state.get("url", "")), "冒烟状态 url 与日志一致", str(state.get("url"))[:80])
         # v4.80 无边框圆角窗口
         check("frame=frameless" in text, "导航 URL 带无边框窗口参数 frame=frameless", _first(text, "frame="))
@@ -271,7 +273,7 @@ def test_tauri_shell() -> None:
 def test_tauri_glass_brand_override() -> None:
     if skip_if_external_running():
         return
-    print("[E] 壳层 WAMX_GLASS=brand 强制降级（材质不可用时走内置品牌浅底）")
+    print("[E] 壳层兼容显式指定 WAMX_GLASS=brand")
     if not find_tauri_bin():
         print("  SKIP 未找到 Tauri 壳二进制")
         return

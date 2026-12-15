@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "work" / ".cache"
@@ -349,16 +349,17 @@ def summary_pair(page):
 
 
 def notice_text(pg, timeout: int = 3000) -> str:
-    """v4.64 起底部 Toast 退役：读黑卡回执（卡内）或浮层黑卡的文案。"""
+    """浮层可能随抽屉关闭而移入侧栏。在同一帧定位并读取可见回执。"""
     try:
-        pg.wait_for_selector(".kreceipt .txt, .bc-notice .txt", timeout=timeout)
-    except Exception:
-        pass
-    if pg.locator(".bc-notice").count():
-        return pg.locator(".bc-notice").inner_text()
-    if pg.locator(".kreceipt").count():
-        return pg.locator(".kreceipt").inner_text()
-    return ""
+        return pg.wait_for_function("""() => {
+            for (const selector of ['.bc-notice .txt', '.kreceipt .txt']) {
+                const node = document.querySelector(selector);
+                if (node?.getClientRects().length && node.innerText.trim())
+                    return node.parentElement.innerText;
+            }
+        }""", timeout=timeout).json_value()
+    except PlaywrightTimeoutError:
+        return ""
 
 
 def pick_music(page, name: str, confirm: str = "使用这首") -> None:
@@ -948,8 +949,8 @@ def run_bgm_1366_light(browser) -> None:
 
     # 提交 payload：真实后端创建 + 逐字段比对
     pg.locator(".pd-start").click()
-    pg.wait_for_timeout(3200)
-    _t = notice_text(pg)
+    _t = notice_text(pg, timeout=6200)
+    pg.locator(".pack-drawer").wait_for(state="detached", timeout=3200)
     # 任务可能很快出完：回执可能先后是「任务 X 已提交」或「出片完成」，两者都算成功
     check("真实创建任务成功（回执 任务已提交 / 出片完成）",
           ("已提交" in _t) or ("出片完成" in _t), _t)

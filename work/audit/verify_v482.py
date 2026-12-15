@@ -16,7 +16,7 @@
    aria-label 正确；浏览器无 IPC → 禁用 + data-frame-ipc=fail；
 6) 最大化：圆角/描边取消、标题带实底、按钮切「还原」；
 7) 减少透明（设置项 solid + 系统 prefers-reduced-transparency）：整窗实底、圆角取消、标题带实底无 blur；
-8) 品牌浅底降级（glass=brand）：背景渐变画在 #app 上；
+8) 默认工作台背景（glass=brand）：背景渐变画在 #app 上；
 9) 抽屉 / 弹窗仍落在卡片内；
 10) 1366×800 / 1024×700 × 浅/深 × 四页：无横向滚动、console 0；截图 work/ui-shots/v4.82/；
 11) 非 frameless（浏览器默认）：窗口 chrome 隐藏、#app 不固定、body 实底。
@@ -424,6 +424,7 @@ def test_material_corners(browser) -> None:
         ctx = new_ctx(browser, 1024, 700, theme, platform="mac")
         ctx.add_init_script("""window.radii = [];
             window.__TAURI__ = {core:{invoke:async (cmd, args) => {
+                if (cmd === 'license_status') return {status:'licensed'};
                 if (cmd === 'set_material_theme') window.radii.push(args.radius);
             }}};""")
         pg = ctx.new_page()
@@ -442,6 +443,25 @@ def test_material_corners(browser) -> None:
                     parseFloat(getComputedStyle(document.querySelector(sel)).borderTopLeftRadius))""")
                 if glass == "native":
                     vals.append(pg.evaluate("window.radii.at(-1)"))
+                else:
+                    surface = pg.evaluate("""() => {
+                        const style = (s, pseudo) => getComputedStyle(document.querySelector(s), pseudo);
+                        return {
+                            gradient: style('#app').backgroundImage.includes('radial-gradient'),
+                            wash: style('.glass-wash').display,
+                            title: style('.frame-chrome').backgroundColor,
+                            mark: style('.rail .nav-pill','::before').backgroundImage,
+                            icon: style('.rail-btn.active svg').stroke
+                        };
+                    }""")
+                    check(f"{theme}/{mode}：固定背景贯穿标题栏，关闭桌面柔化层",
+                          surface["gradient"] == (mode != "solid") and surface["wash"] == "none"
+                          and (surface["title"] == "rgba(0, 0, 0, 0)") == (mode != "solid"),
+                          str(surface))
+                    if mode == "normal":
+                        check(f"{theme}：导航指示与图标使用极光渐变",
+                              "linear-gradient" in surface["mark"] and "wamx-aurora" in surface["icon"],
+                              str(surface))
                 # 截取切换完成后的稳态，避免把从实色过渡到透明时的帧当作漏底。
                 img = Image.open(io.BytesIO(pg.screenshot(omit_background=True, animations="disabled"))).convert("RGBA")
                 alpha = [img.getpixel((x, y))[3] for x in (2, img.width-3) for y in (2, img.height-3)]

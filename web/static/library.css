@@ -74,7 +74,7 @@
 .lib-sheet .card:focus-visible { outline:2px solid var(--focus-ring); outline-offset:5px; }
 .lib-sheet .card .card-check { color:#fff; }
 .lib-sheet .card.sel .card-check {
-  color:var(--selection-ink); background:var(--selection-mark); border-color:var(--selection-mark); box-shadow:0 0 0 .5px var(--line-1);
+  color:var(--selection-ink); background:var(--aurora-grad); border-color:transparent; box-shadow:0 0 0 .5px var(--line-1);
 }
 .lib-sheet .grid .card:not(.sel) .card-check { pointer-events:none; }
 .select-mode .lib-sheet .grid .card:not(.sel) .card-check { pointer-events:auto; }
@@ -101,7 +101,7 @@
 .lib-list .card > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .lib-sheet .lib-list .card:nth-child(even) { background:color-mix(in srgb,var(--text-1) 3%,transparent); }
 .lib-sheet .lib-list .card:hover { background:var(--accent-bg); }
-.lib-sheet .lib-list .card.sel { background:var(--selection-bg); color:var(--text-1); }
+.lib-sheet .lib-list .card.sel { background:var(--selection-fill); color:var(--text-1); }
 .lib-list .card-info { padding:0; color:var(--text-1); }
 .lib-list .card .thumb { width:28px; height:48px; border-radius:5px; }
 .lib-list .card .miss { display:none; }
@@ -161,7 +161,7 @@
 .review-tags input, .review-tags button { font-size:var(--fs-12); height:26px; padding:0 8px; background:var(--accent-bg); border-radius:6px; }
 .review-tags input { width:94px; }
 .review-tags button { max-width:100%; overflow:hidden; }
-.review-tags button[aria-pressed="true"] { background:var(--selection-bg); color:var(--selection-edge); }
+.review-tags button[aria-pressed="true"] { background:var(--selection-fill); color:var(--selection-edge); }
 .review-tags button[aria-pressed="true"]::before { content:"✓"; }
 .review-fields dl {
   border-block:1px solid var(--line-1); margin:16px 0; padding:16px 0; font-variant-numeric:tabular-nums;

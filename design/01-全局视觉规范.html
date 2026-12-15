@@ -95,7 +95,7 @@
 
   <div class="sect">
     <h2><span class="no">00</span>总览</h2>
-    <p class="lead">v3.0 视觉语言：<b style="color:var(--text-1)">黑白灰</b>承担层级与状态 + <b style="color:var(--text-1)">唯一品牌绿</b>（只做品牌 / 选中 / 光效 / 标签点）+ <b style="color:var(--text-1)">黑面</b>重点（导航轨 / 黑色统计卡 / 黑色主按钮）+ <b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）+ <b style="color:var(--text-1)">大圆角</b>（8 / 14 / 24 / 28 / 30 / pill）。产品界面无顶栏：56px 深色玻璃图标轨 + 240px 玻璃筛选栏 + 不透明内容区。完整口径以 DESIGN.md v3.4 为准；<b style="color:var(--text-1)">探索期结束，v3.1 起严格执行</b>。</p>
+    <p class="lead">v3.0 视觉语言：<b style="color:var(--text-1)">黑白灰</b>承担层级与状态 + <b style="color:var(--text-1)">唯一品牌绿</b>（只做品牌 / 选中 / 进度 / 光效 / 标签点）+ <b style="color:var(--text-1)">黑面</b>重点（导航轨 / 黑色统计卡 / 黑色主按钮）+ <b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）+ <b style="color:var(--text-1)">大圆角</b>（8 / 14 / 24 / 28 / 30 / pill）。产品界面无顶栏：56px 深色玻璃图标轨 + 240px 玻璃筛选栏 + 不透明内容区。完整口径以 DESIGN.md v3.4 为准；<b style="color:var(--text-1)">探索期结束，v3.1 起严格执行</b>。</p>
     <div class="info-strip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
       <span>硬约束自检：<b>零外链</b>（无 CDN/在线字体/图标库，图标全部内联 SVG，Logo 为本地文件）· <b>无构建</b>（纯 CSS 变量 + 现代 CSS）· <b>微交互 160ms、层切换 240ms</b>；<b>reduced-motion 全站降级、reduced-transparency 实底</b> · <b>1366×768 可用、内容 4 列（1024 → 3 列）</b>。</span>
@@ -104,7 +104,7 @@
 
   <div class="sect">
     <h2><span class="no">01</span>色彩系统（黑白灰 + 唯一品牌绿 + 黑面 + 壳层玻璃）</h2>
-    <p class="lead"><b style="color:var(--text-1)">黑白灰</b>继续承担层级与状态（填充 / 描边 / 虚线 + 文字图标双编码）；v3.0 新增<b style="color:var(--text-1)">品牌绿</b>为全站唯一允许的彩色，且只做品牌 / 选中 / 光效 / 标签点，不做状态语义；新增<b style="color:var(--text-1)">黑面</b>（导航轨 / 黑色统计卡 / 黑色主按钮）与<b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）。两套主题共用同一组 token，切换 <code>data-theme="dark"</code>（右上角按钮实时切换，默认跟随系统）。</p>
+    <p class="lead"><b style="color:var(--text-1)">黑白灰</b>继续承担层级与状态（填充 / 描边 / 虚线 + 文字图标双编码）；v3.0 新增<b style="color:var(--text-1)">品牌绿</b>为全站唯一允许的彩色，且只做品牌 / 选中 / 进度 / 光效 / 标签点，不做状态语义；新增<b style="color:var(--text-1)">黑面</b>（导航轨 / 黑色统计卡 / 黑色主按钮）与<b style="color:var(--text-1)">壳层玻璃</b>（只允许导航轨与筛选栏）。两套主题共用同一组 token，切换 <code>data-theme="dark"</code>（右上角按钮实时切换，默认跟随系统）。</p>
     <div class="demo-box">
       <div class="cap">浅色主题（默认）</div>
       <div class="swatches">
@@ -135,22 +135,24 @@
       </div>
     </div>
     <div class="demo-box mt3">
-      <div class="cap">品牌绿阶（唯一允许的彩色；只做品牌 / 选中 / 光效 / 标签点，不做状态语义）</div>
+      <div class="cap">v4.88 极光绿渐变 · 0% 薄荷 → 45% 极光绿 → 100% 青绿</div>
       <div class="swatches">
-        <div class="sw"><div class="c" style="background:var(--brand-50)"></div><div class="i"><b>--brand-50</b><span>#F4FFD9 · 品牌底色阶</span></div></div>
-        <div class="sw"><div class="c" style="background:var(--brand-300)"></div><div class="i"><b>--brand-300</b><span>#DDFC8E · 次级光效</span></div></div>
-        <div class="sw"><div class="c" style="background:var(--brand-500)"></div><div class="i"><b>--brand-500</b><span>#C9F45B · 主品牌绿</span></div></div>
-        <div class="sw"><div class="c" style="background:var(--brand-600)"></div><div class="i"><b>--brand-600</b><span>#B4E83C · 品牌绿 Hover / 选中</span></div></div>
-        <div class="sw"><div class="c" style="background:var(--brand-700)"></div><div class="i"><b>--brand-700</b><span>#4A6308 · 浅色主题绿字 6.82:1</span></div></div>
-        <div class="sw"><div class="c" style="background:var(--brand-500);display:flex;align-items:center;justify-content:center;color:var(--brand-ink);font:600 13px var(--font-ui)">Aa 墨字</div><div class="i"><b>--brand-ink</b><span>#1D1D1F · 绿底墨字 13.28:1</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--aurora-grad)"></div><div class="i"><b>--aurora-grad</b><span>135° 导航与选中标记</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--selection-fill)"></div><div class="i"><b>--selection-fill</b><span>选中行与尺寸卡</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-50)"></div><div class="i"><b>--brand-50</b><span>#D8F3EB · 品牌底色阶</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-300)"></div><div class="i"><b>--brand-300</b><span>#A5F5DB · 次级光效</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-500)"></div><div class="i"><b>--brand-500</b><span>#68E6BD · 主品牌绿</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-600)"></div><div class="i"><b>--brand-600</b><span>#21C8B2 · 品牌绿 Hover / 选中</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-700)"></div><div class="i"><b>--brand-700</b><span>#00765E · 浅色主题绿字 5.60:1</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--brand-500);display:flex;align-items:center;justify-content:center;color:var(--brand-ink);font:600 13px var(--font-ui)">Aa 墨字</div><div class="i"><b>--brand-ink</b><span>#1D1D1F · 绿底墨字 10.93:1</span></div></div>
         <div class="sw"><div class="c" style="background:var(--ink-card);display:flex;align-items:center;justify-content:center;color:var(--brand-500);font:600 13px var(--font-ui)">Aa 绿字</div><div class="i"><b>--brand-text</b><span>浅色 = brand-700；深色 = brand-500</span></div></div>
       </div>
       <div class="row-wrap mt3">
-        <span style="color:var(--brand-text);font-weight:500">浅色主题品牌绿字 --brand-text（深绿 6.82:1，字号 ≥12，仅强调）</span>
-        <span style="background:var(--brand-500);color:var(--brand-ink);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">绿底墨字 13.28:1</span>
-        <span style="background:var(--ink-card);color:var(--brand-500);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">深色 / 黑底绿字 15.6:1</span>
+        <span style="color:var(--brand-text);font-weight:500">浅色主题品牌绿字 --brand-text（深绿 5.60:1，字号 ≥12，仅强调）</span>
+        <span style="background:var(--brand-500);color:var(--brand-ink);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">绿底墨字 10.93:1</span>
+        <span style="background:var(--ink-card);color:var(--brand-500);padding:4px 12px;border-radius:var(--r-pill);font-weight:500">深色 / 黑底绿字 12.33:1</span>
       </div>
-      <p class="note mt2">绿只出现在品牌标识、选中态与光效；<b>不做</b>成功 / 失败等状态语义、<b>不做</b>彩色阴影（--glow-brand 品牌光晕除外）。<b>禁止绿字 / 绿描边放白底</b>（荧光绿 / 白 1.27:1，不可读）。</p>
+      <p class="note mt2">极光绿用于导航、选中、运行进度与品牌细节；<b>不做</b>成功 / 失败等状态语义、<b>不做</b>彩色阴影（--glow-brand 品牌光晕除外）。<b>禁止亮绿字 / 亮绿描边放白底</b>（极光绿 / 白 1.54:1，不可读）。</p>
     </div>
 
     <div class="demo-box mt3">
@@ -165,7 +167,7 @@
     </div>
 
     <div class="demo-box mt3">
-      <div class="cap">壳层玻璃（白名单：只允许导航轨 / 筛选栏；内容区与卡片保持不透明）</div>
+      <div class="cap">早期玻璃样张 · v4.88 工作台使用固定背景和局部半透明面板</div>
       <div class="swatches">
         <div class="sw"><div class="c" style="background:var(--glass-rail-bg)"></div><div class="i"><b>--glass-rail-bg</b><span>rgba(10,10,14,.54) · 深色轨</span></div></div>
         <div class="sw"><div class="c" style="background:var(--glass-side-bg)"></div><div class="i"><b>--glass-side-bg</b><span>rgba(255,255,255,.46) · 筛选栏</span></div></div>
@@ -179,12 +181,12 @@
       <div class="row-wrap">
         <table class="states">
           <tr><th>组合</th><th>比例</th><th>用途</th></tr>
-          <tr><td>墨黑 #1D1D1F / 荧光绿 #C9F45B</td><td><b>13.28:1</b></td><td>绿底墨字（绿徽标 / 品牌块）</td></tr>
-          <tr><td>深绿 #4A6308 / 白</td><td><b>6.82:1</b></td><td>浅色主题绿字（仅强调，字号 ≥12）</td></tr>
-          <tr><td>荧光绿 #C9F45B / #0A0A0E</td><td><b>15.6:1</b></td><td>深色主题绿字 / 描边 / 发光</td></tr>
+          <tr><td>墨黑 #1D1D1F / 极光绿 #68E6BD</td><td><b>10.93:1</b></td><td>绿底墨字（绿徽标 / 品牌块）</td></tr>
+          <tr><td>深绿 #00765E / 白</td><td><b>5.60:1</b></td><td>浅色主题绿字（仅强调，字号 ≥12）</td></tr>
+          <tr><td>极光绿 #68E6BD / #0A0A0E</td><td><b>12.84:1</b></td><td>深色主题绿字 / 描边 / 发光</td></tr>
           <tr><td>白 / 黑卡 #101014</td><td><b>17.4:1</b></td><td>黑卡正文</td></tr>
           <tr><td>白 56% / 黑卡 #101014</td><td><b>6.43:1</b></td><td>黑卡次级文字（11px 起）</td></tr>
-          <tr><td>荧光绿 / 白</td><td><b>1.27:1</b></td><td><b>禁止</b>绿字 / 绿描边放白底</td></tr>
+          <tr><td>极光绿 / 白</td><td><b>1.54:1</b></td><td><b>禁止</b>绿字 / 绿描边放白底</td></tr>
         </table>
       </div>
     </div>
@@ -207,7 +209,7 @@
       <div class="cap">禁令（v3.0 起收紧）</div>
       <div class="error-banner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
-        <span><b>只允许品牌绿，且只做品牌 / 选中 / 光效 / 标签点。</b>禁止：其他任何色相（蓝 / 红 / 黄 / 紫…）；彩色状态语义（成功绿 / 失败红 / 警告黄）；彩色阴影或彩色发光（--glow-brand 品牌光晕除外）；绿字或绿描边放白底（1.27:1 不可读）。</span>
+        <span><b>只允许品牌绿，且只做品牌 / 选中 / 进度 / 光效 / 标签点。</b>禁止：其他任何色相（蓝 / 红 / 黄 / 紫…）；彩色状态语义（成功绿 / 失败红 / 警告黄）；彩色阴影或彩色发光（--glow-brand 品牌光晕除外）；绿字或绿描边放白底（1.54:1 不可读）。</span>
       </div>
     </div>
 
@@ -216,7 +218,7 @@
       <div class="row-wrap">
         <a href="javascript:void(0)">这是一个链接</a>
         <input class="input" style="width:220px" placeholder="Tab 聚焦查看焦点环"/>
-        <span class="note">正文对比度：浅色 15.46:1 / 深色 18.15:1；中性墨色 + 唯一品牌绿（仅品牌 / 选中 / 光效），无第二强调色。深色轨与玻璃面焦点环为白 65% + 绿光外晕。</span>
+        <span class="note">正文对比度：浅色 15.46:1 / 深色 18.15:1；中性墨色 + 唯一品牌绿（仅品牌 / 选中 / 进度 / 光效），无第二强调色。深色轨与玻璃面焦点环为白 65% + 绿光外晕。</span>
       </div>
     </div>
   </div>
@@ -483,7 +485,7 @@
 
   <div class="sect">
     <h2><span class="no">08</span>按钮（黑色主按钮体系）</h2>
-    <p class="lead">主按钮黑色（v3.0 起黑色主按钮 = 三类黑面之一，一屏黑色重点面 ≤3：图标轨 + 黑色统计卡 + 主按钮），带柔投影；<b style="color:var(--text-1)">品牌绿不做主操作色</b>（绿只做品牌 / 选中 / 光效 / 标签点）。破坏操作默认用虚线墨描边（.btn-danger），确认删除/移除等不可逆动作才用实心墨底 + 斜纹（.btn-danger-solid）；加载态旋转环替换图标。</p>
+    <p class="lead">主按钮黑色（v3.0 起黑色主按钮 = 三类黑面之一，一屏黑色重点面 ≤3：图标轨 + 黑色统计卡 + 主按钮），带柔投影；<b style="color:var(--text-1)">品牌绿不做主操作色</b>（绿只做品牌 / 选中 / 进度 / 光效 / 标签点）。破坏操作默认用虚线墨描边（.btn-danger），确认删除/移除等不可逆动作才用实心墨底 + 斜纹（.btn-danger-solid）；加载态旋转环替换图标。</p>
     <div class="demo-box">
       <div class="cap">变体</div>
       <div class="row-wrap">
@@ -700,7 +702,7 @@
     <div class="demo-box">
       <table class="states spec-table">
         <tr><th>领域</th><th>v3.0 变更</th></tr>
-        <tr><td><b>颜色</b></td><td>新增品牌绿 5 阶 + --brand-ink / --brand-text / --glow-brand；唯一彩色，只做品牌 / 选中 / 光效 / 标签点，不承担状态语义；禁止其他色相、彩色状态、彩色阴影；绿字禁放白底（1.27:1）。</td></tr>
+        <tr><td><b>颜色</b></td><td>新增品牌绿 5 阶 + --brand-ink / --brand-text / --glow-brand；唯一彩色，只做品牌 / 选中 / 进度 / 光效 / 标签点，不承担状态语义；禁止其他色相、彩色状态、彩色阴影；绿字禁放白底（1.54:1）。</td></tr>
         <tr><td><b>黑面 / 玻璃</b></td><td>--ink-card / --ink-card-2 / --ink-card-line / --ink-text / --ink-text-2；玻璃白名单 = 图标轨 + 筛选栏，内容区与卡片不透明；不支持 backdrop-filter 或 reduced-transparency → 实底。</td></tr>
         <tr><td><b>布局</b></td><td>产品界面移除顶栏：56px 图标轨（W 标在轨顶）+ 240px 筛选栏 + 不透明内容区；固定 4 列（1366）/ 3 列（1024）；筛选栏可收起（240→0，240ms，收起变宽不加列）；窗口圆角 30 由桌面壳提供。</td></tr>
         <tr><td><b>形状</b></td><td>半径档统一为 8 / 14 / 24 / 28 / 30 / pill（--r-1 … --r-6）；卡片 24、面板 / 弹窗 28；同屏 ≤4 种。</td></tr>

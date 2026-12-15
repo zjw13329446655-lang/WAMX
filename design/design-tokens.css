@@ -1,5 +1,5 @@
 /* ============================================================
-   WAMX · 全局视觉规范 tokens（v9.6，2026-12-15 · v4.87 工作台、完整画面与统一选中态 · v4.30 侧栏黑卡状态形变：紧凑/展开/回执三态高度弹簧 + 内容交叉淡入；v4.8 任务页极光绿：CTA/固定组/进度条极光渐变与充能/完成动效；v8.4 v4.4 动效铺开；v8.3 v4.3 动效体系；v8.2 v4.2 筛选栏动效；v8.1 v4.1 导航；v8.0 v4 悬浮工作台）
+   WAMX · 全局视觉规范 tokens（v9.7，2026-12-15 · v4.88 固定背景与极光绿渐变 · v4.87 工作台、完整画面与统一选中态 · v4.30 侧栏黑卡状态形变：紧凑/展开/回执三态高度弹簧 + 内容交叉淡入；v4.8 任务页极光绿：CTA/固定组/进度条极光渐变与充能/完成动效；v8.4 v4.4 动效铺开；v8.3 v4.3 动效体系；v8.2 v4.2 筛选栏动效；v8.1 v4.1 导航；v8.0 v4 悬浮工作台）
    2026-12-09 v4.44 P1 修复（无 token 值变化）：确认弹窗小字重排（正文左对齐 + 选项行）、accent-bg 上 12px 信息文字改 text-1
    2026-12-09 v8.7 任务页两栏挤压（v4.51）：新增 --task-col-w-narrow:430px（1201–1400 收窄配置列，队列行多 60px；--task-col-w 仍 490）
    2026-12-10 v8.9 新功能（v4.63）：新增 --media-mark / --media-mark-ink / --media-mark-fill（压在素材画面上的框选标线，主题无关）
@@ -50,25 +50,31 @@
   --on-accent:     #ffffff;
   --focus-ring:    rgba(0,0,0,.65);
 
-  /* ── 品牌绿（v3.0 唯一允许的彩色；只做品牌/选中/光效，不做状态语义）──
-     规则：绿字/绿描边禁止放白底（荧光绿 / 白仅 1.27:1）；
-     浅色主题强调绿字用 --brand-text(=--brand-700, 6.82:1)，深色主题覆盖为 --brand-500。 */
-  --brand-50:#F4FFD9; --brand-300:#DDFC8E; --brand-500:#C9F45B; --brand-600:#B4E83C; --brand-700:#4A6308;
-  --selection-mark:#68e6bd;
-  --selection-edge:#00765e;
-  --selection-bg:#d8f3eb;
+  /* v4.88 极光绿。亮色用于深底和选中标记，浅底文字和边线用 700。 */
+  --brand-50:#D8F3EB; --brand-300:#A5F5DB; --brand-500:#68E6BD; --brand-600:#21C8B2; --brand-700:#00765E;
+  --brand-ink:#1D1D1F;
+  --brand-text:var(--brand-700);
+  --selection-mark:var(--brand-500);
+  --selection-edge:var(--brand-text);
+  --selection-bg:var(--brand-50);
   --selection-ink:#102d25;
+  /* 浅底的小勾选框承载白色图标，使用更深的同色相渐变。 */
+  --selection-stops:#098364 0%, var(--brand-700) 45%, #006B69 100%;
+  --selection-control:linear-gradient(135deg, var(--selection-stops));
+  --selection-progress:linear-gradient(90deg, var(--selection-stops));
+  --selection-fill:linear-gradient(120deg, #E5FBF2, var(--selection-bg) 45%, #C7F0EA);
   --fs-18:18px;
-  --brand-ink:#1D1D1F;              /* 绿底上的字（两主题一致） */
-  --brand-text:var(--brand-700);    /* 浅色主题绿字 6.82:1；深色块覆盖为 --brand-500（15.6:1） */
-  --glow-brand:rgba(201,244,91,.55);
-  /* v4.8 极光绿（品牌绿渐变，只用于主 CTA / 固定组 / 任务进度） */
-  --aurora-grad:linear-gradient(135deg, var(--brand-300) 0%, var(--brand-500) 45%, var(--brand-600) 100%);
-  --aurora-grad-h:linear-gradient(90deg, var(--brand-300) 0%, var(--brand-500) 45%, var(--brand-600) 100%);
+  --glow-brand:color-mix(in srgb,var(--brand-500) 55%,transparent);
+  --brand-focus:color-mix(in srgb,var(--brand-500) 28%,transparent);
+  /* 局部渐变用于组标、选中控件和进度，主操作保留黑白。 */
+  --aurora-stops:var(--brand-300) 0%, var(--brand-500) 45%, var(--brand-600) 100%;
+  --aurora-grad:linear-gradient(135deg, var(--aurora-stops));
+  --aurora-grad-h:linear-gradient(90deg, var(--aurora-stops));
   --aurora-ink:var(--brand-ink);
-  --aurora-glow:0 0 0 1px rgba(201,244,91,.30), 0 6px 22px rgba(201,244,91,.45);
-  --aurora-soft:rgba(201,244,91,.16);
-  --aurora-line:rgba(201,244,91,.38);
+  --brand-halo:color-mix(in srgb,var(--brand-500) 30%,transparent);
+  --aurora-glow:0 0 0 1px var(--brand-halo), 0 6px 22px color-mix(in srgb,var(--brand-500) 45%,transparent);
+  --aurora-soft:color-mix(in srgb,var(--brand-500) 16%,transparent);
+  --aurora-line:color-mix(in srgb,var(--brand-500) 38%,transparent);
 
   /* ── 黑面（v3.0：深色轨 + 黑色统计卡 + 黑色主按钮；两主题一致，不进深色块）── */
   --ink-card:#101014; --ink-card-2:#1A1A1F; --ink-card-line:rgba(255,255,255,.10);
@@ -134,11 +140,8 @@
   --sh-float-chip:0 2px 10px rgba(25,36,48,.06);
   --sh-float-window:0 40px 110px rgba(0,0,0,.40);
 
-  /* ── v4.79（v9.2）原生透明窗口：柔化层 + 品牌浅底 ─────────────
-     壳层有原生材质（Win11 Mica / Win10 Acrylic / macOS Vibrancy）时：窗口透明，
-     页面根透明，--wash-bg 柔化层压在真实壁纸上（40%，压住杂色保住 4.5:1）；
-     材质不可用（老系统 / 系统关闭透明效果 / 非桌面壳）时降级为「内置品牌浅底」
-     --glass-brand-base，玻璃仍叠在这层近无彩浅底上（DESIGN v4.78 登记的例外）。 */
+  /* 默认背景取自 v4.87 样张，两端共用。末层完全不透明，局部面板只混合内置色。
+     --wash-bg 仅用于显式启用系统材质的对照模式。 */
   --wash-bg:rgba(245,245,247,.22);
   /* 品牌浅底 tint 强度 .55：保证「落纸/侧栏文字 --text-2」叠玻璃后 ≥4.5（实测 纸 4.9 / 侧栏 4.65） */
   --glass-brand-base:
@@ -333,7 +336,9 @@
   --hatch:rgba(0,0,0,.10); --hatch-soft:rgba(255,255,255,.10);
   --glass-bg:rgba(10,10,14,.72); --glass-blur:blur(20px) saturate(140%);
   /* v3.0：深色块只放随主题变化的新值（品牌绿/黑面两主题一致，留在 :root） */
-  --selection-edge:#68e6bd; --selection-bg:#163d35;
+  --selection-bg:#163d35;
+  --selection-stops:var(--aurora-stops);
+  --selection-fill:linear-gradient(120deg, #12332B, var(--selection-bg) 45%, #134740);
   --brand-text:var(--brand-500);
   --glass-rail-bg:rgba(5,6,8,.55);
   --glass-side-bg:rgba(16,16,20,.50);
@@ -356,7 +361,7 @@
   --sh-float-chip:0 2px 10px rgba(0,0,0,.14);
   --sh-float-window:0 40px 110px rgba(0,0,0,.65);
   --overlay:rgba(0,0,0,.60);
-  /* v4.79（v9.2）深色：柔化层 + 品牌浅底（近无彩，仅材质不可用时可见） */
+  /* 深色工作台固定背景。柔化层只用于原生材质对照模式。 */
   --wash-bg:rgba(10,10,14,.30);
   --glass-brand-base:
     radial-gradient(900px 640px at 12% 6%, rgba(47,62,83,.90), transparent 62%),
@@ -507,9 +512,9 @@ html.is-scrolling ::-webkit-scrollbar-thumb { background:var(--line-3); }
    其他面维持全局墨色环。禁止任何规则用 outline:none 覆盖 :focus-visible。 */
 .rail :focus-visible {
   outline:2px solid rgba(255,255,255,.65); outline-offset:2px;
-  box-shadow:0 0 0 4px rgba(201,244,91,.28);
+  box-shadow:0 0 0 4px var(--brand-focus);
 }
-.side-panel :focus-visible { box-shadow:0 0 0 4px rgba(201,244,91,.28); }
+.side-panel :focus-visible { box-shadow:0 0 0 4px var(--brand-focus); }
 
 /* 玻璃降级：浏览器不支持 backdrop-filter 或用户要求降低透明度 → 实底（内容区本就不透明）。
    prefers-reduced-transparency 为实底模式。 */
@@ -1149,8 +1154,8 @@ html.is-scrolling ::-webkit-scrollbar-thumb { background:var(--line-3); }
   margin-left:auto; flex:none; color:var(--text-2); font-style:normal;
   font-size:12px; font-family:var(--font-num); font-variant-numeric:tabular-nums;
 }
-/* v3.4 标签分类点：品牌绿（装饰分类标记，非状态语义；标签名承担语义，深色主题同款荧光绿） */
-.side-item .dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--brand-500); }
+/* v3.4 标签分类点：品牌绿（装饰分类标记，非状态语义；标签名承担语义，深色主题同款极光绿） */
+.side-item .dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--aurora-grad); }
 .side-item .del { color:var(--text-3); font-style:normal; visibility:hidden; width:18px; height:18px; border-radius:var(--r-1); display:flex; align-items:center; justify-content:center; }
 .side-item:hover .del { visibility:visible; }
 .side-item .del:hover { color:var(--text-1); background:var(--bg-3); }
@@ -1190,7 +1195,7 @@ html.is-scrolling ::-webkit-scrollbar-thumb { background:var(--line-3); }
 }
 .stats-box .t::before {
   content:""; width:6px; height:6px; flex:none; border-radius:50%;
-  background:var(--brand-500); box-shadow:0 0 10px var(--glow-brand);
+  background:var(--aurora-grad); box-shadow:0 0 10px var(--glow-brand);
 }
 .stats-box .nums { display:flex; gap:0; }
 .stats-box .cell { flex:1; min-width:0; text-align:center; }

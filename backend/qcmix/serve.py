@@ -192,17 +192,9 @@ def _desktop_mode() -> bool:
 
 
 def _glass_mode() -> str:
-    """窗口玻璃形态（v4.79）：native = 系统材质/透明窗口透真实桌面；brand = 内置品牌浅底。
-
-    - macOS：pywebview 的 transparent + vibrancy（NSVisualEffectView 在窗口下方模糊桌面）；
-    - 其他平台（以及用户设置 WAMX_GLASS=brand 排障时）：内置品牌浅底，玻璃仍叠在浅底上；
-    - 系统「减少透明」开关不在这里判断——页面侧 data-transparency 会把纸面切回实底，
-      窗口透明但页面不透明时观感等价于实心窗口，不会出现半透明怪相。
-    """
+    """与 Tauri 同用固定的工作台背景。仅显式请求时使用 macOS 原生材质。"""
     forced = (os.environ.get("WAMX_GLASS") or "").strip().lower()
-    if forced in ("brand", "off", "none"):
-        return "brand"
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and forced in ("native", "on"):
         return "native"
     return "brand"
 
@@ -240,10 +232,10 @@ def _run_desktop(url: str, log_path: str) -> None:
             time.sleep(3600)
 
     # v4.79：壳层带 shell/glass 参数，页面在样式表之前落 data-shell/data-glass
-    # （native = 窗口透明 + 系统材质透真实桌面；brand = 内置品牌浅底降级）。
+    # brand 与正式桌面应用使用同一套内置明暗渐变。
     glass = _glass_mode()
     shell_url = f"{url}/?shell=pywebview&glass={glass}"
-    print(f"窗口模式：关闭窗口即退出应用。（玻璃形态：{'系统材质透桌面' if glass == 'native' else '内置品牌浅底'}）")
+    print(f"窗口模式：关闭窗口即退出应用。（背景：{'系统材质透桌面' if glass == 'native' else '内置工作台背景'}）")
 
     def _open(target: str, native: bool) -> None:
         kwargs = dict(width=1366, height=800, min_size=(1024, 700), text_select=True)

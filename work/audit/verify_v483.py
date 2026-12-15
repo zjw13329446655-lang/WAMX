@@ -10,7 +10,7 @@
     且 `set_material_theme` 同时重设 Mica / Acrylic 明暗（v4.81 只处理了 Mica）。
 
 覆盖（沿用 v4.74 的四页/降级/console 基线，改为新值 + 新增玻璃强度断言）：
-1) tokens v9.6 单源值（panel .72 / chip .42 / wash .22·.30 / sheet 仍 .80）+ design 源与 web 副本一致；
+1) tokens v9.7 单源值（panel .72 / chip .42 / wash .22·.30 / sheet 仍 .80）+ design 源与 web 副本一致；
 2) 四页页头浮片 alpha=0.42、blur24 saturate150、内高光、边框白 55%（深 18%）；
 3) 筛选栏 alpha=0.72、内容纸 alpha=0.80（正文承载面不降）；
 4) native 柔化层浅 .22 / 深 .30；solid + 系统 prefers-reduced-transparency 降级不变；
@@ -200,12 +200,15 @@ def check_chips(pg, tag: str) -> None:
 
 
 def check_glass_tokens(tag: str = "tokens") -> None:
-    """tokens v9.6 单源值 + design 源与 web 副本一致。"""
+    """tokens v9.7 单源值 + design 源与 web 副本一致。"""
     design = (ROOT / "design" / "design-tokens.css").read_text(encoding="utf-8")
     web = (ROOT / "web" / "static" / "tokens.css").read_text(encoding="utf-8")
-    check(f"{tag}：版本 v9.6", "tokens（v9.6" in web, web.splitlines()[1][:36])
+    check(f"{tag}：版本 v9.7", "tokens（v9.7" in web, web.splitlines()[1][:36])
     check(f"{tag}：design 源与 web 副本一致（sync_tokens）", design == web, "")
     for label, expect in [
+        ("极光绿渐变起点", "--brand-300:#A5F5DB"),
+        ("极光绿渐变中点", "--brand-500:#68E6BD"),
+        ("极光绿渐变终点", "--brand-600:#21C8B2"),
         ("浅 --glass-panel-bg = .72", "--glass-panel-bg:rgba(255,255,255,.72)"),
         ("深 --glass-panel-bg = .72", "--glass-panel-bg:rgba(31,33,37,.72)"),
         ("浅 --glass-chip-bg = .42", "--glass-chip-bg:rgba(255,255,255,.42)"),

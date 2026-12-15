@@ -100,7 +100,7 @@ label.btn { cursor: pointer; }
 .tags-manage { max-height: 300px; overflow-y: auto; margin-bottom: var(--s-3); }
 .tag-line { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line-1); }
 /* v3.4 标签分类点：与侧栏标签行一致，品牌绿（非状态） */
-.tag-line .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--brand-500); }
+.tag-line .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--aurora-grad); }
 .tag-line em { margin-left: auto; color: var(--text-2); font-style: normal; font-size: var(--fs-12); }
 .tag-line .del { background: none; border: none; padding: 0; color: var(--text-1); cursor: pointer; font: inherit; font-size: var(--fs-12); text-decoration: underline; text-underline-offset: 2px; }
 .add-tag-row { display: flex; gap: var(--s-2); margin-bottom: var(--s-3); }
@@ -317,15 +317,8 @@ html.win-preview::after {
   box-shadow: var(--sh-1); pointer-events: none;
 }
 
-/* ============ 原生透明窗口（v4.79）：材质透显 + 品牌浅底降级 ==================
-   data-glass 由桌面壳在页面脚本之前落属性（web/index.html 头部脚本读 URL 参数，壳侧传入）：
-     native = 壳层原生材质可用（Win11 Mica / Win10 Acrylic / macOS Vibrancy）：
-              窗口透明 → 页面根透明 + .glass-wash 柔化层（40%）压在真实壁纸上；
-     brand  = 材质不可用（老系统 / 系统关闭透明效果 / 壳层能力不足）：
-              页面根铺内置品牌浅底 --glass-brand-base，玻璃仍叠在浅底上；
-     两者都不设置 = 浏览器形态，维持 --bg-0 实底（?window=1 仍是模拟桌面预览，不受影响）。
-   抽屉 / 弹窗 / 侧栏黑卡不参与透明（保持不透明，见各自 --bg-1）。
-   轨保持 --ink-card 衬底：黑面是 DESIGN Accessibility ③ 的硬约束，透壁纸会掉到中灰。 */
+/* v4.88 工作台背景。brand 默认在窗口内部画与样张相同的固定渐变，
+   透明窗口仅用于外圆角。显式选择 native 时才显示系统材质和柔化层。 */
 .glass-wash { display:none; }
 html[data-glass="native"],
 html[data-glass="brand"] { background:transparent; }
@@ -336,7 +329,7 @@ html[data-glass="native"] .glass-wash {
   display:block; position:fixed; inset:0; z-index:-1; pointer-events:none;
   background:var(--wash-bg);
 }
-/* 品牌浅底降级：近无彩极浅渐变（浅）/ 近黑（深），玻璃缺了壁纸也仍有「底」可叠 */
+/* 系统标题栏模式由 body 承载背景，无边框模式只由 #app 绘制。 */
 html[data-glass="brand"]:not(.win-preview):where(:not([data-frame="frameless"])) body { background:var(--glass-brand-base); background-attachment:fixed; }
 html[data-glass="brand"]:not(.win-preview) .app-shell,
 html[data-glass="brand"]:not(.win-preview) .main-col { background:transparent; }
@@ -381,7 +374,7 @@ html[data-frame="frameless"] #app {
   z-index: 1;
 }
 html[data-frame="frameless"] #app > .app-shell { height: 100%; }
-/* 品牌浅底（材质不可用）画在卡片上 */
+/* 最下层渐变完全遮住壁纸，外侧保持透明。 */
 html[data-frame="frameless"][data-glass="brand"] #app { background: var(--glass-brand-base); }
 /* 柔化层与开屏铺满卡片（与 #app 同几何） */
 html[data-frame="frameless"] .glass-wash {
@@ -468,11 +461,11 @@ html[data-frame="frameless"] .app-shell > .side-panel {
   top: calc(var(--shell-pad) + var(--titlebar-h));
 }
 
-/* ── 最大化：贴满屏幕，圆角/描边取消，标题带实底 ── */
+/* 最大化仅移除外圆角与描边，内置背景从顶栏连续延伸到面板间隙。 */
 html[data-frame="frameless"][data-maximized] #app {
   border-color: transparent;
 }
-html[data-frame="frameless"][data-maximized] .frame-chrome {
+html[data-frame="frameless"][data-maximized]:where(:not([data-glass="brand"])) .frame-chrome {
   background: var(--bg-0); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 html[data-frame="frameless"][data-maximized] .frame-btn {
@@ -489,7 +482,7 @@ html[data-frame="frameless"][data-transparency="solid"] .frame-btn {
   background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
-  html[data-frame="frameless"] #app { border-color: transparent; background: var(--bg-0); }
+  html:root[data-frame="frameless"] #app { border-color: transparent; background: var(--bg-0); }
   html[data-frame="frameless"] .frame-chrome { background: var(--bg-0); -webkit-backdrop-filter: none; backdrop-filter: none; }
   html[data-frame="frameless"] .frame-btn { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
@@ -917,8 +910,8 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
 .dock-item.n1 { transform:scale(var(--dock-near1)); color:rgba(255,255,255,.9); }
 .dock-item.n2 { transform:scale(var(--dock-near2)); }
 .dock-item.active { color:var(--on-black); }
-.dock-item:focus-visible { outline:2px solid rgba(255,255,255,.65); outline-offset:2px; box-shadow:0 0 0 4px rgba(201,244,91,.28); }
-.dock-dot { display:none; position:absolute; left:50%; bottom:2px; width:4px; height:4px; border-radius:50%; background:var(--brand-500); transform:translateX(-50%); }
+.dock-item:focus-visible { outline:2px solid rgba(255,255,255,.65); outline-offset:2px; box-shadow:0 0 0 4px var(--brand-focus); }
+.dock-dot { display:none; position:absolute; left:50%; bottom:2px; width:4px; height:4px; border-radius:50%; background:var(--aurora-grad); transform:translateX(-50%); }
 .dock-item.active .dock-dot { display:block; }
 .dock-tip {
   position:absolute; z-index:2; bottom:calc(100% + 12px); left:0; transform:translateX(-50%);
@@ -1067,8 +1060,8 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
 .info-strip .seg button { white-space:nowrap; padding:0 12px; }
 
 .progress .fill { background:var(--aurora-grad-h); }
-.progress.running .fill { background-size:200% 100%; animation:auroraCharge 1.6s linear infinite; box-shadow:0 0 10px rgba(201,244,91,.55); }
-.progress.done .fill { background:var(--aurora-grad-h); box-shadow:0 0 10px rgba(201,244,91,.30); }
+.progress.running .fill { background-size:200% 100%; animation:auroraCharge 1.6s linear infinite; box-shadow:0 0 10px var(--glow-brand); }
+.progress.done .fill { background:var(--aurora-grad-h); box-shadow:0 0 10px var(--brand-halo); }
 .progress.fail .fill { background:var(--text-2); box-shadow:none; }
 @keyframes auroraCharge { 0% { background-position:0% 50%; } 100% { background-position:200% 50%; } }
 
@@ -1080,8 +1073,8 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
 }
 .task-row.done-now .progress.done .fill { animation:auroraBurst 1100ms var(--ease-brand); }
 @keyframes auroraBurst {
-  0% { filter:brightness(1.55); box-shadow:0 0 22px rgba(201,244,91,.85); }
-  100% { filter:brightness(1); box-shadow:0 0 10px rgba(201,244,91,.30); }
+  0% { filter:brightness(1.55); box-shadow:0 0 22px color-mix(in srgb,var(--brand-500) 85%,transparent); }
+  100% { filter:brightness(1); box-shadow:0 0 10px var(--brand-halo); }
 }
 @media (prefers-reduced-motion: reduce) {
   .progress.running .fill, .task-row.done-now, .task-row.done-now .progress.done .fill { animation:none !important; }
@@ -1141,7 +1134,7 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
    ============================================================ */
 .card-check{position:absolute;left:10px;top:10px;z-index:6;width:22px;height:22px;border-radius:50%;border:1.5px solid rgba(255,255,255,.85);background:var(--thumb-scrim);display:grid;place-items:center;color:var(--on-black);opacity:0;transform:scale(.6);transition:opacity 160ms,transform 200ms var(--ease-spring),background 160ms,border-color 160ms}
 .page .card .card-check{display:grid}
-.card.sel .card-check{opacity:1;transform:none;background:var(--brand-500);border-color:var(--brand-500);color:var(--brand-ink)}
+.card.sel .card-check{opacity:1;transform:none;background:var(--aurora-grad);border-color:transparent;color:var(--brand-ink)}
 .select-mode .card-check{opacity:1;transform:none}
 .card-check svg{width:13px;height:13px;opacity:0;transform:scale(.4);transition:opacity 140ms,transform 180ms var(--ease-spring)}
 .card.sel .card-check svg{opacity:1;transform:none}
@@ -1175,7 +1168,7 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
 /* v4.23 素材卡多选角标 / 类型徽标统一 / 筛选同步修复 */
 .card-check { left:10px; top:10px; z-index:6; }
 .select-mode .kindbadge { opacity:0; }
-.card.sel .card-check { opacity:1; transform:none; background:var(--brand-500); border-color:var(--brand-500); color:var(--brand-ink); }
+.card.sel .card-check { opacity:1; transform:none; background:var(--aurora-grad); border-color:transparent; color:var(--brand-ink); }
 /* 片段/成片徽标统一为同一深色玻璃样式 */
 .kindbadge.clip, .kindbadge.video {
   background:var(--thumb-scrim); color:var(--thumb-chip-bg); border-color:var(--thumb-chip-line); border-style:solid;
@@ -1194,7 +1187,7 @@ html.win-preview[data-transparency="solid"] .content-sheet { background:var(--bg
 }
 .cand-check svg { width:13px; height:13px; opacity:0; transition:opacity 140ms; }
 .cand.selected .cand-check {
-  background:var(--brand-500); border-color:var(--brand-500); color:var(--brand-ink);
+  background:var(--aurora-grad); border-color:transparent; color:var(--brand-ink);
 }
 .cand.selected .cand-check svg { opacity:1; }
 @media (prefers-reduced-motion: reduce) {
@@ -1707,7 +1700,7 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
 }
 .music-drop button:hover { background: var(--accent-bg); }
 .music-drop button.on { background: var(--accent-bg); font-weight: 500; }
-.music-drop button .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--brand-500); }
+.music-drop button .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--aurora-grad); }
 .music-drop button em { margin-left: auto; font: var(--fs-11) var(--font-num); color: var(--text-2); font-style: normal; }
 .music-drop .music-drop-empty { padding: 8px 10px; color: var(--text-2); font-size: var(--fs-11); }
 

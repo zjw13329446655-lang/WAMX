@@ -44,7 +44,7 @@ button.fw-message:hover { background:var(--accent-bg); }
 }
 .fw-cell.gap { color:var(--text-2); }
 .fw-cell:hover { background:var(--accent-bg); }
-.fw-cell[aria-pressed="true"] { background:var(--selection-bg); border-color:var(--selection-edge); }
+.fw-cell[aria-pressed="true"] { background:var(--selection-fill); border-color:var(--selection-edge); }
 .fw-cell.gap[aria-pressed="true"] { border:1px dashed var(--text-2); background:var(--prod-surface); color:var(--text-1); }
 .fw-stack { display:inline-flex; }
 .fw-stack img { display:block; width:auto; aspect-ratio:9/16; height:min(44px,calc(var(--cell-h) - 4px)); border-radius:6px; object-fit:cover; box-shadow:0 0 0 1px var(--bg-1); }
@@ -96,7 +96,7 @@ button.fw-message:hover { background:var(--accent-bg); }
 .config-col .fw-row:hover { background:var(--accent-bg); }
 .config-col .fw-row:focus-visible { outline-offset:-2px; }
 .config-col .fw-row .check { pointer-events:none; }
-.config-col .check input:checked + .box { background:var(--selection-edge); border-color:var(--selection-edge); }
+.config-col .check input:checked + .box { background:var(--selection-control); border-color:transparent; }
 .fw-cover { display:block; width:29px; height:50px; object-fit:cover; border-radius:6px; }
 .config-col .fw-row .fw-name { font-weight:600; }
 .config-col .fw-row .fw-meta { margin-top:4px; }
@@ -113,7 +113,7 @@ button.fw-message:hover { background:var(--accent-bg); }
 .config-col .ratio-card { justify-content:center; min-height:56px; }
 .config-col .swap-card { min-height:38px; }
 .config-col :is(.swap-card,.ratio-card):hover { border-color:var(--line-3); }
-.config-col :is(.swap-card,.ratio-card).on { border-color:var(--selection-edge); background:var(--selection-bg); box-shadow:none; }
+.config-col :is(.swap-card,.ratio-card).on { border-color:var(--selection-edge); background:var(--selection-fill); box-shadow:none; }
 .config-col .rc-top { justify-content:center; gap:5px; }
 .config-col .rc-check { margin:0; background:none; color:var(--text-1); }
 .config-col .rc-check svg { width:13px; height:13px; }
@@ -171,6 +171,7 @@ button.fw-message:hover { background:var(--accent-bg); }
 .queue-list .task-row .t-progress { flex:1; }
 .queue-list .task-row .progress { height:5px; }
 .queue-list .task-row .progress:not(.fail) .fill { background:var(--text-1); box-shadow:none; animation:none; }
+.queue-list .task-row .progress.running .fill { background:var(--selection-progress); }
 .queue-list .task-row .t-actions .btn { border-radius:9px; }
 .queue-recent { border-top:1px solid var(--line-1); }
 .queue-recent .prod-header, .pane-pad .prod-header { border:0; margin-bottom:12px; }

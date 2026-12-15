@@ -2,9 +2,8 @@
 //
 // 生命周期：
 //   1. 先建主窗口（透明），显示 dist/index.html「启动中」占位页（不等 sidecar）；
-//   2. 建窗口后立刻尝试给窗口加系统材质（桌面透显）：v4.83 起 Acrylic → Mica → Blur；
-//      macOS 用 Vibrancy。全部失败（老系统 / 系统关掉透明效果）则降级为「内置品牌浅底」，
-//      页面据 URL 上的 glass=native|brand 决定根背景与柔化层（见 web/static/style.css v4.79 段）；
+//   2. v4.88 起默认使用样张的内置明暗渐变，避免桌面壁纸改变工作台配色。
+//      只有显式请求 native 时才启用系统材质。不可用时仍使用内置底色。
 //   3. 后台线程启动 Python sidecar（WAMX_SIDECAR=1 无界面 HTTP 模式）；
 //   4. 每 250ms 轮询 http://127.0.0.1:<port>/api/health，就绪后把窗口导航到同一地址
 //      （带 ?shell=tauri&glass=<native|brand>，页面在样式表之前落 data-shell/data-glass）；
@@ -14,7 +13,7 @@
 //
 // 开发（macOS/Windows）直接 cargo run：自动找仓库里的 .venv Python 后端；
 // 生产：sidecar 二进制放 <应用根>/server/（PyInstaller onedir），或由 WAMX_SIDECAR_BIN 指定。
-// 排障：WAMX_GLASS=brand 强制品牌浅底（不试材质）、=native 强制尝试材质（失败自动降级）。
+// 排障：WAMX_GLASS=native 可对比旧版系统材质。
 // v0.9.5 追加（启动失败自助排查，详见 diagnostics.rs）：
 //   - 启动/健康检查失败时，错误页展示「现象 + 指引 + sidecar 日志尾部」，并落 logs/error-report.json；
 //   - 壳日志（sidecar 启动/退出码/健康检查过程）全部写 logs/desktop-shell.log（Windows GUI 没有控制台）；
@@ -72,7 +71,7 @@ fn skip_single_instance() -> bool {
 
 // ---------------- v4.79 原生窗口材质（桌面透显） ----------------
 
-/// 玻璃形态：native = 系统材质透真实桌面；brand = 内置品牌浅底（材质不可用时的降级）。
+/// 窗口背景。Brand 使用内置明暗渐变，Native 使用平台材质。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GlassMode {
     Native,
@@ -88,11 +87,10 @@ impl GlassMode {
     }
 }
 
-fn glass_override() -> Option<GlassMode> {
+fn preferred_glass() -> GlassMode {
     match std::env::var("WAMX_GLASS").ok().map(|s| s.trim().to_ascii_lowercase()) {
-        Some(v) if v == "brand" || v == "off" || v == "none" => Some(GlassMode::Brand),
-        Some(v) if v == "native" || v == "on" => Some(GlassMode::Native),
-        _ => None,
+        Some(v) if v == "native" || v == "on" => GlassMode::Native,
+        _ => GlassMode::Brand,
     }
 }
 
@@ -195,10 +193,7 @@ fn windows_transparency_disabled() -> bool {
 
 /// 决定玻璃形态并施加材质。必须在主线程调用（macOS 的 NSVisualEffectView 是 UI 操作）。
 fn setup_glass(window: &WebviewWindow) -> (GlassMode, Option<&'static str>) {
-    if glass_override() == Some(GlassMode::Brand) {
-        return (GlassMode::Brand, None);
-    }
-    if windows_transparency_disabled() {
+    if preferred_glass() == GlassMode::Brand || windows_transparency_disabled() {
         return (GlassMode::Brand, None);
     }
     match apply_system_material(window) {
@@ -994,13 +989,10 @@ fn main() {
                 );
             }
             let window = builder
-            // v4.80：去系统标题栏，圆角 / 投影 / 留缝 / 窗口按钮都由页面画（见 web/static/style.css v4.80 段）。
-            // 透明窗口 + 页面留缝 → 窗口四角与边缘透出桌面，形成「悬浮圆角卡片」；系统投影关闭（否则
-            // 阴影会画在整块透明窗口矩形外缘，和可见卡片对不上），投影由 CSS 画在留缝里。
+            // 满窗布局保留透明窗口，允许 #app 圆角以外的像素露出桌面。
+            // 默认在 #app 内绘制不透壁纸的底色，只有面板之间做局部叠色。
             .decorations(!frameless)
             .shadow(!frameless)
-            // v4.79：透明窗口是「透真实桌面」的前提——页面根透明后，系统材质（Mica/Acrylic/
-            // Vibrancy）才看得见；材质失败时页面改铺内置品牌浅底，窗口透明与否都不影响观感。
             .transparent(true)
             .on_page_load(|window, payload| {
                 let is_app_url = payload.url().scheme() == "http";
@@ -1046,7 +1038,7 @@ fn main() {
                 &format!(
                     "窗口材质 glass={} material={}；窗口形态 {}",
                     glass.param(),
-                    material.unwrap_or("（无，走内置品牌浅底）"),
+                    material.unwrap_or("（无，内置工作台背景）"),
                     if frameless {
                         format!("frameless（满窗卡片 {win_w:.0}×{win_h:.0}，标题带在卡片内）")
                     } else {

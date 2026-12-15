@@ -1,4 +1,4 @@
-# WAMX Tauri v2 桌面壳（W0 Spike v4.78 → v4.79 原生透明窗口 → v4.80 无边框圆角窗口）
+# WAMX Tauri v2 桌面壳（v4.88 固定明暗背景与无边框窗口）
 
 Windows 公测的原生窗口壳：**Rust/Tauri 负责窗口与生命周期，Python 后端以 sidecar 子进程方式运行**
 （复用 `backend/qcmix`，不重写）。
@@ -41,16 +41,15 @@ cargo run            # 自动找 ../../../.venv/bin/python -m qcmix.serve（Wind
 - 指定端口：`WAMX_PORT=8799 cargo run`（默认 8765；同时传给 sidecar 的 `QCMIX_PORT`）
 - 指定数据根：`WAMX_DATA_ROOT=/path cargo run`（默认：仓库根 / 安装目录 / macOS `.app` 同级）
 - 壳日志：`logs/desktop-shell.log`（壳自身，v4.79 起）+ `logs/desktop-sidecar.log`（sidecar stdout/stderr）+ serve.py 自己的 `logs/wamx-*.log`
-- 无边框圆角窗口（v4.80）：`decorations(false)` + `shadow(false)` + 窗口尺寸加留缝（1390×838）；页面按 `?frame=frameless`
-  画圆角卡片/投影/拖拽条/窗口按钮；远程页面只放开窗口控制最小权限（`capabilities/default.json` 的 `remote.urls`）；
+- 无边框窗口使用 `decorations(false)` 和 `shadow(false)`，页面按 `?frame=frameless`
+  绘制满窗卡片、拖动区和窗口按钮。普通窗口圆角为 30 逻辑像素，最大化或减少透明时为 0。远程页面仅开放窗口控制所需权限（`capabilities/default.json` 的 `remote.urls`）；
   `WAMX_FRAMELESS=0` 退回系统标题栏；`WAMX_SHELL_SMOKE=1` 时页面 `?probe=1` 用 setTitle 回报 IPC（日志 `IPC 探针窗口标题：…`）
 - 更新提示（v0.9.0 热更新一期）：`show_update_dialog` app 命令（`tauri-plugin-dialog` 原生弹窗 + `tauri-plugin-opener` 打开下载页），
   页面 `web/static/update.js` 只在 `data-shell=tauri` 时启动静默检查；`WAMX_UPDATE_PROBE=1` 自测模式只写日志（供 `verify_update_shell.py` 三态验收）。
   方案与发版流程见 `docs/热更新一期.md`。
-- 玻璃形态（v4.79，v4.83 起 Windows **Acrylic 优先**）：默认按平台施加系统材质（**Acrylic → Mica → Blur**；macOS Vibrancy），
-  页面按 URL 上的 `?shell=tauri&glass=native|brand` 切「根透明 + 40% 柔化层」/「内置品牌浅底」；
-  `WAMX_GLASS=brand` 强制降级、`WAMX_GLASS=native` 强制尝试（失败仍自动降级）；
-  材质结果写 `logs/desktop-shell.log`，`WAMX_SHELL_SMOKE=1` 时另写 `logs/shell-smoke.json`
+- 默认使用 `?shell=tauri&glass=brand`。窗口外角保持透明，内置背景完全覆盖窗口内部。系统壁纸不会改变标题区和面板的底色。
+- 仅需复核旧版材质时设置 `WAMX_GLASS=native`。Windows 依次尝试 Acrylic、Mica、Blur，macOS 使用 Vibrancy 并同步页面圆角。材质不可用时恢复固定背景。
+- 材质结果写 `logs/desktop-shell.log`，`WAMX_SHELL_SMOKE=1` 时另写 `logs/shell-smoke.json`
 
 侧边验证（不需要 Rust）：`python work/audit/verify_desktop_shell.py`（sidecar 契约 + 若已构建壳的启停验证）。
 

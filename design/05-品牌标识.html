@@ -127,7 +127,7 @@
   .color-chip { width:132px; }
   .color-chip .c { height:40px; border-radius:var(--r-2); border:1px solid var(--line-1); margin-bottom:6px; }
   .color-chip span { font:var(--fs-11) var(--font-num); color:var(--text-2); }
-  .color-chip .brand-swatch { background:var(--brand-500); border-color:var(--brand-700); }
+  .color-chip .brand-swatch { background:var(--aurora-grad); border-color:var(--brand-700); }
   .color-chip .ink-swatch { background:var(--ink-card); border-color:var(--ink-card-line); }
   .doc-tag { display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin-top:var(--s-4); color:var(--text-2); font-size:var(--fs-12); }
   code { font-family:var(--font-num); font-size:var(--fs-12); background:var(--accent-bg); border-radius:var(--r-1); padding:1px 5px; }
@@ -323,17 +323,17 @@
   </div>
 
   <div class="sect">
-    <h2>⑤ 标识色彩（含 v3.0 品牌绿）</h2>
+    <h2>⑤ 标识色彩（v4.88 极光绿渐变）</h2>
     <div class="stage" style="align-items:stretch">
       <div class="color-row">
         <div class="color-chip"><div class="c" style="background:#000000"></div><span>标识黑 #000000</span></div>
         <div class="color-chip"><div class="c" style="background:#ffffff"></div><span>反白 #ffffff</span></div>
         <div class="color-chip"><div class="c" style="background:linear-gradient(90deg,#000,#777,#000)"></div><span>故障灰阶（透明度纹理）</span></div>
         <div class="color-chip"><div class="c ink-swatch"></div><span>界面黑面 #101014</span></div>
-        <div class="color-chip"><div class="c brand-swatch"></div><span>品牌绿 #C9F45B</span></div>
+        <div class="color-chip"><div class="c brand-swatch"></div><span>极光绿渐变 · #68E6BD</span></div>
       </div>
       <p class="note mt3">标识只用黑白；W 标的灰阶扫描线由源图灰阶转成 alpha 保留，是标识的一部分，<b style="color:var(--text-1)">不要重新描边、不要改色或加渐变</b>。</p>
-      <p class="note"><b style="color:var(--text-1)">品牌绿是 UI 唯一允许的彩色</b>，只用于品牌/选中/微光（品牌展示、选中态微光、黑统计卡品牌点），<b style="color:var(--text-1)">不用于标识本身、不承担状态语义</b>。荧光绿与白色对比度仅 1.27:1，<b style="color:var(--text-1)">禁止白底绿字或绿描边</b>；绿底上的字用墨黑（13.28:1）。界面黑面 #101014 属 UI 层，与标识黑 #000 不混用。</p>
+      <p class="note"><b style="color:var(--text-1)">品牌绿是 UI 唯一允许的彩色</b>，由 #A5F5DB 经 #68E6BD（45%）渐变至 #21C8B2，用于界面选中、导航和进度，<b style="color:var(--text-1)">不用于标识本身、不承担状态语义</b>。极光绿与白色对比度仅 1.54:1，<b style="color:var(--text-1)">白底强调字和细线使用 #00765E</b>；渐变上的字用墨黑（最低 7.99∶1）。界面黑面 #101014 属 UI 层，与标识黑 #000 不混用。</p>
     </div>
   </div>
 
