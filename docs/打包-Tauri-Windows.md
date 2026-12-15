@@ -1,5 +1,7 @@
 # WAMX · Tauri 壳 Windows 打包（W0 → W2 预置，2026-12-11）
 
+> 本文记录旧版流程。0.9.7 起请使用[双端构建、验收与发布](双端发布.md)。
+
 > 基线：源码 **v4.78**（壳 W0 代码 + sidecar 模式）、tokens v9.1、DESIGN v4.77（本轮无 UI 改动）。
 > 目标形态：**Tauri v2 原生窗口 + Python sidecar**，无浏览器、无控制台黑框；模型随包、数据在 app 外。
 > 相关：交接 `docs/交接-新会话-2026-12-11-Tauri公测路线.md`；壳工程 `desktop/tauri/`；报告 `work/audit/v4.78-tauri-w0-report.md`。
@@ -75,8 +77,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_windows_tauri.ps1 -SkipPyIn
    ```
    产物：`desktop/tauri/src-tauri/target/release/bundle/nsis/WAMX_0.1.0_x64-setup.exe`。
 
-CI（若改用 GitHub Actions）：`desktop/tauri/ci/windows-build.yml`（手动触发；模型走缓存/预置，ffmpeg 由
-`tools/fetch_ffmpeg_win.ps1` 拉取）。
+当前 Windows 自动构建使用 [windows-build.yml](../.github/workflows/windows-build.yml)。
 
 ## 4. 首次启动验收清单（W0/W2）
 

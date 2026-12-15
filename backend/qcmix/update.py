@@ -1,23 +1,9 @@
-"""更新检查（一期：检查 + 提示 + 打开下载页；不做自动替换）。
+"""双端更新检查和程序包下载。
 
-安全模型（与产品确认的口径一致）：
-- 发布侧用 minisign（Ed25519）对 `manifest.json` 签名，私钥只在发布机离线保管；
-- 程序内置公钥，**签名不过 → 一律不提示更新**（不看版本号、不暴露下载链接）；
-- 下载链接指向对象存储（腾讯 COS），manifest 里带每个文件的 sha256/size，二期做自动替换时再校验。
-- 不做代码签名（接受 SmartScreen 警告），更新包完整性靠 minisign + sha256。
-
-网络策略（不打扰用户）：
-- 启动后页面请求 `/api/update/check`，超时 **8s**；结果缓存 6h（写 `library/.update-check.json`）；
-- 断网/超时/服务器异常 → 返回 `offline` / `error`，**不弹窗、不报错**，只写日志；
-- 非强制版本：用户「稍后」后页面侧记 localStorage，不再提示该版本。
-- **平台适配（2026-12-14）**：manifest `files[].platform` 区分 Windows 安装器与 macOS dmg，
-  客户端按自身平台挑包；旧 manifest 没有 platform 时只在 Windows 上兼容（Mac 不会去打开 .exe）。
-- **应用内自更新（2026-12-14，Windows 首发）**：manifest `files[]` 里 `kind=program` 的
-  `wamx-program-<ver>.zip`（`WAMX.exe + server/ + web/`）由本模块下载到 `<数据根>/updates/`，
-  边下边算 sha256 校验后由壳的 `apply_update` 交给 PowerShell helper 完成「等退出→替换→重启」。
-  macOS 暂不支持自更新（未公证，仍走下载页）。
-- **强制更新（2026-12-13 产品拍板）**：manifest 带 `"mandatory": true` 时页面不再提供「稍后」、每次启动都会再提示；
-  一期只做「检查 + 原生提示 + 打开下载页」，没有自动替换，所以**无法真正阻止继续使用**（二期自动替换后再做硬性阻塞）。
+使用客户端内置公钥验证 stable 清单，按系统选择安装包与程序包。
+程序包下载时校验长度和 SHA-256。安装时 Windows 通过 PowerShell 助手替换程序，
+Apple Silicon Mac 通过已安装的服务再次验签、迁移离线模型并交换应用。
+缺少适配的程序包时仍可使用完整安装包。应用保留任务保护和强制更新提示。
 """
 from __future__ import annotations
 
@@ -25,6 +11,7 @@ import json
 import logging
 import os
 import platform
+import re
 import sys
 import threading
 import time
@@ -216,7 +203,7 @@ def _empty(status: str, reason: str = "", **extra) -> dict:
         "latest": None, "notes": "", "published_at": "",
         "download_url": "", "sha256": "", "size": 0,
         "mandatory": False,
-        # v0.9.5 追加：应用内自更新（program zip；Windows 首发，Mac 暂不支持）
+        # 应用内更新支持 Windows x64 和 Apple Silicon Mac
         "program_url": "", "program_sha256": "", "program_size": 0, "program_name": "",
         "can_self_update": False,
         "checked_at": _now_iso(), "cached": False,
@@ -270,7 +257,7 @@ def _pick_installer(files: list, plat: str | None = None) -> dict | None:
 
 
 def _program_entry(files: list, plat: str | None = None) -> dict | None:
-    """挑程序包（kind=program，用于应用内自更新；目前只有 Windows 有）。"""
+    """按平台挑程序包。无平台的早期格式只供 Windows 使用。"""
     plat = plat or client_platform()
     legacy = None
     for item in files:
@@ -329,18 +316,23 @@ def _build_result(manifest: dict) -> dict:
         "file_name": str(installer.get("name", "")),
         "file_platform": str(installer.get("platform") or ""),
     })
-    # v0.9.5 追加：程序包（应用内自更新用）；Windows 才启用，Mac 走下载页兜底
+    # 老版本清单没有 Mac 程序包时继续走 DMG。
     program = _program_entry(manifest.get("files") or [], plat)
     if program:
         program_url = _abs_url(program)
-        if program_url:
+        filename = str(program.get("name") or "")
+        expected_name = f"wamx-program-{manifest['version']}-arm64.zip"
+        if (program_url and re.fullmatch(r"[A-Za-z0-9_.-]+\.zip", filename)
+                and re.fullmatch(r"[0-9a-fA-F]{64}", str(program.get("sha256") or ""))
+                and type(program.get("size")) is int and program["size"] > 0
+                and (plat != PLATFORM_MACOS or filename == expected_name)):
             base.update({
                 "program_url": program_url,
                 "program_sha256": str(program.get("sha256", "")),
                 "program_size": int(program.get("size") or 0),
                 "program_name": str(program.get("name", "")),
                 # 冒烟/自测（WAMX_UPDATE_PROBE=1）强制走「打开下载页」路径，便于壳层 probe 断言
-                "can_self_update": (plat == PLATFORM_WINDOWS
+                "can_self_update": (plat in (PLATFORM_WINDOWS, PLATFORM_MACOS)
                                     and not _env_on("WAMX_UPDATE_PROBE")),
             })
     return base
@@ -481,10 +473,8 @@ def start_download() -> dict:
     with _dl_lock:
         if _dl_state["status"] in ("downloading", "verifying"):
             return dict(_dl_state)
-        if _dl_state["status"] == "ready" and _dl_state["path"] and Path(_dl_state["path"]).is_file():
-            return dict(_dl_state)
-
-    result = check_for_update(force=False)
+    # 在用户点击安装时重新获取并验签，磁盘上的提示缓存不作为安装依据。
+    result = check_for_update(force=True)
     if result.get("status") != "update_available":
         _reset_download_state()
         with _dl_lock:
@@ -561,6 +551,8 @@ def _download_worker(version: str, url: str, sha256: str, size: int, name: str) 
                 fh.write(chunk)
                 digest.update(chunk)
                 downloaded += len(chunk)
+                if size > 0 and downloaded > size:
+                    raise _DownloadVerifyError("更新包超出声明大小")
                 now = time.time()
                 if now - last_emit >= 0.25:
                     last_emit = now
@@ -576,7 +568,7 @@ def _download_worker(version: str, url: str, sha256: str, size: int, name: str) 
         if size > 0 and downloaded != size:
             raise UpdateNetError(f"文件大小不符：{downloaded} != {size}")
         actual = digest.hexdigest()
-        if sha256 and actual.lower() != sha256.lower():
+        if not sha256 or actual.lower() != sha256.lower():
             raise _DownloadVerifyError("sha256 校验失败（更新包可能被篡改或下载不完整）")
         part.replace(final)
         # 只保留当前版本，清掉其它旧的更新包

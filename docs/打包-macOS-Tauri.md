@@ -1,5 +1,7 @@
 # WAMX · macOS 客户端打包（Tauri，v0.9.5）
 
+> 本文记录旧版流程。0.9.7 起请使用[双端构建、验收与发布](双端发布.md)。
+
 > 产物：`dist-mac/WAMX.app` + `dist-mac/WAMX-<版本>-arm64.dmg`
 > 平台：**仅 Apple Silicon（arm64）**，macOS 11+；**ad-hoc 签名、不公证**（内部/信任环境分发，外部测试者首次需右键「打开」）。
 > 更新：走同一套热更新（单 manifest 多平台），Mac 客户端按平台挑 **dmg**；旧 manifest（无 platform）不会去打开 Windows `.exe`（2026-12-14，verify_update_shell 24/24）。

@@ -846,7 +846,7 @@ try {{
 /// v0.9.5 追加（应用内自更新）：下载完成后调壳应用更新（Windows：启动 PowerShell helper）。
 /// 校验：zip 必须位于 `<数据根>/updates/` 下、扩展名 zip、版本号只含数字与点。
 #[tauri::command]
-fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) -> Result<(), String> {
+async fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) -> Result<(), String> {
     if version.is_empty() || version.len() > 20
         || !version.chars().all(|c| c.is_ascii_digit() || c == '.')
     {
@@ -903,7 +903,43 @@ fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) -> Res
         );
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // 使用当前已安装包的服务端独立验签并准备更新。收到 READY 后页面才退出。
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::io::{BufRead, BufReader};
+            let resources = app_contents_dir()
+                .ok_or_else(|| "请使用已安装的 WAMX.app".to_string())?
+                .join("Resources");
+            let log = OpenOptions::new().create(true).append(true)
+                .open(updates_dir.join("update.log")).map_err(|e| e.to_string())?;
+            let mut child = Command::new(resources.join("server/wamx-server"))
+                .arg("--mac-update")
+                .arg(std::process::id().to_string())
+                .arg(version)
+                .arg(zip_canon)
+                .env("QCMIX_DATA_ROOT", data_root)
+                .env("QCMIX_PROJECT_ROOT", resources)
+                .env("PYINSTALLER_RESET_ENVIRONMENT", "1")
+                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log)
+                .spawn().map_err(|e| format!("Mac 更新助手启动失败：{e}"))?;
+            let pipe = child.stdout.take().ok_or("无法获取更新助手状态")?;
+            for line in BufReader::new(pipe).lines() {
+                let status = line.map_err(|e| e.to_string())?;
+                if status == "READY" {
+                    std::thread::spawn(move || { let _ = child.wait(); });
+                    return Ok(());
+                }
+                if let Some(reason) = status.strip_prefix("ERROR ") {
+                    let _ = child.wait();
+                    return Err(reason.to_string());
+                }
+            }
+            let _ = child.wait();
+            Err("更新准备失败，请使用完整安装包".to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (data_root, updates_dir, zip_canon);
         Err("当前平台暂不支持应用内更新，请使用下载页".into())

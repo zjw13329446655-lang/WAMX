@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,6 +96,8 @@ def classify_artifact(name: str) -> tuple[str, str] | None:
     low = name.lower()
     if low.endswith(".exe") and "setup" in low:
         return "installer", PLATFORM_WINDOWS
+    if low.startswith("wamx-program-") and low.endswith("-arm64.zip"):
+        return "program", PLATFORM_MACOS
     if low.endswith(".zip") and "program" in low:
         return "program", PLATFORM_WINDOWS
     if low.endswith(".dmg"):
@@ -266,7 +269,7 @@ def cmd_build(args) -> int:
     target_dir = Path(args.out) / "releases" / args.channel / args.version
     target_dir.mkdir(parents=True, exist_ok=True)
     for f in files:
-        (target_dir / f["name"]).write_bytes(f["_src"].read_bytes())
+        shutil.copyfile(f["_src"], target_dir / f["name"])
 
     upload_md = Path(args.out) / "UPLOAD.md"
     upload_md.write_text(

@@ -1,11 +1,11 @@
 #!/bin/bash
-# WAMX · macOS Tauri 客户端构建（v0.9.5）
+# WAMX · macOS Tauri 客户端构建
 #
 # 产物：
 #   dist-mac/WAMX.app                   原生 Tauri 壳 + Python sidecar（arm64，ad-hoc 签名）
 #   dist-mac/WAMX-<版本>-arm64.dmg      Mac 安装包（拖入「应用程序」）
 #
-# 数据根（v0.9.5）：~/Library/Application Support/WAMX（资源在 .app/Contents/Resources，只读）
+# 数据根：~/Library/Application Support/WAMX（资源在 .app/Contents/Resources，只读）
 #
 # 用法：
 #   bash tools/build_mac_tauri.sh                 # 完整构建（含 whisper-medium 模型、含 dmg）
@@ -32,7 +32,7 @@ for arg in "$@"; do
   esac
 done
 
-PY="$ROOT/.venv/bin/python"
+PY="${WAMX_PY:-$ROOT/.venv/bin/python}"
 BUNDLE="$ROOT/tools/ffmpeg/darwin-arm64-bundle"
 APP="$ROOT/dist-mac-build/WAMX.app"
 R="$APP/Contents/Resources"
@@ -105,7 +105,8 @@ echo "OK：sidecar $(du -h "$SIDECAR" | cut -f1)"
 
 # ── [3/6] 编壳（release）──────────────────────────────────────────────────
 echo "== [3/6] 编译 Tauri 壳（release）=="
-(cd "$ROOT/desktop/tauri/src-tauri" && cargo build --release >/tmp/wamx-shell-build.log 2>&1) \
+mkdir -p "$ROOT/desktop/tauri/bundle/"{server,models,tools,web}
+(cd "$ROOT/desktop/tauri/src-tauri" && cargo build --locked --release >/tmp/wamx-shell-build.log 2>&1) \
   || { echo "壳编译失败，见 /tmp/wamx-shell-build.log"; tail -30 /tmp/wamx-shell-build.log; exit 1; }
 SHELL_BIN="$ROOT/desktop/tauri/src-tauri/target/release/wamx-shell"
 [ -x "$SHELL_BIN" ] || { echo "壳产物不存在：$SHELL_BIN"; exit 1; }

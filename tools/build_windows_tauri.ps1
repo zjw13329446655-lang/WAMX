@@ -10,7 +10,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build_windows_tauri.ps1 -Model whisper-small
 param(
   [string]$Model = "whisper-medium",
-  [switch]$SkipPyInstaller
+  [switch]$SkipPyInstaller,
+  [switch]$Prepared
 )
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -86,14 +87,19 @@ if ($SkipPyInstaller) {
   Write-Host "      复用 dist\wamx-server"
   Write-BuildInfo
 } else {
-  if (-not (Test-Path ".venv")) { py -3.11 -m venv .venv }
-  & .venv\Scripts\python -m pip install -U pip wheel
-  & .venv\Scripts\python -m pip install -e . pyinstaller
+  if (-not $Prepared) {
+    if (-not (Test-Path ".venv")) { py -3.11 -m venv .venv }
+    & .venv\Scripts\python -m pip install -U pip wheel
+    if ($LASTEXITCODE) { throw "更新 pip 失败" }
+    & .venv\Scripts\python -m pip install -e . pyinstaller
+    if ($LASTEXITCODE) { throw "安装构建依赖失败" }
+  }
   # staging 必须在 PyInstaller 之前生成：WAMX.spec 条件性把它打进 server\_internal\
   Write-BuildInfo
   $env:WAMX_EXE_NAME = "wamx-server"
   $env:WAMX_CONSOLE = "0"
   & .venv\Scripts\pyinstaller --noconfirm --clean WAMX.spec
+  if ($LASTEXITCODE) { throw "PyInstaller 打包失败" }
   Remove-Item Env:WAMX_EXE_NAME -ErrorAction SilentlyContinue
   Remove-Item Env:WAMX_CONSOLE -ErrorAction SilentlyContinue
 }
@@ -102,7 +108,10 @@ Copy-BuildInfoToSidecar
 
 Write-Host "[2/5] 组装 bundle 资源（server/web/tools/models）"
 $Bundle = Join-Path $Root "desktop\tauri\bundle"
-if (Test-Path $Bundle) { Remove-Item -Recurse -Force $Bundle }
+foreach ($item in "server", "web", "tools", "models") {
+  $staged = Join-Path $Bundle $item
+  if (Test-Path $staged) { Remove-Item -Recurse -Force $staged }
+}
 New-Item -ItemType Directory -Force -Path $Bundle | Out-Null
 Copy-Item -Recurse "dist\wamx-server" (Join-Path $Bundle "server")
 Copy-Item -Recurse "web" (Join-Path $Bundle "web")
@@ -141,6 +150,7 @@ try {
   } else {
     throw "找不到 tauri CLI：请安装 Node（npm i -g @tauri-apps/cli@2）或 cargo install tauri-cli --version ^2"
   }
+  if ($LASTEXITCODE) { throw "Tauri 打包失败" }
 } finally {
   Pop-Location
 }

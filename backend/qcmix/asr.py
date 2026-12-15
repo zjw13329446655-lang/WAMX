@@ -53,7 +53,7 @@ from pathlib import Path
 
 from . import db
 from .transcribe import DEFAULT_PROMPT
-from .utils import PROJECT_ROOT
+from .utils import DATA_ROOT, PROJECT_ROOT
 
 # 项目约定：模型随安装包分发、运行时不联网。目录模型优先 medium（产品选定），
 # 其次 small（开发兜底）；最后才回退 faster-whisper 内置下载名（仅兜底，离线环境会失败）。
@@ -104,6 +104,16 @@ def _env_model_path() -> str:
     return (os.environ.get(MODEL_ENV) or "").strip()
 
 
+def _local_model():
+    # 完整安装包优先使用自带模型。Mac 精简更新包沿用迁移到数据目录的副本。
+    for name, min_bytes in _MODEL_CANDIDATES:
+        for root in dict.fromkeys((PROJECT_ROOT, DATA_ROOT)):
+            candidate = root / "models" / name
+            if _model_ready(candidate, min_bytes):
+                return candidate
+    return None
+
+
 def resolve_model_path() -> str:
     """ASR 模型路径：环境变量 > models/whisper-medium > models/whisper-small > "small"。
 
@@ -116,20 +126,15 @@ def resolve_model_path() -> str:
     env = _env_model_path()
     if env:
         return env
-    for name, min_bytes in _MODEL_CANDIDATES:
-        path = PROJECT_ROOT / "models" / name
-        if _model_ready(path, min_bytes):
-            return str(path)
-    return "small"
+    path = _local_model()
+    return str(path) if path else "small"
 
 
 def _model_source() -> str:
     if _env_model_path():
         return "env"
-    for name, min_bytes in _MODEL_CANDIDATES:
-        if _model_ready(PROJECT_ROOT / "models" / name, min_bytes):
-            return f"models/{name}"
-    return "builtin"
+    path = _local_model()
+    return f"models/{path.name}" if path else "builtin"
 
 
 def model_info() -> dict:
