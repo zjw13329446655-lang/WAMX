@@ -50,7 +50,7 @@ jobs:
         run: |
           python -m venv .venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m pip install -e . pyinstaller
+          ./.venv/Scripts/python.exe -m pip install -e . pyinstaller requests httpx
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default stable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
