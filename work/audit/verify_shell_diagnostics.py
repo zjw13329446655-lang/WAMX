@@ -174,7 +174,9 @@ def test_normal_startup_logs() -> None:
             ("sidecar 已启动 pid=", "shell 日志：sidecar 已启动 pid"),
             ("健康检查通过", "shell 日志：健康检查通过（含耗时）"),
             ("页面加载完成: http://127.0.0.1", "shell 日志：页面加载完成"),
-            ("界面已就绪：http://127.0.0.1", "shell 日志：界面已就绪"),
+            ("页面导航完成：http://127.0.0.1", "桌面壳已完成页面导航"),
+            ("&v=" + json.loads((ROOT / "desktop/tauri/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
+             "桌面入口使用当前版本的地址"),
         ]:
             check(label, needle in log, log.strip().splitlines()[-1][:100] if log.strip() else "no log")
         side = read_text(data / "logs" / "desktop-sidecar.log")

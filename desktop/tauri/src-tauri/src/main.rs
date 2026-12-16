@@ -1314,12 +1314,14 @@ fn launch(ctx: Launch) {
         spawn_sidecar_watch(app.clone());
     }
 
+    // 各版本共用本地端口，升级后避开 WebView 已缓存的旧首页。
     let url = format!(
-        "http://127.0.0.1:{}/?shell=tauri&glass={}{}{}",
+        "http://127.0.0.1:{}/?shell=tauri&glass={}{}{}&v={}",
         ctx.port,
         ctx.glass.param(),
         if ctx.frameless { "&frame=frameless" } else { "" },
-        if smoke_enabled() { "&probe=1" } else { "" }
+        if smoke_enabled() { "&probe=1" } else { "" },
+        env!("CARGO_PKG_VERSION")
     );
     // Tauri v2 没有「页面加载失败」回调：导航后看 PAGE_LOADED，失败就重载（最多 3 次）。
     for attempt in 1..=3 {
@@ -1344,7 +1346,7 @@ fn launch(ctx: Launch) {
             }
         }
         if wait_page_loaded(Duration::from_secs(8)) {
-            log_shell(&ctx.data_root, &format!("界面已就绪：{url}"));
+            log_shell(&ctx.data_root, &format!("页面导航完成：{url}"));
             if close_probe_enabled() {
                 // 自测：像用户点关闭一样触发关窗，走完整退出链路（验收退出耗时用）
                 std::thread::sleep(Duration::from_millis(600));

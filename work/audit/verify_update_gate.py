@@ -262,6 +262,38 @@ def test_manual_checks(browser) -> None:
     ctx.close()
 
 
+def test_boot_recovery(browser) -> None:
+    """模拟首次渲染失败后 v-cloak 已移除、工作台仍为空的情况。"""
+    ctx = browser.new_context(reduced_motion="reduce")
+    try:
+        page = ctx.new_page()
+        page.set_default_timeout(8000)
+        page.add_init_script(INIT_SCRIPT)
+        page.route("**/api/update/check*", lambda route: route.fulfill(json=data()))
+        # 未带版本的旧地址会一直命中坏脚本。新版地址仅在首次加载时模拟失败。
+        def blank(route):
+            route.fulfill(content_type="application/javascript", body="""
+                const root = document.getElementById("app");
+                root.removeAttribute("v-cloak");
+                root.replaceChildren(document.createComment("render failed"));
+            """)
+
+        version = code_version()
+        page.route(BASE + "/static/app.js", blank)
+        page.route(BASE + "/static/app.js?v=" + version, blank, times=1)
+        page.goto(BASE + "/?shell=tauri&glass=brand&frame=frameless&v=" + version)
+        retry = page.locator(".boot-fail button")
+        retry.wait_for()
+        check("渲染空节点时提示重新加载", retry.is_visible())
+        retry.click()
+        page.locator(".app-shell").wait_for()
+        check("刷新后新版工作台、授权入口和窗口按钮可见",
+              all(page.locator(s).is_visible() for s in (".app-shell", ".access-tools", "#frameChrome"))
+              and not page.locator(".boot-fail").count())
+    finally:
+        ctx.close()
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     version = code_version()
@@ -432,6 +464,7 @@ def main() -> None:
                 page.close()
 
             test_manual_checks(browser)
+            test_boot_recovery(browser)
             browser.close()
     finally:
         proc.kill()

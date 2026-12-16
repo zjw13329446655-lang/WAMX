@@ -92,12 +92,20 @@ def _env() -> dict:
     return env
 
 
+def run_media_tool(cmd: list[str], **options) -> subprocess.CompletedProcess:
+    """后台运行 FFmpeg / FFprobe，保留文本或二进制输出及错误信息。"""
+    if sys.platform == "win32":
+        # 桌面壳的无窗口设置只作用于后台服务。每次启动媒体工具都要单独指定。
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        options["stdin"] = subprocess.DEVNULL
+    return subprocess.run(cmd, capture_output=True, **options)
+
+
 def run(cmd: list[str]) -> str:
     # ffmpeg/ffprobe 的输出是 UTF-8；Windows 上 text=True 会按系统编码(GBK)解码，
     # 路径含中文时直接 UnicodeDecodeError -> stdout 变 None -> 每个文件都失败。
-    proc = subprocess.run(
+    proc = run_media_tool(
         cmd,
-        capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",

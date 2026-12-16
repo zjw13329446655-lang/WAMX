@@ -1,6 +1,6 @@
 [project]
 name = "qcmix"
-version = "0.9.7"
+version = "0.9.8"
 description = "本地巨量千川素材自动混剪工具（M0：拆条 / 转写 / 字幕 / 拼接）"
 readme = "README.md"
 requires-python = ">=3.11"

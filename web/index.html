@@ -68,11 +68,11 @@
 <script>
 /* 启动兜底：任何脚本异常都不许把用户留在白屏/黑屏里（DESIGN：错误说清「发生了什么 + 现在怎么办」）。
    1) 开屏脚本没跑起来 → 5s 后拆掉开屏层；
-   2) Vue 没挂载（v-cloak 不会自己消失）→ 给出「界面未能启动」+ 刷新出口。 */
+   2) Vue 未挂载或渲染出错只留下空节点时，提供重新加载入口。 */
 (function () {
-  function bootFail(reason) {
+  function checkBoot() {
     var app = document.getElementById("app");
-    if (!app || !app.hasAttribute("v-cloak")) return;
+    if (!app || (!app.hasAttribute("v-cloak") && app.childElementCount > 0)) return;
     app.removeAttribute("v-cloak");
     app.textContent = "";
     var box = document.createElement("div");
@@ -80,7 +80,7 @@
     box.setAttribute("role", "alert");
     var h = document.createElement("b"); h.textContent = "界面未能启动";
     var p = document.createElement("span");
-    p.textContent = "页面脚本没有正常加载（" + reason + "）。刷新页面重试；若反复出现，请先关闭浏览器扩展再试。";
+    p.textContent = "界面资源加载失败。请刷新页面，若仍无法打开，请退出并重新启动 WAMX。";
     var btn = document.createElement("button");
     btn.className = "btn btn-ghost"; btn.type = "button"; btn.textContent = "刷新页面";
     btn.addEventListener("click", function () { location.reload(); });
@@ -94,7 +94,7 @@
       var sp = document.getElementById("splash");
       if (sp) { sp.remove(); document.documentElement.classList.remove("splash-on"); }
     }, 5000);
-    setTimeout(function () { bootFail("Vue 未挂载"); }, 3000);
+    setTimeout(checkBoot, 3000);
   });
 })();
 </script>

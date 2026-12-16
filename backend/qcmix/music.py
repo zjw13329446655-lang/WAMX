@@ -276,10 +276,10 @@ def music_file(conn, music_id: int) -> Path | None:
 
 
 def _preview_bytes(path: Path, *options: str) -> bytes:
-    return subprocess.run(
+    return utils.run_media_tool(
         [utils.ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", str(path),
          *options, "pipe:1"],
-        capture_output=True, timeout=15, check=True,
+        timeout=15, check=True,
     ).stdout
 
 

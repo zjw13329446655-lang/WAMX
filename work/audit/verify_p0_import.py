@@ -6,6 +6,7 @@
 3) 导入损坏内容「同名.mp4」→ 返回 errors、旧文件与旧行不动、无 .part/临时文件残留；
 4) 大小写不同仍算同名（同名.MP4 → 同名_3.MP4，互不覆盖）；
 5) 重复扫描（含上传目录）幂等：第二次扫 added=0、行数不涨。
+6) Windows 读取视频信息、生成缩略图和音乐预览时不创建控制台窗口。
 
 用法：.venv/bin/python work/audit/verify_p0_import.py
 临时库：work/.cache/p0-import/（每次重建）。
@@ -23,6 +24,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "work" / ".cache" / "p0-import"
@@ -64,6 +66,45 @@ def make_video(path: Path, seconds: float, pattern: str = "testsrc") -> None:
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path),
     ]
     subprocess.run(cmd, check=True)
+
+
+def check_media_windows(video: Path) -> None:
+    from qcmix import db, library, music, utils
+
+    # 在其他平台也检查 Windows 分支。只模拟外部程序的返回值，走实际导入与预览入口。
+    no_window = 0x08000000
+    with (
+        patch.object(utils, "sys", platform="win32"),
+        patch.object(subprocess, "CREATE_NO_WINDOW", no_window, create=True),
+        patch.object(utils, "find_bin", side_effect=lambda name: name + ".exe"),
+        patch.object(db, "LIBRARY_ROOT", CACHE),
+        patch.object(db, "THUMB_DIR", CACHE / "test-thumbs"),
+        patch.object(subprocess, "run") as launch,
+    ):
+        launch.return_value = subprocess.CompletedProcess([], 0, '{"streams":[{"codec_type":"video"}]}')
+        meta = library.probe_only(video)
+        launch.return_value = subprocess.CompletedProcess([], 0, b"\x00\xff")
+        audio = music._preview_bytes(video, "-f", "s16le")
+    calls = launch.call_args_list
+    check([c.args[0][0] for c in calls] == ["ffprobe.exe", "ffmpeg.exe", "ffmpeg.exe"]
+          and bool(meta["thumb"]) and audio == b"\x00\xff", "探测、缩略图、预览调用完整")
+    check(len(calls) == 3 and all(c.kwargs.get("creationflags") == no_window
+                                  and c.kwargs.get("stdin") == subprocess.DEVNULL for c in calls),
+          "Windows 三个媒体处理步骤均指定无窗口启动并关闭键盘输入")
+
+    if sys.platform == "win32":
+        # 伪控制台也可能返回句柄，验收时检查窗口是否可见。
+        probe = """
+from ctypes import windll, wintypes
+get_window = windll.kernel32.GetConsoleWindow
+get_window.restype = wintypes.HWND
+visible = windll.user32.IsWindowVisible
+visible.argtypes = [wintypes.HWND]
+window = get_window()
+print(bool(window and visible(window)))
+"""
+        check(utils.run([sys.executable, "-c", probe]).strip() == "False",
+              "Windows 后台子进程无可见的控制台窗口")
 
 
 SERVER_BOOT = r"""
@@ -166,6 +207,7 @@ def main() -> int:
     video_b = CACHE / "src" / "B.mp4"
     make_video(video_a, 1.0, "testsrc")
     make_video(video_b, 1.6, "smptebars")
+    check_media_windows(video_a)
     a_bytes, b_bytes = video_a.read_bytes(), video_b.read_bytes()
 
     port = free_port()

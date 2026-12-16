@@ -1,6 +1,7 @@
 """FastAPI 接口层：资源库的 REST API + 前端静态页。只监听 127.0.0.1。"""
 from __future__ import annotations
 
+import re
 import sqlite3
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -20,15 +21,30 @@ from . import music as music_mod
 from . import update as update_mod
 from . import db, library, naming, results_ops
 from .utils import DATA_ROOT, PROJECT_ROOT
+from .version import __version__
 
 WEB_DIR = PROJECT_ROOT / "web"
+_UI_ASSET = re.compile(r'((?:src|href)="/static/[^"?#]+\.(?:js|css))"')
+
+
+class UIStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith((".js", ".css")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
 app = FastAPI(title="qcmix 素材库", docs_url=None, redoc_url=None)
-app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
+app.mount("/static", UIStaticFiles(directory=WEB_DIR / "static"), name="static")
 
 
-@app.get("/")
-def index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    # 已有客户端可能直接从 WebView 缓存取出旧脚本，首次升级也要使用新的资源地址。
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    html = _UI_ASSET.sub(rf'\g<1>?v={__version__}"', html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 def ok(data=None, **kw):

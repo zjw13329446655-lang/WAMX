@@ -645,6 +645,19 @@ def test_api(tmp: Path, pub_text: str, key: Path) -> None:
                               f"WAMX update manifest v{bumped(7)} (stable)")
         update.reset_cache()
         client = TestClient(app)
+        # 同一端口升级后，即使 WebView 保留着旧版的 /static/app.js，首页也必须取新资源。
+        page = client.get(f"/?shell=tauri&glass=brand&frame=frameless&v={CODE_VERSION}")
+        check("桌面首页禁止缓存", page.status_code == 200 and page.headers.get("cache-control") == "no-store")
+        urls = re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"', page.text)
+        assets = {url.partition("?")[0]: url for url in urls if url.partition("?")[0].endswith((".js", ".css"))}
+        check("桌面脚本和样式均使用当前版本的地址",
+              {"/static/app.js", "/static/update.js", "/static/style.css"} <= assets.keys()
+              and all(url == path + "?v=" + CODE_VERSION for path, url in assets.items()))
+        for path, url in assets.items():
+            response = client.get(url)
+            check(f"可读取最新资源且禁止复用旧缓存 {path}",
+                  response.status_code == 200 and response.headers.get("cache-control") == "no-store"
+                  and response.content == (ROOT / "web" / path.lstrip("/")).read_bytes())
         r = client.get("/api/version")
         j = r.json()
         check("GET /api/version：ok + data.version", r.status_code == 200 and j["ok"] and j["data"]["version"] == CODE_VERSION,
