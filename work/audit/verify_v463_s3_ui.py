@@ -1,14 +1,11 @@
 """v4.63 S3 布局壳 UI 验收（可独立复跑）。
 
 覆盖：左轨 4 项 + 音乐库页壳（S4 接入真实数据后为四态之一）/ 任务第一步瘦身（摘要条 + 紧凑换片卡）/
-C 全屏抽屉（5 分区 + 摘要卡 + 底条 + 1024 折叠 + 键盘焦点 + 嵌套弹窗）/ 提交 payload 不变 /
+C 全屏抽屉（5 分区 + 摘要卡 + 底条 + 1024 折叠 + 键盘焦点 + 嵌套弹窗）/ 提交选片计划与原有包装字段 /
 素材库·框架库·任务页回归。
 
-前置：需要一个已接入 S4/S5 后端的运行实例（/api/music 存在）。
-      默认 http://127.0.0.1:8765；也可用环境变量指向临时实例：
-      WAMX_BASE_URL=http://127.0.0.1:8802 .venv/bin/python work/audit/verify_v463_s3_ui.py
-      （旧后端无 /api/music 时音乐页会是错误态并产生一次 404 console error，属环境不匹配。）
-      本脚本只读，不写库、不创建任务；出片请求用 page.route 截获，不会真的落任务。
+默认使用独立测试库与随机端口。WAMX_BASE_URL 可显式指定已有的测试实例。
+出片请求用 page.route 截获，不会真的落任务。
 用法：.venv/bin/python work/audit/verify_v463_s3_ui.py
 输出：work/ui-shots/v4.63/s3/*.png + stdout 的 CHECK 行与总结。
 """
@@ -27,7 +24,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = os.environ.get("WAMX_BASE_URL", "http://127.0.0.1:8765").rstrip("/")
+BASE = os.environ.get("WAMX_BASE_URL", "").rstrip("/")
 SHOTS = ROOT / "work" / "ui-shots" / "v4.63" / "s3"
 SHOTS.mkdir(parents=True, exist_ok=True)
 
@@ -68,8 +65,7 @@ def shot(page, name: str, el=None) -> None:
     print("shot", path.name)
 
 
-# ── 运行实例：优先 WAMX_BASE_URL / 开发机 8765；都没有时自动起临时实例 ──
-# 纪律：不写真实 library——临时实例用真实库的 sqlite backup + 目录快照，跑完即销毁。
+# 显式提供测试地址时才连接已有实例。
 SERVER_PROC = None
 
 
@@ -92,31 +88,24 @@ def _prepare_library(lib: Path, out: Path) -> None:
     if lib.exists():
         shutil.rmtree(lib)
     lib.mkdir(parents=True)
-    src_db = ROOT / "library" / "library.db"
-    if src_db.is_file():
-        s = sqlite3.connect(src_db)
-        d = sqlite3.connect(lib / "library.db")
-        try:
-            with d:
-                s.backup(d)
-        finally:
-            s.close()
-            d.close()
-        for name in ["media", ".thumbs", ".segments", ".covers", "assets", "music"]:
-            src = ROOT / "library" / name
-            if src.is_dir():
-                shutil.copytree(src, lib / name)
-    else:
-        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库，保证同一套件可复现
-        from fixtures.seed_library import seed_minimal_library
-        seed_minimal_library(lib)
+    from fixtures.seed_library import seed_minimal_library
+    seed_minimal_library(lib)
+    # 2 段原片加 4 个不同裁剪，满足默认组合去重的 6 条预检。
+    with sqlite3.connect(lib / "library.db") as db:
+        db.execute("UPDATE candidates SET letter='a'")
+        db.executemany(
+            "INSERT INTO candidates (slot_id,media_id,letter,position,trim_in,trim_out) "
+            "VALUES (1,?,'a',?,?,?)",
+            [(1, 2, 0, 1), (1, 3, 1, 2), (2, 4, 0, 1), (2, 5, 1, 2)])
+        (lib / "wamx-logo.png").write_bytes(PNG_1PX)
+        db.execute("INSERT INTO assets (id,name,path) VALUES (99,'wamx-logo','wamx-logo.png')")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
 
 def start_temp_server() -> str:
-    """起一个只读临时实例（真实库快照），返回 base URL。"""
+    """起一个只读临时实例（临时样本），返回 base URL。"""
     global SERVER_PROC
     cache = ROOT / "work" / ".cache" / "s3-ui"
     lib, out = cache / "library", cache / "output"
@@ -124,7 +113,7 @@ def start_temp_server() -> str:
     _prepare_library(lib, out)
     port = _free_port()
     env = {**os.environ, "QCMIX_LIBRARY_DIR": str(lib), "QCMIX_OUTPUT_DIR": str(out),
-           "QCMIX_PORT": str(port), "PYTHONUNBUFFERED": "1"}
+           "QCMIX_DATA_ROOT": str(cache / "data"), "QCMIX_PORT": str(port), "PYTHONUNBUFFERED": "1"}
     SERVER_PROC = subprocess.Popen(
         [sys.executable, str(ROOT / "work" / "audit" / "launch_c1_ui_server.py")],
         cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -261,7 +250,7 @@ def run_1366_light(browser) -> None:
     # 第一步瘦身
     panels = pg.locator(".page[data-page='task'] .config-col > .panel")
     titles = [t.strip() for t in pg.locator(".page[data-page='task'] .config-col > .panel .panel-title").all_inner_texts()]
-    check("第一步配置列 3 块面板（选择框架/换片方式/成片尺寸）", panels.count() == 3, "/".join(titles))
+    check("第一步配置列 3 块面板（选择框架/选片设置/成片尺寸）", panels.count() == 3, "/".join(titles))
     check("效果面板已从第一步移除", "效果" not in "".join(titles)
           and pg.locator(".page[data-page='task'] .config-col .fx-list").count() == 0)
     check("旧「输出与包装」折叠面板已删除",
@@ -279,18 +268,19 @@ def run_1366_light(browser) -> None:
     # 换片紧凑卡
     swap_panel = pg.locator(".page[data-page='task'] .config-col > .panel").nth(1)
     ph = swap_panel.bounding_box()["height"]
-    check("换片面板单行模式选择", 90 <= ph <= 150, f"h={ph:.1f}")
-    cards = pg.locator(".swap-compact .swap-card")
-    ys = pg.evaluate("[...document.querySelectorAll('.swap-compact .swap-card')].map(el=>Math.round(el.getBoundingClientRect().top))")
-    check("紧凑换片卡三张一行", cards.count() == 3 and len(set(ys)) == 1, f"y={ys}")
-    check("紧凑方式按钮 13px 并保留使用说明",
-          cards.first.evaluate("el=>getComputedStyle(el).fontSize") == "13px"
-          and cards.evaluate_all("els=>els.every(e=>!!e.title)"))
+    cards = swap_panel.locator(".swap-card")
+    groups = swap_panel.locator(".swap-head-group button")
+    check("选片面板两排独立操作", 110 <= ph <= 200
+          and groups.first.bounding_box()["y"] < cards.first.bounding_box()["y"], f"h={ph:.1f}")
+    ys = cards.evaluate_all("els=>els.map(el=>Math.round(el.getBoundingClientRect().top))")
+    check("组合方式四项一行", cards.count() == 4 and len(set(ys)) == 1, f"y={ys}")
+    check("紧凑方式按钮至少 13px 并保留使用说明",
+          cards.evaluate_all("els=>els.every(e=>parseFloat(getComputedStyle(e).fontSize)>=13 && !!e.title)"))
     check("创建任务右侧有实时出片检查", pg.locator(".task-check").is_visible())
-    check("固定组切换移到面板头（功能不丢）",
-          swap_panel.locator(".swap-head-group .seg button").count() == 3
-          and "a 组" in swap_panel.locator(".swap-head-group .seg button.on").inner_text())
-
+    check("默认 A 组 + 组合去重", groups.count() == 4
+          and groups.first.get_attribute("aria-pressed") == "true"
+          and cards.first.get_attribute("aria-pressed") == "true"
+          and "组合去重" in cards.first.inner_text())
     shot(pg, "1366-light-task.png")
     shot(pg, "1366-light-swap-compact.png", el=swap_panel)
 
@@ -619,7 +609,7 @@ def run_reduced_motion(browser) -> None:
 
 
 # ────────────────────────────────────────────────────────────
-# 5) 提交 payload 不变（拦截 POST /api/tasks，不落库）
+# 5) 提交选片计划与原有包装字段（拦截 POST /api/tasks，不落库）
 # ────────────────────────────────────────────────────────────
 def run_payload(browser) -> None:
     ctx = new_ctx(browser, 1366, "light")
@@ -698,6 +688,8 @@ def run_payload(browser) -> None:
     items = body.get("items") or []
     it = items[0] if items else {}
     check("payload：仍提交 /api/tasks 且 items 结构不变", len(items) == 1 and it.get("count") == 6, json.dumps(body, ensure_ascii=False)[:120])
+    check("payload：A 组去重绑定预检计划", it.get("group_scope") == "a"
+          and it.get("swap_mode") == "unique" and it.get("plan_digest") and it.get("selection_seed"))
     check("payload：name_tpl 默认模板", it.get("name_tpl") == "{框架}_{序号}_{比例}", str(it.get("name_tpl")))
     check("payload：audio_norm / fill / cover_mode / cover_sec",
           it.get("audio_norm") is True and it.get("fill") == "black"
@@ -783,7 +775,7 @@ def run_pages(browser) -> None:
 
 def main() -> int:
     global BASE
-    if not os.environ.get("WAMX_BASE_URL") and not _http_ok(BASE):
+    if not BASE:
         try:
             BASE = start_temp_server()
         except Exception as exc:

@@ -188,7 +188,7 @@ def test_release_tool(tmp: Path) -> dict:
 
     # 版本不一致时拒绝（不加 --allow-version-mismatch）
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "wamx_update_release.py"), "build",
-                        "--artifacts", str(art), "--version", "0.9.9", "--key", str(key),
+                        "--artifacts", str(art), "--version", bumped(1), "--key", str(key),
                         "--out", str(work / "out2")], capture_output=True, text=True)
     check("版本与 version.py 不一致时拒绝发布", r.returncode != 0 and "版本不一致" in r.stdout, r.stdout[-120:])
 

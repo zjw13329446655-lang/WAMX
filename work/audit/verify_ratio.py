@@ -344,7 +344,8 @@ def test_e2e(clips: dict[str, Path]) -> None:
 
     # 4) 关闭回退 → 与旧版一致（跳过、不产出）
     e6 = sc["e6_disabled"]
-    check(e6["status"] == "done" and not e6["results"], "E4 关闭回退：无产出（槽位跳过）",
+    check(e6["status"] == "error" and not e6["results"] and "[失败]" in e6["log"],
+          "E4 关闭回退：全跳过无产出，按 P0-A2 记为 error",
           f"status={e6['status']} results={len(e6['results'])}")
     check("[跳过]" in e6["log"] and "在 1:1 下无可用候选" in e6["log"],
           "E4 跳过日志说明「在 1:1 下无可用候选」", e6["log"][:160])

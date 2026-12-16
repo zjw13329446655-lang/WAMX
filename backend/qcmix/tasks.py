@@ -1,10 +1,8 @@
 """出片任务与混剪渲染引擎（M2c）。
 
 任务模型：一个任务 = 若干「框架条目」，每条指定框架、条数、换片方式、出片比例。
-生成规则：
-- fixed（固定组）：所有槽位取该组字母的候选（缺组时回退到第一个可用候选）；
-- cycle（轮换）：第 k 条取各槽位第 k%n 个候选，循环分配；
-- random（随机）：每条每个槽位独立随机。
+范围与组合方式独立，预检、字幕与渲染使用 selection 生成的同一计划。
+未指定范围的历史任务保持原来的固定组或全组轮换、随机行为。
 比例过滤（v4.77）：同比例候选优先；该槽位在同比例下没有可用候选时，按任务级开关
 ``allow_mixed_ratio``（默认开）回退到其他比例候选，统一交给「画面填充」处理。
 渲染：优先 concat 流拷贝（快、无损），失败自动回退全量重编码（兼容混合编码）。
@@ -18,6 +16,7 @@ import queue
 import random
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import threading
@@ -25,7 +24,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import asr, db, naming, utils
+from . import asr, db, naming, selection, utils
+from .selection import seg_trim as _seg_trim
 
 OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.DATA_ROOT / "output")))
 SETTING_OUTPUT_ROOT = "output_root"
@@ -165,20 +165,6 @@ def _option_label(opts: dict, *, fill_applied: bool, audio_applied: bool | None 
     if bgm:
         bits.append(bgm)  # S5：BGM：曲名（全局/批次/单条成片/片段）
     return " · ".join(bits)
-
-
-def _seg_trim(seg: dict) -> tuple[float | None, float | None, float]:
-    """C3：候选级裁剪 → (入点, 出点, 有效时长)；未裁剪返回 (None, None, 原时长)。"""
-    dur = float(seg.get("duration") or 0)
-    ti, to = seg.get("trim_in"), seg.get("trim_out")
-    try:
-        ti = float(ti) if ti is not None else None
-        to = float(to) if to is not None else None
-    except (TypeError, ValueError):
-        return None, None, dur
-    if ti is None or to is None or to <= ti:
-        return None, None, dur
-    return ti, to, float(to) - float(ti)
 
 
 def _fast_copy_concat(segs: list[dict], out_path: Path) -> bool:
@@ -825,6 +811,17 @@ def _occlusion_chains(i: int, head: str, vpre: str, block: dict, iw: int, ih: in
     return f"[oc{i}]", (iw, ih)
 
 
+def file_state(path: Path) -> tuple[int, int] | None:
+    """用于预检和排队复核，既检查可读性，也检测源文件变更。"""
+    try:
+        info = path.stat()
+        if stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK):
+            return info.st_size, info.st_mtime_ns
+    except OSError:
+        pass
+    return None
+
+
 def _candidate_pool(slot: dict, ratio: str | None = None) -> list[dict]:
     """槽位里「可用候选」：letter ∈ a/b/c、media 未丢失、文件存在；ratio 给定则只要同比例。"""
     out: list[dict] = []
@@ -835,74 +832,44 @@ def _candidate_pool(slot: dict, ratio: str | None = None) -> list[dict]:
             continue
         if ratio is not None and c.get("ratio") != ratio:
             continue
-        path = Path(c.get("abs_path") or "")
-        try:
-            if not path.is_file():
-                continue
-        except OSError:
-            continue
-        out.append(c)
+        state = c["file_state"] if "file_state" in c else file_state(Path(c.get("abs_path") or ""))
+        if state is not None:
+            out.append(c)
     return out
 
 
-def _collect_task_media(conn: sqlite3.Connection, config: list[dict]) -> list[Path]:
-    """S7：收集本任务会用到的唯一素材路径（ASR 识别范围）。
+def _collect_task_media(conn: sqlite3.Connection, config: list[dict] | selection.Plan) -> list[Path]:
+    """渲染时只收已冻结的计划。保留旧版按比例查询候选范围的调用方式。"""
+    if isinstance(config, selection.Plan):
+        return sorted({Path(c["abs_path"]) for entry in config.entries
+                       for row in entry.picks for c in row})
+    if any(item.get("group_scope") for item in config):
+        return _collect_task_media(conn, _selection_plan(conn, config))
 
-    判定口径与 run_task 出片时的候选过滤一致：已勾选条目的框架候选里
-    ``letter ∈ a/b/c``、``ratio ∈ item.ratios``、media 未丢失、文件存在。
-    随机/轮换每次只用一部分候选，这里故意放宽到「全部可用候选」（只多识别几条、
-    多花首次识别时间，换来缓存命中率，符合规划 §3.3「收集唯一 media 集合」）。
-    v4.77：开了跨比例回退的条目，把「同比例下真的会回退到」的其他比例候选也纳入
-    识别范围（固定组只收该组字母，且只在同比例缺该组时才需要），避免跨比例段
-    因为没识别而丢字幕；同比例候选够用时不会多识别。
-    结果按路径排序，日志里的「识别 3/12」才是稳定顺序。
-    """
-    found: dict[str, Path] = {}
+    paths = set()
     for item in config:
         try:
             fw = _load_framework(conn, int(item.get("framework_id")))
         except (TypeError, ValueError, sqlite3.Error):
             continue
-        ratios = set(item.get("ratios") or [])
-        allow_mixed = _allow_mixed(item)
-        swap = item.get("swap_mode", "fixed")
-        group = item.get("fixed_group", "a")
+        scope = selection.scope_of(item)
         for slot in fw["slots"]:
-            pools: list[list[dict]] = []
-            for ratio in ratios:
-                same = _candidate_pool(slot, ratio)
-                pools.append(same)
-                if not allow_mixed:
-                    continue
-                need_cross = (
-                    not same if swap != "fixed"
-                    else not any(c.get("letter") == group for c in same)
-                )
-                if need_cross:
-                    pools.append([
-                        c for c in _candidate_pool(slot)
-                        if c.get("ratio") != ratio
-                        and (swap != "fixed" or c.get("letter") == group)
-                    ])
-            for pool in pools:
-                for cand in pool:
-                    path = Path(cand.get("abs_path") or "")
-                    try:
-                        key = str(path.expanduser().resolve())
-                    except OSError:
-                        continue
-                    found.setdefault(key, path)
-    return [found[key] for key in sorted(found)]
+            pool = [c for c in _candidate_pool(slot) if scope == "all" or c["letter"] == scope]
+            for ratio in item.get("ratios") or []:
+                same = [c for c in pool if c["ratio"] == ratio]
+                for c in (same if same or not _allow_mixed(item) else pool):
+                    paths.add(Path(c["abs_path"]))
+    return sorted(paths)
 
 
 def _prepare_transcripts(conn: sqlite3.Connection, task_id: int,
-                         config: list[dict]) -> tuple[dict[str, dict], list[str]]:
+                         plan: selection.Plan) -> tuple[dict[str, dict], list[str]]:
     """S7 任务准备：逐条识别唯一素材，返回 ``({素材路径: 转写结果}, 日志行列表)``。
 
     任何一次识别失败（ASRError / 文件读不了 / 模型缺失）都回滚成「整个任务不出
     字幕」——只写日志、不阻断出片（规划 §3.6 失败降级）。每步都检查取消。
     """
-    paths = _collect_task_media(conn, config)
+    paths = _collect_task_media(conn, plan)
     if not paths:
         return {}, ["[字幕] 没有可用素材，已跳过生成字幕"]
     info = asr.model_info()
@@ -975,7 +942,8 @@ def _build_vary(vary: dict, seed: int, w: int, h: int) -> tuple[str, str, float]
         if f != 1.0:
             speed = f
             vf.append(f"setpts=PTS/{f}")
-            af.append(f"atempo={f}")
+            # atempo 按采样数重排时间戳。先补齐源音轨中断处的静音，避免后半段抢在字幕前面。
+            af.append(f"aresample=async=1:first_pts=0,atempo={f}")
     # v4.76：mirror 支持 "half"（随机约半数，旧值 True 兼容）/"all"（全部镜像）
     mirror = vary.get("mirror")
     if mirror == "all":
@@ -1005,7 +973,7 @@ def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
     if not mid:
         return None
     row = conn.execute("SELECT abs_path, status FROM media WHERE id = ?", (mid,)).fetchone()
-    if row and row["status"] != "missing" and Path(row["abs_path"]).is_file():
+    if row and row["status"] != "missing" and file_state(Path(row["abs_path"])) is not None:
         return Path(row["abs_path"])
     return None
 
@@ -1072,22 +1040,58 @@ def _is_cancelled(conn: sqlite3.Connection, task_id: int) -> bool:
 
 def _load_framework(conn: sqlite3.Connection, fid: int) -> dict:
     fw = conn.execute("SELECT * FROM frameworks WHERE id = ?", (fid,)).fetchone()
+    if fw is None:
+        raise ValueError(f"框架不存在: {fid}")
     slots = []
     for s in conn.execute(
-        "SELECT * FROM slots WHERE framework_id = ? ORDER BY position", (fid,)
+        "SELECT * FROM slots WHERE framework_id = ? ORDER BY position, id", (fid,)
     ).fetchall():
         cands = []
         for c in conn.execute(
-            "SELECT c.id, c.letter, c.media_id, c.trim_in, c.trim_out, m.abs_path, m.duration, "
+            "SELECT c.id, c.position, c.letter, c.media_id, c.trim_in, c.trim_out, m.abs_path, m.duration, "
             "m.ratio, m.has_audio, "
             "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name, m.kind AS media_kind "
             "FROM candidates c JOIN media m ON m.id = c.media_id "
-            "WHERE c.slot_id = ? ORDER BY c.position",
+            "WHERE c.slot_id = ? ORDER BY c.position, c.id",
             (s["id"],),
         ).fetchall():
             cands.append(dict(c))
-        slots.append({"id": s["id"], "name": s["name"], "candidates": cands})
+        slots.append({"id": s["id"], "name": s["name"], "position": s["position"],
+                      "candidates": cands})
     return {"id": fid, "name": fw["name"], "slots": slots}
+
+
+def _selection_plan(conn: sqlite3.Connection, items: list[dict]) -> selection.Plan:
+    """只在此处读取数据库与文件系统。旧任务没有种子时为本次执行生成。"""
+    frameworks = {}
+    states = {}
+    config = []
+    for item in items:
+        fid = item["framework_id"]
+        config.append(dict(item, selection_seed=item.get("selection_seed") or uuid.uuid4().hex))
+        if fid in frameworks:
+            continue
+        fw = frameworks[fid] = _load_framework(conn, fid)
+        for slot in fw["slots"]:
+            for c in slot["candidates"]:
+                mid = c["media_id"]
+                if mid not in states:
+                    states[mid] = (file_state(Path(c["abs_path"]))
+                                   if c["media_status"] != "missing" else None)
+                c["file_state"] = states[mid]
+    return selection.build(config, frameworks)
+
+
+def _checked_plan(conn: sqlite3.Connection, config: list[dict]) -> selection.Plan:
+    plan = _selection_plan(conn, config)
+    for i, (item, token) in enumerate(zip(config, plan.items), 1):
+        if item.get("group_scope") or item.get("plan_digest"):
+            if (item.get("selection_version") != selection.VERSION
+                    or item.get("plan_digest") != token["plan_digest"]):
+                raise ValueError(f"条目 {i} · {selection.STALE}")
+    if any(e.summary["blocked"] for e in plan.entries):
+        raise ValueError("申请条数超过可用组合数，请重新检查")
+    return plan
 
 
 def _vary_label(vary: dict) -> str:
@@ -1559,6 +1563,22 @@ def run_task(task_id: int) -> None:
             conn.commit()
             return
 
+        # 在创建输出目录、识别字幕前冻结整批，排队期间发生的变化不静默替换。
+        try:
+            conn.execute("BEGIN")
+            plan = _checked_plan(conn, config)
+            conn.commit()
+        except ValueError as exc:
+            conn.rollback()
+            _log(conn, task_id, f"[失败] 选片计划无效：{exc}")
+            conn.execute(
+                "UPDATE tasks SET status=CASE WHEN status IN ('cancelled','cancelling') THEN 'cancelled' "
+                "ELSE 'error' END, finished_at=datetime('now','localtime') WHERE id=?",
+                (task_id,),
+            )
+            conn.commit()
+            return
+
     out_dir = task_output_root(t) / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
     # 上次异常中断可能残留 BGM 预裁临时 wav（正常路径每条成片渲染后即删）
@@ -1598,17 +1618,18 @@ def run_task(task_id: int) -> None:
             _log(conn, task_id, f"[字幕] {block_note}")
         conn.commit()
         if subtitle_style:
-            transcripts, subtitle_logs = _prepare_transcripts(conn, task_id, config)
+            transcripts, subtitle_logs = _prepare_transcripts(conn, task_id, plan)
             for line in subtitle_logs:
                 _log(conn, task_id, line)
             conn.commit()
     if subtitle_style and not transcripts:
         subtitle_style = None   # 识别失败 / 无素材：整批不出字幕，但照常出片
 
+    entries = iter(plan.entries)
     for item_i, item in enumerate(config):
         fid = item["framework_id"]
         with db.connect() as conn:
-            fw = _load_framework(conn, fid)
+            fw = plan.frameworks[fid]
             vary = item.get("vary") or {}
             intro = _resolve_media(conn, vary.get("intro"))
             outro = _resolve_media(conn, vary.get("outro"))
@@ -1622,25 +1643,28 @@ def run_task(task_id: int) -> None:
         outro_dur = utils.duration(outro) if outro else 0.0
         vary_label = _vary_label({**vary, "intro": bool(intro), "outro": bool(outro)})
         opts = _item_options(item)
-        allow_mixed = _allow_mixed(item)
-        if wm_note or cta_note:
+        notes = [note for note in (wm_note, cta_note) if note]
+        for key, label, path in (("intro", "片头", intro), ("outro", "片尾", outro)):
+            if vary.get(key) and not path:
+                notes.append(f"{label}素材 {vary[key]} 无法读取，本轮已跳过{label}")
+        if notes:
             with db.connect() as conn:
-                for note in (wm_note, cta_note):
-                    if note:
-                        _log(conn, task_id, f"[包装] {note}")
+                for note in notes:
+                    _log(conn, task_id, f"[包装] 条目 {item_i + 1} · {note}")
                 conn.commit()
-        swap = item.get("swap_mode", "fixed")
-        group = item.get("fixed_group", "a")
-        ratios = item.get("ratios") or []
-        for ratio in ratios:
-            seq = 0   # C1-1：{序号} 按比例批内自增（001 起）
+        for ratio in item.get("ratios") or []:
+            entry = next(entries)
+            used = set()
+            before = produced
             for k in range(item["count"]):
-                seq += 1
+                seq = k + 1
+                round_no = entry.round_number(seq)
+                location = f"条目 {item_i+1} · {ratio} · 第 {seq} 条 · 第 {round_no} 轮"
                 with db.connect() as conn:
                     if _is_cancelled(conn, task_id):
                         _log(conn, task_id,
                              f"[取消] 已停止出片：生成 {produced} / 计划 {planned} 条"
-                             f"（跳过 {skipped} · 失败 {failed}），已产出的成片保留")
+                             f"（跳过 {skipped} · 失败 {failed} · 未处理 {planned-processed}），已产出的成片保留")
                         conn.execute(
                             "UPDATE tasks SET status='cancelled', total=?, planned=?, "
                             "skipped=?, failed=?, done=?, progress=?, "
@@ -1651,35 +1675,20 @@ def run_task(task_id: int) -> None:
                         conn.commit()
                         shutil.rmtree(subs_dir, ignore_errors=True)
                         return
-                segs: list[dict] = []
-                missing_slot = None
-                missing_why = ""
-                cross_used = False
-                for slot in fw["slots"]:
-                    # v4.47：未分配（letter='') 候选不参与出片——固定组严格匹配组，
-                    # 轮换/随机也只使用已分到 a/b/c 的候选；无可用候选则跳过该槽位并记日志。
-                    # v4.77：同比例优先；该槽位同比例不可用时，按开关跨比例回退（用填充处理）。
-                    c, is_cross, why = _pick_slot_candidate(
-                        slot, ratio, swap, group, allow_mixed, k
-                    )
-                    if c is None:
-                        missing_slot = slot["name"]
-                        missing_why = why
-                        break
-                    cross_used = cross_used or is_cross
-                    seg = {**c, "slot": slot["name"]}
-                    ti, to, eff = _seg_trim(seg)
-                    seg["trim_in"], seg["trim_out"] = ti, to
-                    seg["eff_duration"] = eff
-                    segs.append(seg)
+                segs = entry.picks[k] if entry.picks else []
+                missing = list(entry.summary["gaps"])
+                for seg in segs:
+                    if file_state(Path(seg["abs_path"])) != seg["file_state"]:
+                        missing.append(f"槽位「{seg['slot']}」素材已变化或不可用：{seg['media_name']}")
+                cross_used = any(c["cross_ratio"] for c in segs)
                 base_stem = naming.render_stem(
                     opts["name_tpl"], framework=fw["name"], seq=seq,
                     ratio=ratio, item=item_i + 1,
                 )
-                if missing_slot:
+                if missing:
                     skipped += 1
                     with db.connect() as conn:
-                        _log(conn, task_id, f"[跳过] {base_stem}: 槽位「{missing_slot}」{missing_why}")
+                        _log(conn, task_id, f"[跳过] {base_stem}（{location}）：" + "、".join(missing))
                         conn.commit()
                 else:
                     name = naming.unique_stem(base_stem, out_dir, taken)
@@ -1787,16 +1796,11 @@ def run_task(task_id: int) -> None:
                                     ratio, fid,
                                     json.dumps(
                                         [
-                                            {
-                                                "slot": s["slot"],
-                                                "letter": s["letter"],
-                                                "media_id": s.get("media_id"),
-                                                "name": s["media_name"],
-                                                "duration": s.get("eff_duration", s["duration"]),
-                                                **({"trim_in": s["trim_in"], "trim_out": s["trim_out"]}
-                                                   if s.get("trim_in") is not None else {}),
-                                            }
-                                            for s in segs
+                                            dict(info, item_index=item_i, ratio=ratio, seq=seq,
+                                                 round=round_no, slot=s["slot"],
+                                                 name=s["media_name"], duration=s["eff_duration"],
+                                                 segment_key=selection.segment_key(s))
+                                            for info, s in zip(selection.segments_info(segs), segs)
                                         ],
                                         ensure_ascii=False,
                                     ),
@@ -1816,7 +1820,6 @@ def run_task(task_id: int) -> None:
                                     conn.execute(
                                         "UPDATE results SET cover = ? WHERE id = ?", (cover, rid)
                                     )
-                            produced += 1
                             trim_used = any(x.get("trim_in") is not None for x in segs)
                             sub_label = f"字幕（{cue_count} 句）" if cue_count else ""
                             path_label = "流拷贝" if render_mode == "copy" else ""
@@ -1830,10 +1833,12 @@ def run_task(task_id: int) -> None:
                             if opts["audio_norm"] and not audio_any:
                                 _log(conn, task_id, f"[音量] {name}: 本条无音轨，已跳过音量归一")
                             conn.commit()
+                        used.add(tuple(map(selection.segment_key, segs)))
+                        produced += 1
                     except Exception as e:
                         failed += 1
                         with db.connect() as conn:
-                            _log(conn, task_id, f"[失败] {name}: {e}")
+                            _log(conn, task_id, f"[失败] {name}（{location}）: {e}")
                             conn.commit()
                     finally:
                         # 拼接清单 / BGM 预裁临时 wav / 字幕 SRT 只是给 ffmpeg 的中间文件，
@@ -1861,7 +1866,14 @@ def run_task(task_id: int) -> None:
                     )
                     conn.commit()
 
+            with db.connect() as conn:
+                _log(conn, task_id, f"[搭配] 条目 {item_i+1} · {ratio} · 实际生成 {produced-before} 条"
+                     f" · {len(used)} 套不同组合")
+                conn.commit()
+
     with db.connect() as conn:
+        # 和取消入口互斥，读取终态后不能被新的取消请求插入。
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
         cur_status = row["status"] if row else ""
         _log(conn, task_id, f"[结束] 产出 {produced} 条，处理 {processed}/{planned}"

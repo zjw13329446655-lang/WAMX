@@ -15,7 +15,7 @@
   1366 / 1024 × 浅/深：5 分区总览截图 · 无横向滚动 · console 0 error
 
 前置：无。脚本会：
-  1) 把真实 library 复制到 work/.cache/s8-lib（sqlite backup，不动真实库）；
+  1) 生成隔离测试库到 work/.cache/s8-lib；
   2) 建 1 个短框架（1 槽 2 候选，a 组）用于参考帧与出片 payload；
   3) 用 work/audit/launch_c1_ui_server.py 起临时实例（优先 8801，被占用则顺延 8801–8830，
      QCMIX_LIBRARY_DIR / QCMIX_OUTPUT_DIR 都指向 work/.cache 下）；
@@ -31,7 +31,6 @@ import os
 import re
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
@@ -92,28 +91,10 @@ def api(base: str, path: str, method: str = "GET", body=None):
 
 
 def prepare_library() -> None:
-    """复制真实库（sqlite backup + 目录拷贝），全程不写真实 library。"""
+    from fixtures.seed_library import seed_minimal_library
     if LIB.exists():
         shutil.rmtree(LIB)
-    LIB.mkdir(parents=True)
-    src_db = ROOT / "library" / "library.db"
-    if src_db.is_file():
-        s = sqlite3.connect(src_db)
-        d = sqlite3.connect(LIB / "library.db")
-        try:
-            with d:
-                s.backup(d)
-        finally:
-            s.close()
-            d.close()
-        for name in ["media", ".thumbs", ".segments", ".covers", "assets", "music"]:
-            p = ROOT / "library" / name
-            if p.is_dir():
-                shutil.copytree(p, LIB / name, dirs_exist_ok=True)
-    else:
-        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库（2 条片段 + 框架/候选）
-        from fixtures.seed_library import seed_minimal_library
-        seed_minimal_library(LIB)
+    seed_minimal_library(LIB)
     (LIB / "music").mkdir(exist_ok=True)
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -124,6 +105,7 @@ def start_server() -> tuple[subprocess.Popen, str]:
     global BASE
     port = free_port()
     env = {**os.environ,
+           "QCMIX_DATA_ROOT": str(LIB.parent / (LIB.name + "-data")),
            "QCMIX_LIBRARY_DIR": str(LIB),
            "QCMIX_OUTPUT_DIR": str(OUT),
            "QCMIX_PORT": str(port),

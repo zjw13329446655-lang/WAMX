@@ -146,58 +146,7 @@ label.btn { cursor: pointer; }
 .cand-bar .bar-sep { width: 1px; height: 16px; flex: none; background: var(--line-1); }
 
 /* ============ 出片任务 ============ */
-.workspace { display: grid; grid-template-columns: var(--task-col-w) minmax(0, 1fr); gap: var(--s-4); align-items: start; padding-top: var(--s-2); }
-/* v4.51：1201–1400 两栏挤压——配置列收窄到 --task-col-w-narrow（430），队列行让出 60px；
-   比例卡仍一行三张（实测 430 不换行），1401 起恢复 490。 */
-@media (min-width: 1201px) and (max-width: 1400px) {
-  .workspace { --task-col-w: var(--task-col-w-narrow); }
-}
-.config-col { display: flex; flex-direction: column; gap: var(--s-4); }
 .task-side-panel { min-height: 420px; }
-.fw-row {
-  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
-  border: 1px solid var(--line-1); border-radius: var(--r-3); background: var(--bg-2);
-  cursor: pointer; transition: background var(--t-fast), border-color var(--t-fast);
-}
-.fw-row + .fw-row { margin-top: var(--s-2); }
-/* v4.76（项 4）：选择框架列表限高 2 行（框架多时面板不再无限变高，第一步高度与框架数解耦）；
-   scrollable 时底部渐隐提示「下面还有」，滚动条仍走 v4.70 半隐藏 */
-.fw-list-wrap { position: relative; }
-.fw-list-scroll { max-height: 128px; overflow-y: auto; }
-.fw-list-wrap.scrollable::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 14px;
-  background: linear-gradient(transparent, var(--bg-1)); pointer-events: none; border-radius: 0 0 var(--r-3) var(--r-3);
-}
-.fw-row.on { border-color: var(--accent-line); background: var(--accent-bg); }
-.fw-row .fw-main { flex: 1; min-width: 0; }
-.fw-row .fw-name { font-size: var(--fs-13); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-row .fw-meta { font-size: var(--fs-12); color: var(--text-2); }
-.sum-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-.sum-row .progress { flex: 1; }
-.sum-row .txt { font: var(--fs-12) var(--font-num); color: var(--text-2); white-space: nowrap; }
-.sum-row .txt.over { color: var(--text-1); font-weight: 600; }
-/* v4.43 成片尺寸比例卡（多选：图形 + 比例 + 方向 + 勾选） */
-.ratio-cards { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--s-2); }
-.ratio-card {
-  position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-1);
-  padding:var(--s-2) var(--s-3); border:1px solid var(--line-1); border-radius:var(--r-2);
-  background:var(--bg-1); color:var(--text-1); cursor:pointer; text-align:left;
-  transition:border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
-}
-.ratio-card:hover { border-color:var(--line-2); }
-.ratio-card.on { border-color:var(--text-1); background:var(--accent-bg); box-shadow:inset 0 0 0 1px var(--text-1); }
-.ratio-card .rc-top { display:flex; align-items:center; gap:var(--s-2); width:100%; }
-.ratio-card .rc-glyph { width:16px; height:16px; flex:none; color:var(--text-2); }
-.ratio-card .rc-glyph svg { display:block; width:16px; height:16px; }
-.ratio-card.on .rc-glyph { color:var(--text-1); }
-.ratio-card .rc-top b { font:600 var(--fs-13)/1.2 var(--font-ui); }
-.ratio-card .rc-sub { font-size:var(--fs-11); color:var(--text-2); line-height:1.4; }
-.ratio-card .rc-check {
-  width:15px; height:15px; flex:none; margin-left:auto; border-radius:50%;
-  display:none; place-items:center; background:var(--text-1); color:var(--bg-1);
-}
-.ratio-card.on .rc-check { display:grid; }
-.ratio-card .rc-check svg { width:9px; height:9px; }
 /* v4.77 比例过滤放宽：成片尺寸面板底部「允许其他比例素材（自动填充）」开关 */
 .ratio-mixed-row { margin-top:var(--s-3); }
 .ratio-mixed { display:flex; align-items:center; gap:var(--s-2); cursor:pointer; }
@@ -253,8 +202,6 @@ label.btn { cursor: pointer; }
    1366：内容 4 列（auto-fill 200 起）/ 任务两栏；
    1024：内容 3 列（auto-fill 自然降列）/ 任务两列堆叠 / 页头换行（tokens 已 flex-wrap）。 */
 @media (max-width: 1200px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); }
-  .config-col { position: static; }
   .task-side-panel { min-height: 320px; }
   .content-head .head-title { max-width: 22ch; }
   .content-body { padding: 4px 16px 16px; }
@@ -264,15 +211,6 @@ label.btn { cursor: pointer; }
   .cand-bar { padding-left: 0; padding-right: 0; }
   .task-side-panel .task-row { padding: 10px var(--s-3); }
 }
-@media (min-width: 1201px) {
-  .config-col { position: sticky; top: var(--s-3); max-height: calc(100vh - 170px); overflow-y: auto; }
-  /* v4.33：面板是 flex 子项，默认 flex-shrink:1 会被压到小于内容高，
-     再被 .panel 的 overflow:hidden 裁掉（换片方式说明/a-b-c 示意图不可见，列也滚不起来）。
-     固定为自然高度，让 .config-col 真正溢出滚动（A25 的 sticky + 内部滚动意图）。 */
-  .config-col > .panel { flex: none; }
-}
-
-
 /* ============ 桌面窗预览模式（?window=1）============================
    用途：浏览器里没有桌面可透，玻璃会「看不见」；此模式把应用放进
    一块模拟桌面里，露出窗口圆角（30px）并让轨/筛选栏真正模糊到壁纸。
@@ -1464,26 +1402,12 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
 /* ============================================================
    v4.63 布局壳（S3）
    ① （v4.67 已移除第一步「输出与包装」摘要条，出片入口统一走页头「下一步：输出与包装」）
-   ② 换片方式紧凑卡（面板 423 → 约 220）
+   ② 创建任务的选片控件见 production.css
    ③ C 全屏抽屉：头（标题 + 预计条数 + 2/2 + 关闭）/ 三分栏（172 分区导航 / 表单 / 268 摘要卡）/ 底条
    ④ 滑杆（水印大小 / 透明度；S5 淡入淡出复用同一套）
    1024 折叠：分区导航折顶部横向胶囊、摘要卡折底条上方一行、表单 1 列
    只用 token；组件内部几何 px 与样张一致；不新增颜色 / 圆角档
    ============================================================ */
-
-/* ② 换片方式紧凑卡：保留卡片语言，只压密度 */
-.swap-compact .swap-cards { gap: var(--s-2); }
-.swap-compact .swap-card { padding: var(--s-3); border-radius: var(--r-3); }
-.swap-compact .swap-card .sc-check { right: var(--s-2); top: var(--s-2); width: 18px; height: 18px; }
-.swap-compact .swap-card .sc-title { font-size: var(--fs-13); gap: 6px; }
-.swap-compact .swap-card .sc-title svg { width: 15px; height: 15px; }
-.swap-compact .swap-card .sc-desc {
-  margin: 6px 0 8px; font-size: var(--fs-11); line-height: 1.5; min-height: 0;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.swap-compact .swap-diagram { gap: 4px; }
-.swap-compact .swap-box { height: 24px; font-size: var(--fs-12); }
-.swap-compact .info-strip { margin-top: var(--s-2); }
 
 /* ③ C 全屏抽屉：保留左轨（压暗 + inert），蒙层从轨右缘到视口右边 */
 .app-shell.pack-open > .rail { opacity: .55; transition: opacity var(--t-fast); }
@@ -1670,11 +1594,19 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
   .pd-slider:hover::-webkit-slider-thumb, .pd-slider:active::-webkit-slider-thumb { transform: none; }
 }
 
-/* v4.63：换片方式面板头部的「当前组」紧凑切换（原 info-strip 移到这里，面板回到约 220 高） */
-.swap-head-group { display: flex; align-items: center; gap: var(--s-2); flex: none; }
-.swap-head-group .lbl { font-size: var(--fs-11); color: var(--text-2); }
-.swap-head-group .seg { padding: 2px; }
-.swap-head-group .seg button { height: 24px; padding: 0 10px; font-size: var(--fs-12); }
+/* 重跑与成片明细 */
+.result-sets { display:flex; flex-wrap:wrap; align-items:center; margin-bottom:var(--s-3); gap:var(--s-4); }
+.task-method, .result-sets { color:var(--text-2); font-size:var(--fs-12); }
+.config-col .replay-item { min-width:0; overflow-wrap:anywhere; padding-bottom:var(--s-3); }
+.config-col .replay-item small { display:block; }
+.replay-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); margin: 4px 0 12px; }
+.replay-controls label { display: grid; gap: 4px; font-size: var(--fs-12); color: var(--text-2); }
+.replay-controls .input { width: 78px; }
+.task-method { margin-top: 4px; overflow-wrap: anywhere; }
+.task-row.on .task-method { color: var(--text-1); }
+.queue-list .task-row .t-name .m .mt { white-space: normal; }
+.preview-side .seg-strip { max-height: none; gap: 6px; }
+.preview-side .seg-item { padding-block: 7px; }
 
 /* v4.61 裁剪弹窗沿用的小单位（.pack-unit 保留；其余旧 .pack-* 已随旧折叠面板删除） */
 .pack-unit { font-size: var(--fs-11); color: var(--text-2); }

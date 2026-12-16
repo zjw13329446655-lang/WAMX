@@ -91,7 +91,7 @@ port = sys.argv[1]
 BASE = f"http://127.0.0.1:{port}"
 TASK = ".page[data-page='task']"
 out = {"fail": []}
-def ck(ok, label, detail=""):
+def ck(label, ok, detail=""):
     if not ok:
         out["fail"].append(label + (" | " + str(detail) if detail else ""))
 with sync_playwright() as p:

@@ -559,7 +559,7 @@
         <!-- ---------- 任务筛选 ---------- -->
         <template v-else>
           <div class="side-title">任务</div>
-          <div class="side-item" v-clickable :class="{active: taskTab==='create'}" :aria-pressed="taskTab==='create'" @click="taskTab='create'">
+          <div class="side-item" v-clickable :class="{active: taskTab==='create'}" :aria-pressed="taskTab==='create'" @click="taskReplay=null; taskTab='create'">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M18 3l3 3-10 10-4 1 1-4z"/></svg><span>创建任务</span>
           </div>
           <div class="side-item" v-clickable :class="{active: taskTab==='q'}" :aria-pressed="taskTab==='q'" @click="setTaskStatus('all')">
@@ -592,11 +592,11 @@
           </div>
 
           </template>
-          <div class="side-title">常用设置</div>
-          <div class="side-item" v-clickable @click="taskTab='create'; openPack($event)">
+          <div class="side-title" v-if="!taskReplay">常用设置</div>
+          <div class="side-item" v-if="!taskReplay" v-clickable @click="taskTab='create'; openPack($event)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg><span>输出与包装</span>
           </div>
-          <div class="side-item" v-clickable :title="outSettings.resolved" @click="changeOutputDir">
+          <div class="side-item" v-if="!taskReplay" v-clickable :title="outSettings.resolved" @click="changeOutputDir">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>输出位置</span>
           </div>
         </template>
@@ -831,7 +831,7 @@
               <div class="fw-overview" v-if="fwMatrixOpen">
                 <div class="fw-message" v-if="fwTarget">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg>
-                  <span>正在检查 {{fwTarget.strict ? fwTarget.ratio : taskRatios.join(" / ")}} · {{fwTarget.group ? '固定 ' + fwTarget.group + ' 组' : '任一已分配组'}} · {{fwTarget.strict ? '仅同比例' : '允许跨比例'}}</span>
+                  <span>正在检查 {{fwTarget.strict ? fwTarget.ratio : fwTarget.ratios.join(" / ")}} · {{fwTarget.group ? '固定 ' + fwTarget.group + ' 组' : '任一已分配组'}} · {{fwTarget.strict ? '仅同比例' : '允许跨比例'}}</span>
                 </div>
                 <button type="button" class="fw-message" v-else-if="fwHoles.length" @click="fwSelectCell(fwHoles[0].slot.id,fwHoles[0].key)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M12 8v5m0 3h.01"/></svg>
@@ -1167,12 +1167,13 @@
         <header class="content-head">
           <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
           <h1 class="head-title">{{taskTitle}}</h1>
+          <span v-if="taskTab==='create' && !taskReplay" class="task-step-note">第 1 步，共 2 步</span>
           <span class="flex1"></span>
           <button type="button" class="btn btn-ghost" v-if="taskTab!=='q'" @click="setTaskStatus('all')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M3 12h7M3 19h7M14 10l7 5-7 5z"/></svg>查看队列</button>
           <button type="button" class="btn btn-ghost" v-if="taskTab!=='create'" @click="taskTab='create'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>创建任务</button>
         </header>
         <div class="content-sheet">
-        <div class="content-body" ref="taskBody">
+        <div class="content-body" :class="{'task-builder':taskTab==='create' && !taskLoading && !taskError}" ref="taskBody">
           <div class="loading-grid" aria-busy="true" aria-label="正在加载任务" v-if="taskLoading">
             <div class="sk-card" v-for="n in 6"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div><div class="sk-line short skeleton"></div></div>
           </div>
@@ -1183,31 +1184,61 @@
           </div>
 
           <template v-else>
-          <div class="prod-header" v-show="taskTab==='create'">
-            <strong>{{musicSingleItems.length ? musicSingleItems.map(f => f.name).join('、') + ' · 批量出片' : '批量出片'}}</strong>
-            <span class="flex1"></span><small>第 1 步，共 2 步</small>
-          </div>
           <div class="workspace" v-show="taskTab==='create'">
-            <div class="config-col">
-              <div class="panel">
-                <div class="panel-head"><span class="panel-title">选择框架</span><span class="flex1"></span><small>已选 {{musicSingleItems.length}} 个</small></div>
-                <div class="panel-body" style="padding-top:10px">
+            <div class="config-col" v-if="taskReplay">
+              <div class="prod-header"><strong :title="taskReplay.name">{{taskReplay.name}}</strong><span class="flex1"></span><small>沿用原配置</small></div>
+              <div class="panel replay-item" v-for="(it,i) in taskReplay.items" :key="i">
+                <div class="panel-head">
+                  <span class="panel-title">{{i+1}} · {{taskFws.find(f => f.id === it.framework_id)?.name || '框架 '+it.framework_id}}</span>
+                </div>
+                <div class="replay-controls">
+                  <label>素材范围
+                    <select class="select" :value="replayScope(it)" @change="replaySelection(it,$event.target.value,it.swap_mode)">
+                      <option v-for="(label,k) in selectionScopes" :key="k" :value="k">{{label}}</option>
+                    </select>
+                  </label>
+                  <label>组合方式
+                    <select class="select" :value="it.swap_mode" @change="replaySelection(it,replayScope(it),$event.target.value)">
+                      <option v-for="(mode,k) in selectionModes" :key="k" :value="k">{{mode.label}}</option>
+                    </select>
+                  </label>
+                  <label>每种条数
+                    <input class="input" type="number" min="1" max="100" v-model.number="it.count" @change="it.count=Math.max(1, Math.floor(+it.count||1))">
+                  </label>
+                </div>
+                <small v-if="!it.group_scope">{{taskReplay.letter ? '旧任务换组沿用固定首条。' : '沿用旧版选片规则。'}}可在上方调整素材范围和组合方式。</small>
+                <small>{{it.ratios.join(' / ')}} · {{it.allow_mixed_ratio ? '允许跨比例' : '仅同比例'}} · {{it.fill==='blur' ? '模糊背景' : it.fill==='black' ? '黑边' : '裁切'}}</small>
+                <small>{{it.name_tpl || '默认命名'}} · 音量归一{{it.audio_norm ? '开' : '关'}} · 水印{{it.watermark.asset_id ? '开' : '关'}} · 片尾{{it.cta.asset_id ? it.cta.seconds+' 秒' : '关'}}</small>
+              </div>
+              <div class="panel replay-item">
+                <div class="panel-head"><span class="panel-title">沿用原任务的输出与包装</span></div>
+                <small>背景音乐{{taskReplay.music.enabled ? '开' : '关'}} · 字幕遮挡{{taskReplay.subtitle.block?.en ? '开' : '关'}} · 生成字幕{{taskReplay.subtitle.gen?.en ? '开' : '关'}}</small>
+                <small>输出路径 · {{taskReplay.output_dir || '默认文件夹'}}</small>
+                <small>按当前候选重新检查搭配。新建任务的草稿会保留。</small>
+              </div>
+            </div>
+            <div class="config-col" v-else>
+              <div class="panel framework-panel">
+                <div class="panel-head prod-header"><span class="panel-title">选择框架</span><small v-if="taskFws.length">已选 {{musicSingleItems.length}} / {{taskFws.length}}</small><span class="flex1"></span><small v-if="taskFws.length">每种尺寸的条数</small></div>
+                <div class="panel-body">
                   <div class="fw-list-wrap" :class="{scrollable: taskFws.length > 2}">
                   <div class="fw-list-scroll">
-                  <div class="fw-row" v-for="f in taskFws" :key="f.id" v-clickable
-                       :class="{on: f.checked}" :aria-pressed="!!f.checked" @click="taskToggleFw(f)">
-                    <span class="check" aria-hidden="true"><input type="checkbox" :checked="f.checked" disabled/><span class="box"></span></span>
-                    <img v-if="f.cover_media_id" class="fw-cover" :src="'/api/thumb/'+f.cover_media_id" alt="" loading="lazy" @error="onImgError"/>
-                    <div class="fw-main">
-                      <div class="fw-name">{{f.name}}</div>
-                      <div class="fw-meta">{{f.slot_count}} 槽位 · {{f.cand_count}} 候选</div>
-                    </div>
-                    <span class="stepper" @click.stop @keydown.stop>
-                      <button type="button" @click.stop="taskStep(f, -1)" aria-label="减少 1 条">
+                  <div class="fw-row" v-for="f in taskFws" :key="f.id" :class="{on: f.checked}">
+                    <label class="fw-pick">
+                      <span class="check"><input type="checkbox" :checked="f.checked" :aria-label="f.name" @change="taskToggleFw(f)"/><span class="box"></span></span>
+                      <img v-if="f.cover_media_id" class="fw-cover" :src="'/api/thumb/'+f.cover_media_id" alt="" loading="lazy" @error="onImgError"/>
+                      <span v-else class="fw-cover fw-cover-empty" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 4v16m8-16v16M3 9h5m8 0h5M3 15h5m8 0h5"/></svg></span>
+                      <span class="fw-main">
+                        <span class="fw-name" :title="f.name">{{f.name}}</span>
+                        <span class="fw-meta">{{f.slot_count}} 个槽位 · {{f.cand_count}} 个候选</span>
+                      </span>
+                    </label>
+                    <span class="stepper" role="group" :aria-label="f.name+'，每种尺寸的条数'" @keydown.stop>
+                      <button type="button" @click="taskStep(f, -1)" :disabled="!f.count" aria-label="减少 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
                       </button>
                       <input type="number" min="0" max="100" aria-label="出片条数" v-model.number="f.count" @input="taskClamp(f)"/>
-                      <button type="button" @click.stop="taskStep(f, 1)" aria-label="增加 1 条">
+                      <button type="button" @click="taskStep(f, 1)" aria-label="增加 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                       </button>
                     </span>
@@ -1218,38 +1249,36 @@
                     <div class="d">还没有框架。先去「框架库」页创建一个。</div>
                     <button class="btn btn-sm btn-ghost" @click="setPage('fw')">去创建框架</button>
                   </div>
-                  <div class="sum-row">
-                    <span>每种尺寸 {{taskSum}} 条</span><span class="flex1"></span>
-                    <span :class="{over: packCount>100}">合计 {{packCount}} / 100 条</span>
-                  </div>
                 </div>
               </div>
 
-              <div class="panel" style="border-color:var(--accent-line)">
-                <div class="panel-head">
-                  <span class="panel-title" title="候选组字母 a/b/c 在框架编辑器里标注">换片方式</span>
-                  <span class="spacer"></span>
-                  <span class="swap-head-group" v-if="taskSwap==='fixed'">
-                    <span class="lbl" aria-hidden="true">当前组</span>
-                    <span class="seg" role="group" aria-label="当前固定组">
-                      <button type="button" :class="{on: taskGroup==='a'}" :aria-pressed="taskGroup==='a'" @click="taskGroup='a'">a 组</button>
-                      <button type="button" :class="{on: taskGroup==='b'}" :aria-pressed="taskGroup==='b'" @click="taskGroup='b'">b 组</button>
-                      <button type="button" :class="{on: taskGroup==='c'}" :aria-pressed="taskGroup==='c'" @click="taskGroup='c'">c 组</button>
-                    </span>
-                  </span>
-                </div>
-                <div class="panel-body swap-compact" style="padding-top:10px">
-                  <div class="swap-cards" role="group" aria-label="换片方式">
-                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='fixed'" :class="{on: taskSwap==='fixed'}" :title="'所有槽位均使用 '+taskGroup+' 组候选'" @click="taskSwap='fixed'">固定组</button>
-                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='cycle'" :class="{on: taskSwap==='cycle'}" title="每个槽位按候选顺序循环取用" @click="taskSwap='cycle'">轮换</button>
-                    <button type="button" class="swap-card" :aria-pressed="taskSwap==='random'" :class="{on: taskSwap==='random'}" title="每条成片在各槽位独立随机抽取候选，可能重复" @click="taskSwap='random'">随机</button>
+              <div class="panel selection-panel">
+                <div class="panel-head"><span class="panel-title">选片设置</span><span class="flex1"></span><small>{{selectionModes[taskSwap].tip}}</small></div>
+                <div class="panel-body">
+                  <div class="selection-line">
+                    <span>素材范围</span>
+                    <div class="swap-head-group" role="group" aria-label="素材范围" @keydown="selectionKey">
+                      <button type="button" v-for="(label,k) in selectionScopes" :key="k" class="scope-choice"
+                              :class="{on: taskGroup===k}" :aria-pressed="taskGroup===k" :tabindex="taskGroup===k ? 0 : -1" @click="taskGroup=k">
+                        {{label}}<svg v-if="taskGroup===k" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="selection-line">
+                    <span>组合方式</span>
+                    <div class="swap-cards" role="group" aria-label="组合方式" @keydown="selectionKey">
+                      <button type="button" v-for="(mode,k) in selectionModes" :key="k" class="swap-card"
+                              :class="{on: taskSwap===k}" :aria-pressed="taskSwap===k" :tabindex="taskSwap===k ? 0 : -1" :title="mode.tip" @click="taskSwap=k">
+                        {{mode.label}}<svg v-if="taskSwap===k" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div class="panel">
                 <div class="panel-head"><span class="panel-title">成片尺寸</span><span class="flex1"></span><small>可多选</small></div>
-                <div class="panel-body" style="padding-top:10px">
+                <div class="panel-body">
                   <div class="ratio-cards" role="group" aria-label="成片尺寸（可多选）">
                     <button type="button" class="ratio-card" :class="{on: taskRatios.includes('9:16')}" :aria-pressed="taskRatios.includes('9:16')" @click="taskToggleRatio('9:16')">
                       <span class="rc-top">
@@ -1273,7 +1302,7 @@
                         <b>1:1</b>
                         <span class="rc-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
                       </span>
-                      <span class="rc-sub">方图</span>
+                      <span class="rc-sub">方形</span>
                     </button>
                   </div>
                   <div class="ratio-mixed-row">
@@ -1289,43 +1318,140 @@
 
             <aside class="task-check" aria-label="出片前检查">
               <div class="check-title">
-                <strong>出片前检查</strong><span class="flex1"></span>
-                <button type="button" class="btn btn-icon" title="重新检查文件" aria-label="重新检查文件" :disabled="taskCheck.busy || !taskSum" @click="ensureFwDetails(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
+                <strong>出片前检查</strong><small>单次上限 100 条</small><span class="flex1"></span>
+                <button type="button" class="btn btn-icon" title="重新检查文件" aria-label="重新检查文件" :disabled="taskCheck.busy || !taskPlanValid || taskStarting" @click="refreshPlan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
               </div>
-              <div class="check-plan"><b>{{packCount}}</b> 条成片</div>
-              <small>{{musicSingleItems.length}} 个框架 · 每种 {{taskSum}} 条 × {{taskRatios.length}} 种尺寸</small>
-              <div class="check-ratios">
-                <div v-for="ratio in taskRatios" :key="ratio">
-                  <span>{{ratio}}　{{ratio==='9:16' ? '竖屏' : ratio==='16:9' ? '横屏' : '方形'}}</span><span>{{taskSum}} 条</span>
+              <div class="check-overview" role="status">
+                <div class="check-plan"><b>{{packCount}}</b> 条成片</div>
+                <div class="check-notices">
+                  <div v-if="!taskReplay && !taskSum" class="check-card check-empty">
+                    <svg viewBox="0 0 64 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="4" y="15" width="20" height="31" rx="5" transform="rotate(-12 14 30)"/>
+                      <rect x="40" y="15" width="20" height="31" rx="5" transform="rotate(12 50 30)"/>
+                      <rect x="19" y="6" width="26" height="41" rx="6" fill="var(--prod-surface)"/><path d="m29 21 8 5-8 5z" fill="currentColor"/>
+                    </svg>
+                    <strong>{{taskFws.length ? '选择框架，预览搭配' : '还没有可用框架'}}</strong>
+                    <span>{{taskFws.length ? '勾选框架或输入条数，即可查看可用组合。' : '在框架库中添加槽位和候选素材。'}}</span>
+                  </div>
+                  <div class="check-card" v-else-if="!taskReplay && !taskRatios.length">请至少选择一种成片尺寸</div>
+                  <div class="check-card" v-else-if="packCount>100">单任务最多生成 100 条，请减少条数或尺寸。</div>
+                  <div class="check-card" v-else-if="!taskPlanValid">请检查条数和成片尺寸，每种条数至少为 1。</div>
+                  <div class="check-card" v-else-if="taskCheck.error">{{taskCheck.error}}
+                    <button class="btn btn-sm btn-ghost" @click="refreshPlan">重试</button>
+                  </div>
+                  <div class="check-card" v-else-if="taskCheck.busy">正在检查候选文件…</div>
+                  <div class="check-card plan-status" v-else>
+                    <strong v-if="taskCheck.missing">{{taskCheck.missing}} 条缺少候选</strong>
+                    <strong v-else-if="taskCheck.blocked" class="check-blocked">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3v.1"/></svg>请处理超量
+                    </strong>
+                    <strong class="check-ok" v-else>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>框架检查通过
+                    </strong>
+                  </div>
+                  <small v-if="taskCheck.mixed">{{taskCheck.mixed}} 条将使用跨比例素材{{taskReplay ? '，沿用原填充方式。' : '，按'+(taskFill==='blur' ? '模糊背景' : taskFill==='black' ? '黑边' : '裁切')+'填充。'}}</small>
                 </div>
+                <div v-if="taskCheck.rows.length>1 || taskCheck.missing" class="check-totals">
+                  <span>符合选材条件 <b>{{taskCheck.ready}} 条</b></span>
+                  <span v-if="taskCheck.missing">预计跳过 <b>{{taskCheck.missing}} 条</b></span>
+                  <span v-else-if="!taskReplay">{{musicSingleItems.length}} 个框架 · {{taskRatios.length}} 种尺寸</span>
+                  <span v-else>各尺寸分别统计</span>
+                </div>
+                <small v-if="taskCheck.changed">原任务的候选已变化，请核对下方的新搭配。</small>
+                <small v-if="taskCheck.missing && taskCheck.ready && taskCheck.blocked">部分尺寸超量，请先调整条数或允许重复。</small>
               </div>
-              <div class="check-notices" role="status">
-                <div class="check-card" v-if="!taskSum">请勾选框架并设置条数</div>
-                <div class="check-card" v-else-if="!taskRatios.length">请至少选择一种成片尺寸</div>
-                <div class="check-card" v-else-if="packCount>100">单任务最多生成 100 条，请减少条数或尺寸。</div>
-                <div class="check-card" v-else-if="taskCheck.error">{{taskCheck.error}}
-                  <button class="btn btn-sm btn-ghost" @click="ensureFwDetails(true)">重试</button>
-                </div>
-                <div class="check-card" v-else-if="taskCheck.busy">正在检查候选文件…</div>
-                <div class="check-card" v-else-if="taskCheck.issues.length">
-                  <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M12 8v5m0 3h.01"/></svg>{{taskCheck.missing}} 条缺少候选</strong>
-                  <button type="button" class="gap-link" v-for="(issue,i) in taskCheck.issues" :key="i" @click="taskFixGap(issue)">
-                    <span>「{{issue.fw}}」{{issue.sid ? issue.slot+(issue.strict ? ' · '+issue.ratio : '')+(issue.group ? ' · '+issue.group+' 组' : '') : '尚无槽位'}}</span>
-                    <b>{{issue.sid ? '去补候选' : '添加槽位'}} ›</b>
-                  </button>
-                </div>
-                <div v-else class="check-card">
-                  <strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9"/></svg>框架检查通过</strong>
-                  每个槽位都有可用的{{taskSwap==='fixed' ? ' '+taskGroup+' 组' : '已分配'}}候选。
-                </div>
-                <small v-if="!taskCheck.busy && !taskCheck.error && taskCheck.mixed">
-                  {{taskCheck.mixed}} 条将使用跨比例素材，按{{taskFill==='blur' ? '模糊背景' : taskFill==='black' ? '黑边' : '裁切'}}填充。
-                </small>
+              <div class="plan-warning" v-if="invalidMusic.length" role="alert">
+                <b>以下单条配乐已超出计划</b>
+                <div>{{invalidMusic.map(invalidMusicLabel).join('、')}}</div>
+                <div>可恢复原条数或框架，或<button type="button" class="link-btn" @click="removeInvalidMusic">移除这些配乐</button>。</div>
               </div>
-              <div class="check-totals" aria-live="polite">
-                <div><span>符合选材条件</span><b>{{taskCheck.error || taskCheck.busy ? '—' : taskCheck.ready+' 条'}}</b></div>
-                <div><span>待补充</span><b>{{taskCheck.error || taskCheck.busy ? '—' : taskCheck.missing+' 条'}}</b></div>
-              </div>
+              <section class="plan-row" v-for="row in taskCheck.rows" :key="row.key">
+                <div class="plan-title">
+                  <b>{{taskCheck.rows.length>1 ? (row.item_index+1)+' · ' : ''}}{{row.framework_name}}</b>
+                  <span>{{selectionScopes[row.group_scope]}} · {{row.ratio}}</span>
+                </div>
+                <div class="plan-size">
+                  <span>各槽可用　{{row.slots.map(s => s.count).join(' × ') || '无槽位'}}</span>
+                  <b>{{row.swap_mode==='unique' ? '最多' : '去重最多'}} {{row.capacity}} 套</b>
+                </div>
+                <template v-if="!row.capacity">
+                  <div class="plan-warning">
+                    <b>将跳过 {{row.count}} 条</b>
+                    <button type="button" class="gap-link" v-for="(issue,i) in row.issues" :key="i" @click="taskFixGap(issue)">
+                      <span>{{issue.sid ? issue.slot+' 缺少候选' : '框架尚无槽位'}}</span>
+                      <b>{{issue.sid ? '去补候选' : '添加槽位'}} ›</b>
+                    </button>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="plan-meter" aria-hidden="true"><span :style="{width: (100 * row.distinct / row.capacity) + '%'}"></span></div>
+                  <div class="plan-facts" v-if="!row.blocked">
+                    <span><template v-if="taskCheck.rows.length>1">{{row.count}} 条 · </template><b>{{row.distinct}}</b> 套不同组合 · {{row.repeated}} 条重复</span>
+                    <span v-if="row.swap_mode==='unique' && row.capacity>row.count">剩余 {{typeof row.capacity==='string' ? '超过 100' : row.capacity-row.count}} 套</span>
+                  </div>
+                  <div class="plan-warning" v-if="row.blocked || row.adjust">
+                    <b v-if="row.blocked">继续出 {{row.count}} 条将有 {{row.overflow}} 条复用已有搭配。</b>
+                    <div v-if="row.adjust && taskPlanItems[row.item_index].ratios.length>1">{{row.affected}}。调整条数或允许重复会应用到本框架的 {{taskPlanItems[row.item_index].ratios.join('、')}}。</div>
+                    <div class="plan-actions" v-if="row.adjust">
+                      <button type="button" class="btn btn-sm btn-ghost plan-reduce" @click="planReduce(row)">改为 {{row.adjust}} 条</button>
+                      <button type="button" class="btn btn-sm btn-ghost plan-repeat" @click="planRepeat(row.item_index, row.blocked)">{{row.blocked ? '用完后允许重复' : '取消允许重复'}}</button>
+                      <button type="button" class="link-btn" @click="taskFixGap(planIssue(row,row.slots[0]))">去补素材</button>
+                    </div>
+                  </div>
+                  <small v-if="row.swap_mode==='unique' && row.overflow && !row.blocked">{{planRounds(row)}}，用完后允许重复。</small>
+                  <small v-if="row.swap_mode==='unique' && row.count%row.capacity===0 && row.capacity>1 && !row.blocked">全部搭配已用完，换一批只改变顺序。</small>
+                  <small v-if="row.swap_mode==='cycle'">{{planPeriod(row)}}。</small>
+                  <small v-else-if="row.swap_mode==='random'">随机抽取允许重复。</small>
+                  <small v-else-if="row.swap_mode==='fixed' && row.count>1">
+                    这 {{row.count}} 条会沿用同一套镜头。
+                    <button type="button" class="link-btn" @click="planUnique(row)">改用组合去重</button>
+                  </small>
+                  <small v-if="row.swap_mode!=='fixed' && row.singleton.length && row.count>1">{{row.singleton.map(s=>s.slot_name).join('、')}}{{row.singleton.length===1 ? '只有' : '各有'}}一个片段，{{row.count}} 条都会使用。</small>
+                  <small v-if="row.cross.length">{{row.cross.map(s=>s.slot_name).join('、')}}使用跨比例填充。</small>
+                  <!-- 只读浏览后端预检返回的样例。图取自素材封面，不代表裁剪后的首帧。 -->
+                  <template v-if="row.sample && (taskCheck.rows.length===1 || planExpanded[row.key])">
+                    <div class="shot-head">
+                      <b>搭配预览</b>
+                      <span class="flex1"></span>
+                      <template v-if="row.preview.length>1">
+                        <button type="button" class="shot-prev" aria-label="上一条搭配" title="上一条搭配" @click="browsePlan(row,-1)">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+                        </button>
+                        <span class="shot-page" aria-live="polite">{{row.sample.seq}} / {{row.preview.length}}</span>
+                        <button type="button" class="shot-next" aria-label="下一条搭配" title="下一条搭配" @click="browsePlan(row,1)">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                        </button>
+                      </template>
+                    </div>
+                    <div class="plan-filmstrip" role="group" :aria-label="'第 '+row.sample.seq+' 条搭配的素材封面'">
+                      <figure class="shot-cell" v-for="seg in row.sample.segments" :key="seg.slot_id" :title="seg.slot_name+' · '+seg.media_name">
+                        <img :key="seg.media_id" :src="'/api/thumb/'+seg.media_id" loading="lazy" :alt="seg.media_name" @error="onImgError"/>
+                        <figcaption><b>{{seg.slot_name}}</b><span>{{seg.media_name}}</span></figcaption>
+                      </figure>
+                    </div>
+                  </template>
+                  <div class="plan-actions">
+                    <button type="button" class="btn btn-sm plan-preview-toggle" :aria-expanded="!!planExpanded[row.key]" @click="togglePlanDetails(row,$event)">
+                      {{planExpanded[row.key] ? '收起详情' : row.preview.length>1 ? '查看前 '+row.preview.length+' 条搭配' : '查看搭配详情'}}
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-ghost plan-shuffle" v-if="['random','unique'].includes(row.swap_mode)" :disabled="!taskCanShuffle || taskStarting" @click="planShuffle">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 4.5-3M14 9c1.5-2 3-3 5-3h2m-3-3 3 3-3 3"/></svg>
+                      {{taskCheck.rows.length>1 ? '整批换搭配' : '换一批搭配'}}
+                    </button>
+                  </div>
+                  <small v-if="planExpanded[row.key] && ['random','unique'].includes(row.swap_mode) && taskCanShuffle">换一批会更新整个任务的搭配，可能与上一批重合。</small>
+                  <div class="plan-preview" v-if="planExpanded[row.key]">
+                    <div class="plan-sample" v-for="sample in row.preview" :key="sample.seq">
+                      <b>第 {{sample.seq}} 条<span v-if="row.overflow"> · 第 {{sample.round}} 轮</span></b>
+                      <div class="plan-segment" v-for="seg in sample.segments" :key="seg.slot_id">
+                        <span>{{seg.slot_name}}</span>
+                        <div>{{seg.media_name}}<small>#{{seg.media_id}} · {{selectionScopes[seg.letter]}} · {{Number(seg.start).toFixed(1)}}–{{Number(seg.end).toFixed(1)}} 秒{{seg.cross_ratio ? ' · 跨比例' : ''}}</small></div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </section>
             </aside>
           </div>
 
@@ -1360,6 +1486,7 @@
                   </span>
                   <div class="t-name">
                     <div class="n">{{t.name}}</div>
+                    <div class="task-method">{{taskMeta(t)}}</div>
                     <div class="m">
                       <span class="badge" :class="taskBadgeClass(t)"><span class="dot" v-if="t.status==='running'"></span>{{taskStatus(t)}}</span>
                       <span class="mt" :title="taskMeta(t)">{{taskCounts(t)}}{{t.status==='running' && bcEta(t,t.progress) ? ' · 约剩 '+bcEta(t,t.progress) : ''}}</span>
@@ -1378,8 +1505,8 @@
                     </button>
                     <button v-if="t.status==='cancelling'" class="btn btn-sm btn-ghost" disabled aria-busy="true">正在取消…</button>
                     <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" @click.stop="taskCancel(t)">取消</button>
-                    <button v-else-if="t.status==='interrupted'" class="btn btn-sm btn-ghost" @click.stop="taskRerun(t)">重跑</button>
-                    <button v-else class="btn btn-sm btn-ghost" @click.stop="taskOpenFolder(t)">打开文件夹</button>
+                    <button v-else-if="t.status!=='interrupted'" class="btn btn-sm btn-ghost" @click.stop="taskOpenFolder(t)">打开文件夹</button>
+                    <button v-if="!['pending','running','cancelling'].includes(t.status)" class="btn btn-sm btn-ghost task-rerun" :disabled="taskStarting" @click.stop="taskRerun(t)">重跑</button>
                   </div>
                   <div class="t-foot">
                     <div class="t-progress">
@@ -1388,11 +1515,11 @@
                       </div>
                       <span class="txt">{{Math.round(t.progress*100)}}%</span>
                     </div>
-                    <div class="t-regroup" v-if="t.status==='done' && taskHasFixed(t)" role="group" :aria-label="'换组再出：' + t.name">
+                    <div class="t-regroup" v-if="['done','partial'].includes(t.status) && taskCanRegroup(t)" role="group" :aria-label="'换组再出：' + t.name">
                       <span class="rg-label" aria-hidden="true">换组再出</span>
-                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 a 组换组再出" aria-label="以 a 组换组再出" @click.stop="taskRerunGroup(t,'a')">a</button>
-                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 b 组换组再出" aria-label="以 b 组换组再出" @click.stop="taskRerunGroup(t,'b')">b</button>
-                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 c 组换组再出" aria-label="以 c 组换组再出" @click.stop="taskRerunGroup(t,'c')">c</button>
+                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 a 组换组再出" aria-label="以 a 组换组再出" @click.stop="taskRerun(t,'a')">a</button>
+                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 b 组换组再出" aria-label="以 b 组换组再出" @click.stop="taskRerun(t,'b')">b</button>
+                      <button type="button" class="btn btn-sm btn-ghost rg-btn" title="以 c 组换组再出" aria-label="以 c 组换组再出" @click.stop="taskRerun(t,'c')">c</button>
                     </div>
                   </div>
                 </div>
@@ -1419,6 +1546,9 @@
               </section>
               <div v-show="taskTab==='r'" class="pane-pad">
                 <div class="prod-header" v-if="taskSel"><strong>{{taskSel.name}}</strong><small>{{taskResults.length}} 条成片</small></div>
+                <div class="result-sets" v-if="taskResultSets.length">
+                  <span v-for="summary in taskResultSets" :key="summary">{{summary}}</span>
+                </div>
                 <div class="grid result-grid">
                   <div class="r-card" v-for="(r, i) in taskResults" :key="r.id" v-clickable :style="{'--i': i}"
                        :class="{selected: resSelMode && resSelected.includes(r.id)}"
@@ -1440,12 +1570,22 @@
             </div>
           </template>
         </div>
-        <footer class="task-footer" v-if="taskTab==='create' && !taskLoading && !taskError">
-          <button type="button" class="task-path" :title="outSettings.resolved" @click="changeOutputDir">输出位置 · {{outSettings.resolved || '默认文件夹'}}</button>
+        <footer class="task-footer" v-if="taskTab==='create' && !taskLoading && !taskError && taskReplay">
+          <small v-if="!taskCanStart && !taskStarting">{{taskStartNote}}</small>
+          <span class="flex1"></span>
+          <button type="button" class="btn btn-ghost replay-cancel" :disabled="taskStarting" @click="replayCancel">返回队列</button>
+          <button type="button" class="btn btn-primary replay-start" :disabled="!taskCanStart" @click="taskStart">{{taskStarting ? '创建中' : '开始出片'}}</button>
+        </footer>
+        <footer class="task-footer" v-else-if="taskTab==='create' && !taskLoading && !taskError">
+          <button type="button" class="task-path" :title="outSettings.resolved || '选择输出位置'" :aria-label="'输出位置，'+(outSettings.resolved || '默认文件夹')" @click="changeOutputDir">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/></svg>
+            输出位置<span>{{taskFolderLabel}}</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
           <span class="flex1"></span>
           <button type="button" class="btn btn-sm btn-ghost" @click="taskReset">清空</button>
           <button type="button" class="btn task-next" :class="taskCheck.issues.length ? 'btn-ghost' : 'btn-primary'" ref="packEntry" @click="openPack($event)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>{{taskCheck.issues.length ? '输出与包装' : '下一步：输出与包装'}}
+            {{taskCheck.issues.length ? '输出与包装' : '下一步：输出与包装'}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
           </button>
           <button type="button" class="btn btn-primary" v-if="taskCheck.issues.length" @click="taskFixGap(taskCheck.issues[0])">去补候选</button>
         </footer>
@@ -2060,7 +2200,7 @@
         </div>
 
         <footer class="pd-foot">
-          <span class="pd-foot-note">{{!packCount ? '请先选择框架、条数和成片尺寸' : packCount>100 ? '计划超过单任务 100 条上限' : taskCheck.error ? '请返回创建任务，重新检查候选' : taskCheck.busy ? '正在检查候选…' : taskCheck.missing ? '预计跳过 '+taskCheck.missing+' 条，符合选材条件 '+taskCheck.ready+' 条' : '关闭后草稿保留，下次打开继续'}}</span>
+          <span class="pd-foot-note">{{taskStartNote}}</span>
           <div class="pd-foot-right">
             <button type="button" class="btn btn-ghost" @click="closePack">取消</button>
             <button type="button" class="btn btn-primary pd-start" :disabled="!taskCanStart || taskStarting" :aria-busy="taskStarting"
@@ -2574,6 +2714,7 @@
             <div><label>时长</label><span>{{fmtDur(taskPreviewItem.duration)}}</span></div>
             <div><label>比例</label><span>{{taskPreviewItem.ratio}}</span></div>
             <div><label>片段</label><span>{{taskPreviewSegs.length}} 段</span></div>
+            <div v-if="taskPreviewSegs[0]?.seq"><label>计划</label><span>条目 {{taskPreviewSegs[0].item_index+1}} · 第 {{taskPreviewSegs[0].seq}} 条 · 第 {{taskPreviewSegs[0].round}} 轮</span></div>
           </div>
           <div class="seg-strip">
             <div class="seg-item" v-for="(s, i) in taskPreviewSegs" :key="i" v-clickable :aria-pressed="taskPreviewSegOn===i"
@@ -2581,6 +2722,7 @@
               <div class="si-main">
                 <div class="t"><span class="gletter" :class="s.letter" style="width:18px;height:18px;font-size:11px">{{s.letter}}</span> <b>{{s.slot}}</b></div>
                 <div class="m">{{s.name}} · {{fmtDur(s.duration)}}<span v-if="s.trim_in != null"> · 裁剪</span></div>
+                <div v-if="s.segment_key" class="m">#{{s.media_id}} · {{Number(s.start).toFixed(1)}}–{{Number(s.end).toFixed(1)}} 秒{{s.cross_ratio ? ' · 跨比例' : ''}}</div>
               </div>
               <span class="si-tc">{{fmtDur(s.cumStart)}}</span>
             </div>

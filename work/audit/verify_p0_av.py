@@ -292,6 +292,19 @@ def main() -> int:
     tail = mean_volume(out6, max(0.0, dur(out6) - 0.08), 0.08)
     check(tail > -45, "最后 0.1s 仍有 BGM（没有提前断）", f"{tail:.1f} dB")
 
+    # 样片音频时间戳约 11.78s 处有空洞。变速时若丢掉这段时间，音轨会短约 0.4 秒。
+    source = ROOT / "samples" / "sample_source.mp4"
+    length = dur(source)
+    vf, af, speed = next(result for seed in range(100)
+                         if (result := tasks._build_vary({"speed": "std"}, seed, 180, 320))[2] == .96)
+    gap = CACHE / "slow_gap.mp4"
+    tasks._render([seg(source, 720, 1280, length, True)], gap, vf_chain=vf, af_chain=af,
+                  target=(180, 320, 25.0), speed=speed)
+    tasks._verify_output(gap, expected_dur=length / speed, width=180, height=320,
+                         fps=25.0, expect_audio=True)
+    check(abs(float(streams(gap)[1]["duration"]) - length / speed) <= .30,
+          "音频时间戳有空洞时，变速仍保持原时间轴")
+
     # ---- 5) 落库前媒体自检 ----
     print("\n[5] 落库前媒体自检（坏片拦截）")
     try:

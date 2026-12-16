@@ -1,6 +1,6 @@
 [package]
 name = "wamx-shell"
-version = "0.9.8"
+version = "0.9.9"
 description = "WAMX 桌面壳（Tauri v2）：托管本地 Python sidecar 并以原生窗口加载 127.0.0.1 界面"
 edition = "2021"
 rust-version = "1.92"

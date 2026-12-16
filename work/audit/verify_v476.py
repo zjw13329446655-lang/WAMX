@@ -7,7 +7,7 @@
    （all=全镜像、half/True=随机约半数、false=不镜像、旧 True 兼容）；
 3) 项 6：效果区「全部关闭」按钮（无效果时 disabled、开启后可用、点击四开关全关、全关后禁用）；
    9 个档位按钮 + 镜像开关/两张卡有含数值的 aria-label；
-4) 项 3：三张换片方式卡 title 含完整说明；
+4) 项 3：四张组合方式卡 title 含完整说明；
 5) 项 4：框架列表限高 2 行（.fw-list-scroll max-height 128、多框架时可滚、底部渐隐提示），
    6 框架时第一步 config-col 溢出从 343px 降到 ≤80px；
 6) 项 5：音乐库行/网格 role（listitem / checkbox）、aria-checked、进度条 progressbar、
@@ -74,9 +74,11 @@ conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,6,'槽A
 for i in range(1, 9):
     conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (?,1,?,?,?)",
                  (i, i, 'a', i))
-mock = os.path.join(root, 'mock.mp4')
-open(mock, 'wb').close()
-conn.execute("UPDATE media SET abs_path=? WHERE id=1", (mock,))
+# 3 个可用竖屏候选使默认 3 条去重计划可以提交。
+for mid in (1, 2, 4):
+    mock = os.path.join(root, f"mock-{mid}.mp4")
+    open(mock, 'wb').close()
+    conn.execute("UPDATE media SET abs_path=? WHERE id=?", (mock, mid))
 conn.execute("INSERT INTO folders(id,name,sort_order) VALUES (1,'验收文件夹',1)")
 conn.execute("INSERT INTO tags(id,name,scope,sort_order) VALUES (1,'验收标签','media',1)")
 conn.execute("INSERT INTO tasks(id,name,config,status,total,done,progress) VALUES "
@@ -290,11 +292,11 @@ def check_item2_6(pg, tag: str, theme: str, captured: dict) -> None:
 def check_item3_4(pg, tag: str) -> None:
     """项 3 title + 项 4 框架列表限高。"""
     open_task_page(pg)
-    # 项 3：三张换片方式卡 title
+    # 项 3：四张组合方式卡 title
     titles = pg.evaluate("""() => [...document.querySelectorAll('.swap-card')].map(el => el.title || '')""")
-    ok = (len(titles) == 3 and "所有槽位均使用" in titles[0]
-          and "循环取用" in titles[1] and "独立随机抽取" in titles[2])
-    check(f"{tag} 项 3：三张换片卡 title 含完整说明", ok, str(titles))
+    ok = (len(titles) == 4 and "重复" in titles[0] and "循环" in titles[1]
+          and "随机" in titles[2] and "首个" in titles[3])
+    check(f"{tag} 项 3：四张组合方式卡 title 含完整说明", ok, str(titles))
 
     # 项 4：6 框架列表限高
     info = pg.evaluate("""() => {

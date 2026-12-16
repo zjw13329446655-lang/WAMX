@@ -14,12 +14,12 @@ from typing import Any
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from . import assets as assets_mod
 from . import music as music_mod
 from . import update as update_mod
-from . import db, library, naming, results_ops
+from . import db, library, naming, results_ops, selection
 from .utils import DATA_ROOT, PROJECT_ROOT
 from .version import __version__
 
@@ -844,7 +844,7 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
     # 仅向工作台返回可用性。素材被外部移动后，即使尚未重扫，也不能计作可出片。
     available: dict[int, bool] = {}
     for s in conn.execute(
-        "SELECT * FROM slots WHERE framework_id = ? ORDER BY position", (fid,)
+        "SELECT * FROM slots WHERE framework_id = ? ORDER BY position, id", (fid,)
     ).fetchall():
         s = dict(s)
         cands = []
@@ -853,17 +853,15 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
             "m.name AS media_name, m.duration, m.width, m.height, m.ratio, m.thumb, m.abs_path, "
             "m.status AS media_status, m.tc_start, m.tc_end, m.kind AS media_kind "
             "FROM candidates c JOIN media m ON m.id = c.media_id "
-            "WHERE c.slot_id = ? ORDER BY c.position",
+            "WHERE c.slot_id = ? ORDER BY c.position, c.id",
             (s["id"],),
         ).fetchall():
             cand = dict(c)
             path = Path(cand.pop("abs_path") or "")
             mid = cand["media_id"]
             if mid not in available:
-                try:
-                    available[mid] = cand["media_status"] != "missing" and path.is_file()
-                except OSError:
-                    available[mid] = False
+                available[mid] = (cand["media_status"] != "missing"
+                                  and tasks_mod.file_state(path) is not None)
             cand["available"] = available[mid]
             cands.append(cand)
         s["candidates"] = cands
@@ -1100,8 +1098,13 @@ def _norm_allow_mixed(value) -> bool:
 
 
 class TaskItem(BaseModel):
-    framework_id: int
-    count: int
+    framework_id: StrictInt
+    count: StrictInt
+    group_scope: str | None = None
+    overflow_policy: str = "stop"
+    selection_seed: str | None = None
+    selection_version: StrictInt | None = None
+    plan_digest: str | None = None
     swap_mode: str = "fixed"
     fixed_group: str = "a"
     ratios: list[str] = []
@@ -1494,18 +1497,33 @@ class TaskIn(BaseModel):
     subtitle: Any = None
 
 
-@app.post("/api/tasks")
-def task_create(body: TaskIn):
+def _task_items(body: TaskIn) -> tuple[list[dict], int]:
+    """预检与创建共用的边界。缺范围的旧请求不可被模型默认值改成仅 A。"""
     if not body.items:
         raise err("至少选择一个框架")
     total = 0
     for it in body.items:
         if it.count < 1:
             raise err("条数至少为 1")
-        if it.swap_mode not in ("fixed", "cycle", "random"):
+        if it.swap_mode not in selection.MODES:
             raise err("换片方式无效")
-        if it.fixed_group not in ("a", "b", "c"):
+        if "group_scope" in it.model_fields_set:
+            if it.group_scope not in (*selection.GROUPS, "all"):
+                raise err("素材范围无效，请选择 A、B、C 或全部已分组")
+            if it.group_scope != "all":
+                it.fixed_group = it.group_scope
+        elif it.swap_mode == "unique":
+            raise err("组合去重需明确选择素材范围")
+        elif it.fixed_group not in selection.GROUPS:
             raise err("固定组无效")
+        if it.overflow_policy != "stop" and not (
+            it.swap_mode == "unique" and it.overflow_policy == selection.REPEAT
+        ):
+            raise err("超量处理方式无效")
+        if not it.ratios or len(set(it.ratios)) != len(it.ratios):
+            raise err("请至少选择一种出片比例，且不能重复")
+        if it.selection_seed is not None and (not it.selection_seed.strip() or len(it.selection_seed) > 128):
+            raise err("选片种子无效")
         for r in it.ratios:
             if r not in ("9:16", "16:9", "1:1"):
                 raise err(f"出片比例无效: {r}")
@@ -1523,20 +1541,70 @@ def task_create(body: TaskIn):
         total += it.count * len(it.ratios)
     if total > 100:
         raise err(f"单任务合计不能超过 100 条（当前 {total}）")
-    if body.output_dir and body.output_dir.strip():
-        try:
-            output_dir = str(tasks_mod.validate_output_root(body.output_dir))
-        except ValueError as e:
-            raise err(str(e))
-    else:
-        output_dir = str(tasks_mod.default_output_root())
+    return [it.model_dump(exclude_none=True,
+                          exclude={"fixed_group"} if it.group_scope == "all" else set())
+            for it in body.items], total
+
+
+def _task_plan(conn: sqlite3.Connection, items: list[dict], *, submitting=False) -> selection.Plan:
+    try:
+        return tasks_mod._selection_plan(conn, items)
+    except ValueError as exc:
+        if submitting and any(it.get("plan_digest") for it in items):
+            raise err(f"{selection.STALE}（{exc}）", 409)
+        raise err(str(exc))
+
+
+def _check_packaging_files(conn: sqlite3.Connection, items: list[dict], music: dict):
+    """预检过的任务在提交时提示失效资源，旧客户端保留原有渲染时降级策略。"""
+    for item in items:
+        for key, label in (("watermark", "水印"), ("cta", "片尾 CTA")):
+            if item[key]:
+                asset = assets_mod.get_asset(conn, item[key]["asset_id"])
+                if tasks_mod.file_state(db.LIBRARY_ROOT / asset["path"]) is None:
+                    raise err(f"{label}图片无法读取：{asset['name']}，请恢复文件或重新选择")
+        for key in ("intro", "outro"):
+            mid = item["vary"].get(key)
+            if mid and tasks_mod._resolve_media(conn, mid) is None:
+                raise err(f"片头/片尾文件无法读取：{mid}，请恢复文件或重新选择")
+    layers = [music, *music.get("batch", []), *music.get("singles", []), *music.get("clips", [])]
+    for tid in {tid for layer in layers for tid in layer.get("track_ids", [])}:
+        track = conn.execute("SELECT name, path FROM music WHERE id=?", (tid,)).fetchone()
+        if tasks_mod.file_state(db.LIBRARY_ROOT / track["path"]) is None:
+            raise err(f"音乐文件无法读取：{track['name']}，请恢复文件或重新选择")
+
+
+@app.post("/api/tasks/preview")
+def task_preview(body: TaskIn):
+    items, _ = _task_items(body)
     with db.connect() as conn:
-        for it in body.items:
-            fw = conn.execute(
-                "SELECT id FROM frameworks WHERE id = ?", (it.framework_id,)
-            ).fetchone()
-            if fw is None:
-                raise err(f"框架不存在: {it.framework_id}")
+        conn.execute("BEGIN")
+        return ok(_task_plan(conn, items).preview())
+
+
+@app.post("/api/tasks")
+def task_create(body: TaskIn):
+    items, total = _task_items(body)
+    with db.connect() as conn:
+        # 快照复核与写入任务同一事务，复核未通过不创建输出目录，不入队。
+        conn.execute("BEGIN IMMEDIATE")
+        plan = _task_plan(conn, items, submitting=True)
+        modern = False
+        for it, item, token in zip(body.items, items, plan.items):
+            if it.group_scope or it.plan_digest or it.selection_version is not None:
+                modern = True
+                if (it.selection_version != selection.VERSION or not it.selection_seed
+                        or it.plan_digest != token["plan_digest"]):
+                    raise err(selection.STALE, 409)
+            item.update(token)
+        for entry in plan.entries:
+            row = entry.summary
+            if row["blocked"]:
+                raise err(f"条目 {row['item_index']+1} · {row['ratio']} 最多 {row['capacity']} 套，"
+                          f"超出 {row['overflow']} 条，请调整条数或确认用完后允许重复")
+        if modern and not any(e.picks for e in plan.entries):
+            raise err("没有可出片的搭配，请先补候选")
+        for it, item in zip(body.items, items):
             vary = it.vary or {}
             for k in ("intro", "outro"):
                 mid = vary.get(k)
@@ -1545,19 +1613,28 @@ def task_create(body: TaskIn):
                     if m is None:
                         raise err(f"片头/片尾素材不存在: {mid}")
             # C2：水印 / 片尾 CTA（引用 assets 表，校验后归一写回 config）
-            it.watermark = _norm_watermark(conn, it.watermark)
-            it.cta = _norm_cta(conn, it.cta)
+            item["watermark"] = _norm_watermark(conn, it.watermark)
+            item["cta"] = _norm_cta(conn, it.cta)
         # S5：任务级 BGM（四层级联；未启用整体存 "{}"，渲染层按无 BGM 快路径走）
         music_cfg = _norm_music(conn, body.music, body.items)
         # S6/S7：任务级字幕（整任务一份；省略/关闭时也存默认值，前端直接回显）
         subtitle_cfg = _norm_subtitle(body.subtitle)
+        if modern:
+            _check_packaging_files(conn, items, music_cfg)
+        if body.output_dir and body.output_dir.strip():
+            try:
+                output_dir = str(tasks_mod.validate_output_root(body.output_dir))
+            except ValueError as exc:
+                raise err(str(exc))
+        else:
+            output_dir = str(tasks_mod.default_output_root())
         name = body.name.strip() or f"任务 {total} 条"
         cur = conn.execute(
             "INSERT INTO tasks (name, config, total, planned, output_dir, music, subtitle) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 name,
-                _json.dumps([it.model_dump() for it in body.items]),
+                _json.dumps(items),
                 total,
                 total,
                 output_dir,
@@ -1624,6 +1701,7 @@ def task_get(tid: int):
 @app.post("/api/tasks/{tid}/cancel")
 def task_cancel(tid: int):
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         t = conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()
         if t is None:
             raise err("任务不存在", 404)

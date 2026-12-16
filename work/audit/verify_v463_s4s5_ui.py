@@ -12,7 +12,7 @@
   落库 music 配置 · 1366/1024 × 浅/深 截图与无横向滚动 · console 0 error。
 
 前置：无。脚本会：
-  1) 把真实 library 复制到 work/.cache/s4s5-lib（sqlite backup，不动真实库）；
+  1) 生成隔离测试库到 work/.cache/s4s5-lib；
   2) 用 ffmpeg 合成 3 首 mp3（4s/10s/30s）并上传 + 打标签；
   3) 建 1 个短框架（1 槽 2 候选，a 组）；
   4) 用 work/audit/launch_c1_ui_server.py 起临时实例（优先 8801，被占用则顺延，
@@ -29,7 +29,6 @@ import os
 import re
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
@@ -110,37 +109,11 @@ def api(base: str, path: str, method: str = "GET", body=None):
 
 
 def prepare_library() -> None:
-    """复制真实库（sqlite backup + 目录拷贝），全程不写真实 library。"""
+    from fixtures.seed_library import seed_minimal_library
     if LIB.exists():
         shutil.rmtree(LIB)
-    LIB.mkdir(parents=True)
-    src_db = ROOT / "library" / "library.db"
-    if src_db.is_file():
-        s = sqlite3.connect(src_db)
-        d = sqlite3.connect(LIB / "library.db")
-        try:
-            with d:
-                s.backup(d)
-        finally:
-            s.close()
-            d.close()
-        for name in ["media", ".thumbs", ".segments", ".covers", "assets"]:
-            p = ROOT / "library" / name
-            if p.is_dir():
-                shutil.copytree(p, LIB / name)
-    else:
-        # A6a：干净检出（无开发机真实库）→ 现场生成最小夹具库（2 条片段 + 框架/候选）
-        from fixtures.seed_library import seed_minimal_library
-        seed_minimal_library(LIB)
+    seed_minimal_library(LIB)
     (LIB / "music").mkdir(exist_ok=True)
-    # v4.65：真实库里可能有用户自己的音乐，清空临时副本的音乐表，保证种子 3 首可预测
-    md = sqlite3.connect(LIB / "library.db")
-    try:
-        md.execute("DELETE FROM music_tags")
-        md.execute("DELETE FROM music")
-        md.commit()
-    finally:
-        md.close()
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
@@ -150,6 +123,7 @@ def start_server() -> tuple[subprocess.Popen, str]:
     global BASE
     port = free_port()
     env = {**os.environ,
+           "QCMIX_DATA_ROOT": str(LIB.parent / (LIB.name + "-data")),
            "QCMIX_LIBRARY_DIR": str(LIB),
            "QCMIX_OUTPUT_DIR": str(OUT),
            "QCMIX_PORT": str(port),

@@ -51,6 +51,8 @@ open(mock, "wb").close()
 conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) VALUES (1,'clip','片段',?,'9:16',720,1280,6,'ok')", (mock,))
 conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,3,'主槽',0)")
 conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
+# 同一片段额外提供不同裁剪，两个比例各支持 2 套搭配。
+conn.execute("INSERT INTO candidates(slot_id,media_id,letter,position,trim_in,trim_out) VALUES (1,1,'a',1,1,4)")
 conn.commit(); conn.close()
 from qcmix.api import app
 uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning")

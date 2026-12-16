@@ -7,6 +7,27 @@ const PLACEHOLDER = "data:image/svg+xml;utf8," + encodeURIComponent(
 
 const { createApp } = Vue;
 
+// 种子只控制选片，包装和音乐的修改不改变已经预览过的搭配。
+function newSelectionSeed() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, "0")).join("");
+}
+
+const selectionModes = {
+  unique: { label: "组合去重", tip: "每轮内不重复搭配，尽量均衡使用各槽候选" },
+  cycle: { label: "顺序轮换", tip: "每个槽位按候选顺序循环取用" },
+  random: { label: "随机抽取", tip: "每条成片在各槽位独立随机抽取候选，可能重复" },
+  fixed: { label: "固定首条", tip: "每个槽位始终使用所选范围内首个可用候选" },
+};
+const selectionScopes = { a: "A 组", b: "B 组", c: "C 组", all: "全部已分组" };
+
+function historyValue(value, fallback) {
+  return (typeof value === "string" && value ? JSON.parse(value) : value) || fallback;
+}
+
+function historyScope(item) {
+  return item.group_scope || ((item.swap_mode || "fixed") === "fixed" ? item.fixed_group || "a" : "all");
+}
+
 const app = createApp({
   mixins: [libraryWorkspace],
   data() {
@@ -66,7 +87,10 @@ const app = createApp({
       taskVaryLevels: { speed: "std", mirror: "half", zoom: "std", color: "std" },
       ruleDlg: false, ruleTags: [], ruleRatio: "",
       // 任务后台（M2c）
-      taskFws: [], taskSwap: "fixed", taskGroup: "a", taskRatios: ["9:16"],
+      taskFws: [], taskSwap: "unique", taskGroup: "a", taskRatios: ["9:16"],
+      selectionModes, selectionScopes, taskSeed: newSelectionSeed(),
+      taskPlan: null, planRequest: 0, planTimer: null, planExpanded: {}, planApprovals: {}, planPages: {},
+      taskReplay: null,
       // v4.63 输出与包装：C 全屏抽屉 + 分区（S5/S8 再加 audio / subtitle）
       packDrawerOpen: false, packSec: "spec", _packFocusBack: null,
       taskNamePreset: "default", taskNameTpl: "",
@@ -253,53 +277,95 @@ const app = createApp({
     taskSelectionKey() {
       return this.musicSingleItems.map(f => f.id).join(",");
     },
-    // 对齐 tasks._pick_slot_candidate。轮换与随机按可用候选池选取，不要求 a、b、c 齐全。
-    // 同一框架、同一尺寸即使缺多个槽位也只扣一次。此处不预测解码或渲染能否成功。
+    // 预检和提交只在这里组装选片参数。历史任务单独保留各条目的范围、比例和顺序。
+    taskPlanInputs() {
+      if (this.taskReplay) return this.taskReplay.items;
+      return this.musicSingleItems.map(f => ({
+        framework_id: f.id, count: f.count, group_scope: this.taskGroup,
+        swap_mode: this.taskSwap, ratios: this.taskRatios,
+        allow_mixed_ratio: this.taskAllowMixed, selection_seed: this.taskSeed,
+      }));
+    },
+    taskPlanBaseKey() {
+      // 只换一批不会改变超量条数。候选快照在每次预检返回后另行核对。
+      return JSON.stringify([this.taskReplay?.name, this.taskPlanInputs],
+        (key, value) => key === "selection_seed" ? undefined : value);
+    },
+    taskPlanItems() {
+      return this.taskPlanInputs.map((item, i) => {
+        const it = { ...item };
+        if (it.group_scope === "all") delete it.fixed_group;
+        else if (it.group_scope) it.fixed_group = it.group_scope;
+        it.overflow_policy = this.planApprovals[i]?.key === this.taskPlanBaseKey
+          ? "repeat_after_exhaustion" : "stop";
+        return it;
+      });
+    },
+    taskPlanKey() { return JSON.stringify(this.taskPlanItems); },
+    taskPlanValid() {
+      return this.packCount >= 1 && this.packCount <= 100
+        && this.taskPlanItems.every(it => Number.isInteger(it.count) && it.count > 0 && it.ratios.length);
+    },
+    // 只认与当前参数一致的后端结果。即使 watch 尚未执行，快捷键也不能提交旧计划。
     taskCheck() {
-      const result = { issues: [], mixed: 0, ready: 0, missing: 0, busy: false, error: "" };
-      const group = this.taskSwap === "fixed" ? this.taskGroup : "";
-      for (const f of this.musicSingleItems) {
-        const fw = this._fwDetails[f.id];
-        if (!fw || fw.loading) { result.busy = true; continue; }
-        if (fw.error) { result.error = fw.error; continue; }
-        const count = f.count;
-        const reported = new Set();
-        const slots = fw.slots.map(slot => ({
-          slot, pool: slot.candidates.filter(c => c.available && ["a","b","c"].includes(c.letter)
-            && (!group || c.letter === group)),
-        }));
-        for (const ratio of this.taskRatios) {
-          let mixed = false;
-          const missing = [];
-          for (const {slot, pool} of slots) {
-            if (pool.some(c => c.ratio === ratio)) continue;
-            if (this.taskAllowMixed && pool.length) mixed = true;
-            else missing.push(slot);
-          }
-          if (!slots.length) missing.push(null);
-          if (missing.length) {
-            result.missing += count;
-            for (const slot of missing) {
-              // 跨比例开启时同一槽位补入一条素材即可，避免为每个尺寸重复列出同一入口。
-              if (reported.has(slot) && (!slot || this.taskAllowMixed)) continue;
-              reported.add(slot);
-              result.issues.push({ fid: f.id, fw: f.name, sid: slot?.id, slot: slot?.name,
-                group, ratio, strict: !this.taskAllowMixed });
-            }
-          } else {
-            result.ready += count;
-            if (mixed) result.mixed += count;
-          }
-        }
+      const plan = this.taskPlan?.key === this.taskPlanKey ? this.taskPlan : null;
+      const data = plan?.data;
+      const check = { issues: [], rows: [], mixed: 0, ready: 0, missing: 0, blocked: !!data?.blocked,
+        busy: this.taskPlanValid && !plan, error: plan?.error || "", changed: false };
+      if (!data) return check;
+      check.missing = data.skipped;
+      check.ready = data.total - data.skipped;
+      check.changed = !!this.taskReplay && data.items.some((it,i) => this.taskReplay.snapshots[i]
+        && this.taskReplay.snapshots[i] !== it.snapshot_digest);
+      for (const row of data.rows) {
+        const key = row.item_index + "/" + row.ratio;
+        const missing = row.slots.filter(s => !s.count);
+        const issues = row.capacity ? [] : (missing.length ? missing : [null]).map(slot => this.planIssue(row, slot));
+        check.issues.push(...issues);
+        if (row.capacity && row.slots.some(s => s.cross_ratio)) check.mixed += row.count;
+        const singleton = row.slots.filter(s => s.count === 1);
+        const cross = row.slots.filter(s => s.cross_ratio);
+        const affected = data.rows.filter(r => r.item_index === row.item_index && r.overflow > 0);
+        check.rows.push({ ...row, key, issues, singleton, cross,
+          sample: row.preview[this.planPages[key] || 0] || row.preview[0],
+          adjust: affected[0] === row ? Math.min(...affected.map(r => r.capacity)) : 0,
+          affected: affected.map(r => r.ratio + " 超出 " + r.overflow + " 条").join("、"),
+        });
       }
-      return result;
+      return check;
     },
     taskCanStart() {
-      return this.packCount >= 1 && this.packCount <= 100 && !this.taskCheck.busy
-        && !this.taskCheck.error && this.taskCheck.ready > 0;
+      return !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
+        && !this.taskCheck.busy && !this.taskCheck.error && !this.taskCheck.blocked
+        && this.taskCheck.ready > 0 && !this.invalidMusic.length;
+    },
+    taskStartNote() {
+      if (!this.packCount) return "请先选择框架、条数和成片尺寸";
+      if (this.packCount > 100) return "计划超过单任务 100 条上限";
+      if (this.taskCheck.error) return "请返回创建任务，重新检查候选";
+      if (this.taskCheck.busy) return "正在检查候选…";
+      if (this.invalidMusic.length) return "请返回创建任务，处理超出条数的单条配乐";
+      if (this.taskCheck.blocked && this.taskCheck.ready) return "请返回出片前检查，调整条数或确认允许重复";
+      if (this.taskCheck.missing) return "预计跳过 " + this.taskCheck.missing + " 条，符合选材条件 " + this.taskCheck.ready + " 条";
+      return "关闭后草稿保留，下次打开继续";
+    },
+    taskCanShuffle() {
+      return this.taskCheck.rows.some(r => ["random", "unique"].includes(r.swap_mode) && r.capacity > 1);
+    },
+    taskFolderLabel() {
+      const path = this.outSettings.resolved;
+      return path ? path.split(/[\\/]/).filter(Boolean).pop() || path : "默认文件夹";
+    },
+    invalidMusic() {
+      const music = this.taskReplay?.music || this.taskMusic;
+      if (!music.enabled) return [];
+      return (music.singles || []).filter(s => {
+        const i = this.taskReplay ? s.item_index : this.singleMusicIndex(s);
+        return i < 0 || !this.taskPlanItems[i] || this.taskPlanItems[i].count < s.seq;
+      });
     },
     taskTitle() {
-      return { create: "创建任务", q: "任务队列", r: "已生成片" }[this.taskTab];
+      return { create: this.taskReplay ? "重跑前确认" : "创建任务", q: "任务队列", r: "已生成片" }[this.taskTab];
     },
     /* v4.58：命名模板（预设 → 模板字符串；自定义用输入框） */
     taskNameTplResolved() {
@@ -312,7 +378,7 @@ const app = createApp({
       return map[this.taskNamePreset] || map.default;
     },
     /* v4.63：包装摘要（第一步摘要条 + 抽屉摘要卡同源；BGM/字幕 S5/S8 接入后改这里一处） */
-    packCount() { return this.taskSum * this.taskRatios.length; },
+    packCount() { return this.taskPlanInputs.reduce((n,it) => n + it.count * it.ratios.length, 0); },
     packSummaryItems() {
       const name = { default: "默认", date: "带日期", short: "简洁", custom: "自定义" }[this.taskNamePreset] || "默认";
       return [
@@ -482,9 +548,10 @@ const app = createApp({
     },
     musicSingleRows() {
       const rows = [];
+      if (this.taskSum > 100) return rows;
       this.musicSingleItems.forEach((f, idx) => {
         for (let seq = 1; seq <= (f.count || 0); seq++) {
-          const ov = this.taskMusic.singles.find(s => s.item_index === idx && s.seq === seq);
+          const ov = this.taskMusic.singles.find(s => this.singleMusicIndex(s) === idx && s.seq === seq);
           const batchOv = this.taskMusic.batch.find(b => b.framework_id === f.id);
           let source = "全局";
           if (batchOv && batchOv.track_ids.length) source = "批次";
@@ -577,6 +644,17 @@ const app = createApp({
         else if (/\[(开始|结束)\]/.test(text)) cls = "t";
         return { text, cls };
       });
+    },
+    taskResultSets() {
+      const groups = new Map();
+      for (const result of this.taskResults) {
+        const segments = result.segments || [];
+        if (!segments.length || segments.some(s => !s.segment_key)) continue;
+        const key = "条目 " + (segments[0].item_index + 1) + " · " + result.ratio;
+        if (!groups.has(key)) groups.set(key, new Set());
+        groups.get(key).add(JSON.stringify(segments.map(s => s.segment_key)));
+      }
+      return Array.from(groups, ([label, sets]) => label + " · 实际 " + sets.size + " 套不同组合");
     },
     taskPreviewSegs() {
       if (!this.taskPreviewItem) return [];
@@ -854,7 +932,10 @@ const app = createApp({
     musicFavoriteOnly() { this.$nextTick(() => this.updateSideInd()); },
 
     taskSelectionKey() { this.ensureFwDetails(); },
+    taskPlanBaseKey() { this.planApprovals = {}; },
+    taskPlanKey() { this.requestPlan(); },
     taskTab() {
+      if (this.taskTab !== "create") this.taskReplay = null;
       this.$nextTick(() => {
         this.updateSideInd();
         this.updateTabInd(true);
@@ -902,7 +983,7 @@ const app = createApp({
       if (!resp.ok) {
         let msg = resp.statusText;
         try { msg = (await resp.json()).detail || msg; } catch (e) {}
-        throw new Error(msg);
+        throw Object.assign(new Error(msg), { status: resp.status });
       }
       return (await resp.json()).data;
     },
@@ -3155,11 +3236,15 @@ const app = createApp({
         this.taskMusic.track_ids = [this.taskMusic.track_ids[0]];
       }
     },
+    // 草稿用框架 ID 定位，增删勾选或框架重新排序时不会把歌曲挪到另一个框架。
+    singleMusicIndex(s) {
+      return s.framework_id == null ? s.item_index : this.musicSingleItems.findIndex(f => f.id === s.framework_id);
+    },
     musicOverrideFor(purpose, target) {
       const m = this.taskMusic;
       if (!target) return null;
       if (purpose === "batch") return m.batch.find(b => b.framework_id === target.framework_id) || null;
-      if (purpose === "single") return m.singles.find(s => s.item_index === target.item_index && s.seq === target.seq) || null;
+      if (purpose === "single") return m.singles.find(s => this.singleMusicIndex(s) === target.item_index && s.seq === target.seq) || null;
       if (purpose === "clip") return m.clips.find(c => c.media_id === target.media_id) || null;
       return null;
     },
@@ -3172,8 +3257,8 @@ const app = createApp({
         const next = { framework_id: target.framework_id, ...entry };
         if (i >= 0) m.batch.splice(i, 1, next); else m.batch.push(next);
       } else if (purpose === "single") {
-        const i = m.singles.findIndex(s => s.item_index === target.item_index && s.seq === target.seq);
-        const next = { item_index: target.item_index, seq: target.seq, ...entry };
+        const i = m.singles.findIndex(s => this.singleMusicIndex(s) === target.item_index && s.seq === target.seq);
+        const next = { framework_id: this.musicSingleItems[target.item_index].id, seq: target.seq, ...entry };
         if (i >= 0) m.singles.splice(i, 1, next); else m.singles.push(next);
       } else if (purpose === "clip") {
         const i = m.clips.findIndex(c => c.media_id === target.media_id);
@@ -3185,7 +3270,7 @@ const app = createApp({
       const m = this.taskMusic;
       if (!target) return;
       if (purpose === "batch") m.batch = m.batch.filter(b => b.framework_id !== target.framework_id);
-      else if (purpose === "single") m.singles = m.singles.filter(s => !(s.item_index === target.item_index && s.seq === target.seq));
+      else if (purpose === "single") m.singles = m.singles.filter(s => !(this.singleMusicIndex(s) === target.item_index && s.seq === target.seq));
       else if (purpose === "clip") m.clips = m.clips.filter(c => c.media_id !== target.media_id);
     },
     /* ── 选择音乐弹窗 ── */
@@ -3333,13 +3418,14 @@ const app = createApp({
       const batch = (m.batch || [])
         .filter(b => b.track_ids && b.track_ids.length && checked.some(f => f.id === b.framework_id))
         .map(b => ({ framework_id: b.framework_id, track_ids: [...b.track_ids] }));
-      const singles = (m.singles || [])
-        .filter(s => s.track_ids && s.track_ids.length && s.item_index >= 0 && s.item_index < checked.length
-          && s.seq >= 1 && s.seq <= (checked[s.item_index].count || 0))
-        .map(s => ({ item_index: s.item_index, seq: s.seq, track_ids: [...s.track_ids] }));
-      const clipIds = new Set(this.musicClipRows.map(r => r.media_id));
+      const singles = (m.singles || []).map(s => ({
+        item_index: this.singleMusicIndex(s), seq: s.seq, track_ids: [...s.track_ids],
+      }));
+      // 补候选返回后详情可能尚未取完。保留用户指定的片段配乐，渲染只匹配实际选中的 media_id。
+      const clipIds = this.musicSingleItems.every(f => this._fwDetails[f.id]?.slots)
+        ? new Set(this.musicClipRows.map(r => r.media_id)) : null;
       const clips = (m.clips || [])
-        .filter(c => c.track_ids && c.track_ids.length && clipIds.has(c.media_id))
+        .filter(c => c.track_ids && c.track_ids.length && (!clipIds || clipIds.has(c.media_id)))
         .map(c => ({ media_id: c.media_id, track_ids: [...c.track_ids] }));
       return {
         enabled: true,
@@ -3834,6 +3920,106 @@ const app = createApp({
     },
 
     // ---------- 任务后台 ----------
+    requestPlan() {
+      const request = ++this.planRequest;
+      clearTimeout(this.planTimer);
+      this.planPages = {};
+      this.taskPlan = null;
+      if (!this.taskPlanValid) return;
+      const key = this.taskPlanKey;
+      this.planTimer = setTimeout(async () => {
+        try {
+          const data = await this.api("/api/tasks/preview", { method: "POST", body: { items: this.taskPlanItems } });
+          if (request !== this.planRequest || key !== this.taskPlanKey) return;
+          // 同参数手动复检时，候选的变化也必须让旧的重复授权失效。
+          if (data.items.some((it,i) => this.planApprovals[i]
+            && this.planApprovals[i].snapshot !== it.snapshot_digest)) {
+            this.planApprovals = {};
+            this.showToast("候选已变化，请重新确认超量处理", "info");
+            return;
+          }
+          this.taskPlan = { key, data };
+        } catch (e) {
+          if (request !== this.planRequest || key !== this.taskPlanKey) return;
+          this.taskPlan = { key, error: this.errText(e, "选片检查失败，请重试。") };
+        }
+      }, 150);
+    },
+    refreshPlan() {
+      this.ensureFwDetails(true);
+      this.requestPlan();
+    },
+    planIssue(row, slot) {
+      const it = this.taskPlanItems[row.item_index];
+      return { fid: row.framework_id, fw: row.framework_name, sid: slot?.slot_id, slot: slot?.slot_name,
+        group: row.group_scope === "all" ? "" : row.group_scope, ratio: row.ratio,
+        strict: !it.allow_mixed_ratio, ratios: it.ratios };
+    },
+    planRepeat(i, allow) {
+      if (!allow) delete this.planApprovals[i];
+      else this.planApprovals[i] = { key: this.taskPlanBaseKey, snapshot: this.taskPlan.data.items[i].snapshot_digest };
+    },
+    planReduce(row) {
+      const f = this.taskReplay ? this.taskReplay.items[row.item_index] : this.musicSingleItems[row.item_index];
+      f.count = row.adjust;
+    },
+    planShuffle() {
+      if (!this.taskCanShuffle || this.taskStarting) return;
+      if (!this.taskReplay) this.taskSeed = newSelectionSeed();
+      else for (const it of this.taskReplay.items) {
+        if (["unique","random"].includes(it.swap_mode)) it.selection_seed = newSelectionSeed();
+      }
+    },
+    // 浏览已预检的前五条只改变当前行的显示位置，保持种子和超量选择不变。
+    browsePlan(row, step) {
+      const n = row.preview.length;
+      if (n > 1) this.planPages[row.key] = (row.sample.seq - 1 + step + n) % n;
+    },
+    togglePlanDetails(row, event) {
+      const panel = event.currentTarget.closest(".plan-row");
+      const open = this.planExpanded[row.key] = !this.planExpanded[row.key];
+      this.$nextTick(() => {
+        // 多行时展开才载入胶片。让缩略图和下方明细一起进入视口。
+        const target = open ? panel.querySelector(".shot-head") : panel;
+        target?.scrollIntoView({ block: open ? "start" : "nearest" });
+      });
+    },
+    selectionKey(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const buttons = [...event.currentTarget.querySelectorAll("button")];
+      const i = buttons.indexOf(event.target);
+      if (i < 0) return;
+      const n = buttons.length;
+      const index = { ArrowLeft: (i+n-1)%n, ArrowRight: (i+1)%n, Home: 0, End: n-1 }[event.key];
+      if (!Number.isInteger(index)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      buttons[index].focus();
+      buttons[index].click();
+    },
+    planUnique(row) {
+      if (this.taskReplay) this.replaySelection(this.taskReplay.items[row.item_index], row.group_scope, "unique");
+      else this.taskSwap = "unique";
+    },
+    planPeriod(row) {
+      if (typeof row.period === "string") return "每 " + row.period + " 条循环一次";
+      return "每 " + row.period + " 条循环一次，第 " + (row.period + 1) + " 条将重复第 1 条";
+    },
+    planRounds(row) {
+      const full = Math.floor(row.count / row.capacity), tail = row.count % row.capacity;
+      return (full === 1 ? "第 1 轮 " : "前 " + full + " 轮各 ") + row.capacity + " 条"
+        + (tail ? "，第 " + (full + 1) + " 轮 " + tail + " 条" : "");
+    },
+    removeInvalidMusic() {
+      const music = this.taskReplay?.music || this.taskMusic;
+      const invalid = this.invalidMusic;
+      music.singles = music.singles.filter(s => !invalid.includes(s));
+    },
+    invalidMusicLabel(s) {
+      if (this.taskReplay) return "条目 " + (s.item_index + 1) + " 第 " + s.seq + " 条";
+      const f = this.taskFws.find(f => f.id === s.framework_id);
+      return (f?.name || "已取消的框架") + " 第 " + s.seq + " 条";
+    },
     taskFixGap(issue) {
       if (!issue) return;
       this.fwCheckTarget = issue;
@@ -3844,7 +4030,13 @@ const app = createApp({
       this.setPage("fw");
     },
     fwToTask() {
-      if (!this.fwCheckTarget && !this.taskSum && this.fwTab) this.taskGroup = this.fwTab;
+      if (!this.fwCheckTarget) {
+        this.taskReplay = null;
+        if (!this.taskSum) {
+          this.taskGroup = this.fwTab || "a";
+          this.taskSwap = "unique";
+        }
+      }
       this.taskRequestedFw = this.fwCheckTarget ? null : this.fwCurrentId;
       this.taskTab = "create";
       this.setPage("task");
@@ -3854,7 +4046,7 @@ const app = createApp({
       this.taskLoading = true; this.taskError = "";
       try {
         await this.taskLoadFws();
-        this.ensureFwDetails(true);
+        this.refreshPlan();
         await this.taskLoadList(true);
         if (this.taskTab !== "create") await this.taskLoadResults();
       } catch (e) {
@@ -3898,7 +4090,7 @@ const app = createApp({
     },
     taskStep(f, d) { f.count = (Number(f.count) || 0) + d; this.taskClamp(f); },
     taskClamp(f) {
-      f.count = Math.max(0, Math.min(100, Math.floor(Number(f.count) || 0)));
+      f.count = Math.max(0, Math.floor(Number(f.count) || 0));
       f.checked = !!f.count;
       this.refreshNamePreview();
     },
@@ -4274,7 +4466,8 @@ const app = createApp({
     },
     taskReset() {
       for (const f of this.taskFws) { f.checked = false; f.count = 0; }
-      this.taskSwap = "fixed"; this.taskGroup = "a"; this.taskRatios = ["9:16"];
+      this.taskSwap = "unique"; this.taskGroup = "a"; this.taskRatios = ["9:16"];
+      this.taskSeed = newSelectionSeed(); this.planExpanded = {}; this.planApprovals = {};
       this.taskVary = { speed: false, mirror: false, zoom: false, color: false };
       this.taskVaryLevels = { speed: "std", mirror: "half", zoom: "std", color: "std" };
       /* v4.58：输出与包装恢复默认（命名默认 / 音量关 / 填充模糊 / 封面首帧） */
@@ -4290,35 +4483,36 @@ const app = createApp({
       this.refreshNamePreview();
     },
     async taskStart() {
-      if (!this.taskCanStart || this.taskStarting) return;
+      if (!this.taskCanStart) return;
       this.taskStarting = true;
-      const vary = {
-        speed: this.taskVary.speed ? this.taskVaryLevels.speed : false,
-        mirror: this.taskVary.mirror ? this.taskVaryLevels.mirror : false,
-        zoom: this.taskVary.zoom ? this.taskVaryLevels.zoom : false,
-        color: this.taskVary.color ? this.taskVaryLevels.color : false,
-      };
-      const items = this.musicSingleItems.map(f => ({
-        framework_id: f.id, count: f.count,
-        swap_mode: this.taskSwap,
-        fixed_group: this.taskGroup,
-        ratios: [...this.taskRatios],
-        vary: { ...vary },
-        allow_mixed_ratio: this.taskAllowMixed !== false,
-        ...this.taskOutputOpts(),
-      }));
       try {
+        const replay = this.taskReplay;
+        const vary = Object.fromEntries(Object.keys(this.taskVary).map(k => [k, this.taskVary[k] ? this.taskVaryLevels[k] : false]));
+        const items = this.taskPlanItems.map((it,i) => {
+          const { selection_seed, selection_version, plan_digest } = this.taskPlan.data.items[i];
+          return { ...it, selection_seed, selection_version, plan_digest,
+            ...(replay ? {} : { vary, ...this.taskOutputOpts() }) };
+        });
         const total = this.packCount;
-        const d = await this.api("/api/tasks", { method: "POST",
-          body: { items, music: this.taskMusicPayload(), subtitle: this.taskSubtitlePayload() } });
-        this.taskReset();
+        const body = replay
+          ? { items, name: replay.name, music: replay.music, subtitle: replay.subtitle, output_dir: replay.output_dir }
+          : { items, music: this.taskMusicPayload(), subtitle: this.taskSubtitlePayload() };
+        const d = await this.api("/api/tasks", { method: "POST", body });
+        if (replay) this.taskReplay = null;
+        else this.taskReset();
         if (this.packDrawerOpen) this.closePack();
         await this.taskLoadList();
         this.setTaskStatus("all");
         this.taskSelect(this.taskList.find(t => t.id === d.id) || null);
         this.bcSetReceipt("任务 " + d.id + " 已提交 · 计划 " + total + " 条", "task", "ok");
-      } catch (e) { this.showToast(this.errText(e), "err"); }
-      finally { this.taskStarting = false; }
+      } catch (e) {
+        if (e.status === 409) {
+          if (this.packDrawerOpen) this.closePack();
+          this.planApprovals = {};
+          this.refreshPlan();
+        }
+        this.showToast(this.errText(e), "err");
+      } finally { this.taskStarting = false; }
     },
     async taskLoadList(silent = false) {
       try {
@@ -4449,13 +4643,9 @@ const app = createApp({
     },
     taskMeta(t) {
       try {
-        let cfg = t.config;
-        if (typeof cfg === "string") cfg = JSON.parse(cfg || "[]");
-        if (!Array.isArray(cfg)) cfg = [];
-        const names = { fixed: "固定组", cycle: "轮换", random: "随机" };
-        const bits = cfg.map(c => names[c.swap_mode] || c.swap_mode);
-        const ratios = [...new Set(cfg.flatMap(c => c.ratios))];
-        return bits.join("/") + " · " + (ratios.join("/") || "9:16");
+        const cfg = historyValue(t.config, []);
+        return cfg.map(it => [selectionScopes[historyScope(it)], selectionModes[it.swap_mode || "fixed"]?.label,
+          (it.ratios || []).join("/")].join(" · ")).join("，");
       } catch (e) { return ""; }
     },
     taskStatus(t) {
@@ -4478,58 +4668,54 @@ const app = createApp({
     taskCounts(t) {
       const y = this.taskPlanned(t), s = (t && t.skipped) || 0, f = (t && t.failed) || 0;
       return "已生成 " + this.taskProduced(t) + " / 计划 " + y
-        + (s || f ? " · 跳过 " + s + " · 失败 " + f : "");
+        + (s || f ? " · 跳过 " + s + " · 失败 " + f : "")
+        + (t.status === "cancelled" ? " · 未处理 " + Math.max(0, y - (t.done || 0)) : "");
     },
-    taskHasFixed(t) {
+    taskCanRegroup(t) {
       try {
-        let cfg = t.config;
-        if (typeof cfg === "string") cfg = JSON.parse(cfg || "[]");
-        return Array.isArray(cfg) && cfg.some(c => c.swap_mode === "fixed");
+        return historyValue(t.config, []).some(c => c.group_scope || (c.swap_mode || "fixed") === "fixed");
       } catch (e) { return false; }
     },
-    async taskRerunGroup(t, letter) {
+    // 历史任务可能含相同框架的多个条目、各自不同的包装和比例。独立保留，不覆盖新建草稿。
+    taskRerun(t, letter = "") {
+      if (this.taskStarting) return;
       try {
-        let cfg = t.config;
-        if (typeof cfg === "string") cfg = JSON.parse(cfg || "[]");
-        const items = cfg.map(c => ({ ...c, swap_mode: "fixed", fixed_group: letter }));
-        const ok = await this.askConfirm({
-          type: "info", title: "换组再出",
-          msg: "以任务「<b>" + this.esc(t.name) + "</b>」相同配置，<b>" + letter + " 组</b>重新出一批？",
-          okText: "开始出片",
-        });
-        if (!ok) return;
-        const d = await this.api("/api/tasks", { method: "POST", body: { name: t.name + "（" + letter + "组）", items } });
-        this.showToast("任务已创建（" + d.id + "）", "ok");
-        await this.taskLoadList();
-      } catch (e) { this.showToast(this.errText(e), "err"); }
-    },
-    /* v4.50：上次关窗/断电中断的任务，重跑同一份配置（不改组、不改比例） */
-    async taskRerun(t) {
-      try {
-        let cfg = t.config;
-        if (typeof cfg === "string") cfg = JSON.parse(cfg || "[]");
+        const cfg = historyValue(t.config, []);
         if (!Array.isArray(cfg) || !cfg.length) return this.showToast("这个任务没有可复用的配置", "err");
-        const items = cfg.map(c => ({
-          framework_id: c.framework_id, count: c.count,
-          swap_mode: c.swap_mode, fixed_group: c.fixed_group,
-          ratios: (c.ratios || []).slice(), vary: c.vary || {},
-          name_tpl: c.name_tpl || "", audio_norm: !!c.audio_norm,
-          fill: c.fill || "blur", cover_mode: c.cover_mode || "first",
-          cover_sec: c.cover_sec || 0,
-          allow_mixed_ratio: c.allow_mixed_ratio !== false,
-          watermark: c.watermark || {}, cta: c.cta || {},
-        }));
-        const total = items.reduce((n, it) => n + (it.count || 0) * ((it.ratios || []).length || 1), 0);
-        const ok = await this.askConfirm({
-          type: "info", title: "重跑任务",
-          msg: "以「<b>" + this.esc(t.name) + "</b>」相同配置重新出一批（约 " + total + " 条）？",
-          okText: "开始出片",
+        const items = cfg.map(c => {
+          const legacy = !c.group_scope;
+          const it = {
+            framework_id: c.framework_id, count: c.count, ratios: [...(c.ratios || [])],
+            swap_mode: letter && legacy ? "fixed" : c.swap_mode || "fixed",
+            allow_mixed_ratio: c.allow_mixed_ratio !== false, selection_seed: c.selection_seed || newSelectionSeed(),
+            vary: c.vary || {}, name_tpl: c.name_tpl || "", audio_norm: !!c.audio_norm,
+            fill: c.fill || "blur", cover_mode: c.cover_mode || "first", cover_sec: c.cover_sec || 0,
+            watermark: c.watermark || {}, cta: c.cta || {},
+          };
+          if (legacy) it.fixed_group = letter || c.fixed_group || "a";
+          else it.group_scope = letter || c.group_scope;
+          return it;
         });
-        if (!ok) return;
-        const d = await this.api("/api/tasks", { method: "POST", body: { name: t.name + " · 重跑", items } });
-        this.showToast("已重新开始出片（任务 " + d.id + "）", "ok");
-        await this.taskLoadList();
-      } catch (e) { this.showToast(this.errText(e), "err"); }
+        this.taskReplay = {
+          items, snapshots: cfg.map(c => c.snapshot_digest), letter,
+          name: t.name + (letter ? "（" + selectionScopes[letter] + "）" : " · 重跑"),
+          music: { ...historyValue(t.music, {}) }, subtitle: historyValue(t.subtitle, {}),
+          output_dir: t.output_dir || null,
+        };
+        this.planApprovals = {};
+        this.planExpanded = {};
+        this.taskTab = "create";
+        this.requestPlan();
+      } catch (e) { this.showToast(this.errText(e, "历史配置无法读取，请检查任务日志。"), "err"); }
+    },
+    replayScope: historyScope,
+    replaySelection(it, group, mode) {
+      it.group_scope = group;
+      it.swap_mode = mode;
+    },
+    replayCancel() {
+      this.taskReplay = null;
+      this.taskTab = "q";
     },
     async taskCancel(t) {
       const ok = await this.askConfirm({

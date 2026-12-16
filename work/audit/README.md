@@ -1,9 +1,9 @@
 # work/audit · WAMX 验收脚本与回归套件
 
-> 本目录是 WAMX 的**验收 / 回归测试集**：46 个 `verify_*.py`、1 个临时实例启动器
+> 本目录是 WAMX 的**验收 / 回归测试集**：52 个 `verify_*.py`、1 个临时实例启动器
 > （`launch_c1_ui_server.py`）、3 个设计出图工具（`make_*`）、各轮交接报告（`*.md`）。
 >
-> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **30 套**；失败或**缺套件**都非 0 退出）。
+> - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **33 套**；失败或**缺套件**都非 0 退出）。
 > - 运行产物（`logs/`、`shots/`、`__pycache__/`、`work/.cache/`、`work/ui-shots/`）**不入库**；
 >   报告 `.md` 与脚本入库（`.gitignore` 对 `work/` 走白名单，见仓库根 `.gitignore`）。
 
@@ -17,7 +17,7 @@
 # 1) Python ≥ 3.11 + 依赖（ffmpeg 不随 pip 安装，见下）
 python3 -m venv .venv
 .venv/bin/pip install -e .                 # pyproject 依赖（fastapi/uvicorn/av/scenedetect/faster-whisper…）
-.venv/bin/pip install playwright pillow    # UI 套件与四角透明度检查
+.venv/bin/pip install playwright 'pillow>=10.1' numpy httpx    # UI、选片接口与音画检查
 .venv/bin/python -m playwright install chromium   # 首次装浏览器（约 150MB，装到 ~/Library/Caches/ms-playwright）
 
 # 2) ffmpeg / ffprobe（媒体相关套件必需；仓库不入库）
@@ -34,7 +34,7 @@ export QCMIX_FFMPEG_DIR=/path/to/ffmpeg-dir
 ### 1.2 跑法
 
 ```bash
-# 全量 30 套（约 16–26 分钟，M1 Pro 实测粗估）
+# 全量 33 套（约 16–26 分钟，M1 Pro 实测粗估）
 bash work/audit/run_regression_v095.sh
 
 # 单套（直接跑，脚本自己起临时实例/临时库）
@@ -59,7 +59,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 项 | 说明 |
 |---|---|
 | 退出码 | `0` = 全部通过；`非 0` = **失败套件数（含缺套件）**。缺 `.py` 会打印「缺套件 <name>」并记为失败，**不静默跳过**。 |
-| 默认套件 | 30 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
+| 默认套件 | 33 套（见 §2），顺序即执行顺序；`WAMX_SUITES` 可跑**任意已有脚本**（可带 `.py` / 路径，脚本必须存在）。 |
 | 过滤 | `WAMX_SUITES`（逗号或空格）→ 覆盖默认集；`WAMX_SKIP_SUITES` → 从选择集排除；`WAMX_TAGS`（`backend`/`ui`/`mac`，可逗号/竖线/空格多选）→ 按标签过滤。 |
 | 日志头 | 日期、`git rev-parse HEAD`（+ 工作树是否 dirty）、`uname -sm`、Python 版本、ffmpeg 首行版本、选择集。 |
 | 计时 | 每套记录 `EXIT <code> <耗时>s`；末尾打印 PASS/FAIL/缺套件与总耗时。 |
@@ -72,7 +72,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 
 ---
 
-## 2. 默认 30 套（`run_regression_v095.sh`）
+## 2. 默认 33 套（`run_regression_v095.sh`）
 
 依赖简写：`Py` = 纯 Python（临时库 + 临时端口），`PW` = Playwright（chromium），`FF` = ffmpeg/ffprobe，
 `壳` = 已构建 Tauri 壳，`.app` = `dist-mac/WAMX.app`。耗时为本机（Mac arm64）粗估，打 ⏱ 的是实测。
@@ -91,7 +91,7 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 10 | `verify_v479` | 原生透明窗口：?shell=?glass= 属性、native/brand 两态、减少透明降级、抽屉不透明 | PW | ~30s | ui |
 | 11 | `verify_v474` | 页头浮片玻璃化（薄雾 B 方案）：alpha/blur/边框/高光、主按钮例外、搜索框回归 | PW | ~40s | ui |
 | 12 | `verify_v472` | 内容纸玻璃 + 卡片悬浮：内容纸 .80、卡片柔影 hover、抽屉弹窗不透明、降级三态 | PW | ~45s | ui |
-| 13 | `verify_v463_s3_ui` | 左轨/任务第一步/C 全屏抽屉 5 分区 + 焦点键盘 + 提交 payload 不变（自起实例） | PW + FF | ~40s | ui |
+| 13 | `verify_v463_s3_ui` | 左轨/任务第一步/C 全屏抽屉 5 分区 + 焦点键盘 + 提交选片摘要与原包装字段（自起实例） | PW + FF | ~40s | ui |
 | 14 | `verify_v463_s4s5_ui` | 音乐库 S4（列表/试听/上传/四态）+ BGM S5（四范围/选曲/裁剪/音量/淡入淡出）+ 真实任务落库 | PW + FF | ⏱ 103s | ui |
 | 15 | `verify_v463_s8_ui` | 字幕 S8：原片字幕遮挡框选/预设/键盘 + 生成字幕样式预览 + 摘要同源 | PW | ~90s | ui |
 | 16 | `verify_v465` | 音乐库多选 + 标签分域迁移三分支 + UI 两库不串台 + 出片卡不动 | PW + FF | ~40s | ui |
@@ -109,14 +109,24 @@ WAMX_PY=/path/to/python bash work/audit/run_regression_v095.sh
 | 28 | `verify_p0_av` | A3 音画：混音轨 / 慢放+水印 / BGM 时长 / 落库自检 / 快路径 | Py + FF | ~40s | backend |
 | 29 | `verify_library_ui` | 素材完整显示、列表、连续审片、多选、排序、按标签检索与加入框架 | PW + FF | ~15s | ui |
 | 30 | `verify_production_ui` | 候选矩阵、实时选材检查、分组补缺及多尺寸出片一致性 | PW + FF | ~30s | ui |
+| 31 | `verify_selection_plan` | 全轮唯一、任意前缀均衡、旧配置、预检、超量、快照失效和故障注入 | Py + httpx | ~2s | backend |
+| 32 | `verify_selection_ui` | 两排设置、浅深色、换批、超量、快捷键、重跑与换组后的真实片段和完整配置 | PW + FF + 选片依赖 | ~25s | ui |
+| 33 | `verify_selection_render` | 编号视频、四模式对照、重复轮次、跨比例、字幕水印与四层配乐。逐槽解码核对画面和音轨 | FF + 选片依赖 | ~45s | backend |
 
-**注意**：壳相关套件（5/6/7）在无壳/非 macOS 上会打 `SKIP` 行并仍 EXIT 0（SKIP 不是失败）；
-macOS 真壳冒烟前若 WAMX 客户端正在运行，runner 已导出 `WAMX_SKIP_SINGLE_INSTANCE=1` 兜底，
-仍建议先退出客户端再跑壳套件。
+上述三套在导入后端前指向独立临时库和输出目录。选片依赖包括 httpx、PyAV、NumPy 和 Pillow ≥ 10.1。FFmpeg 需要 libx264、AAC、libass 和 ffprobe。字幕烧录样本使用预置识别缓存，真实模型推理由 `verify_asr` 与 `verify_sub` 单独覆盖。可指定独立目录，保留截图、逐条统计、抽帧图和去重的 36 条 MP4 压缩包。
+
+```bash
+WAMX_SELECTION_UI_DIR="$PWD/work/ui-shots/selection" \
+WAMX_SELECTION_ARTIFACTS="$PWD/work/.cache/selection-render" \
+WAMX_SUITES="verify_selection_plan verify_selection_ui verify_selection_render" \
+bash work/audit/run_regression_v095.sh
+```
+
+没有对应构建产物时，壳测试中的 SKIP 项应单独记录。没有已构建的 WAMX.app 时用 `WAMX_SKIP_SUITES=verify_mac_tauri` 排除安装包验收。壳测试通过 `WAMX_SKIP_SINGLE_INSTANCE=1` 隔离运行。
 
 ---
 
-## 3. 其他可用套件（不在默认 30 套，按需单跑或加进 `WAMX_SUITES`）
+## 3. 其他可用套件（不在默认 33 套，按需单跑或加进 `WAMX_SUITES`）
 
 | 套件 | 测什么 | 依赖 | 预计耗时 | 标签 |
 |---|---|---|---|---|
