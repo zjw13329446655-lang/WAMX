@@ -38,7 +38,9 @@ def prepare(archive: Path, target: Path, version: str, result: dict):
             for item in entries:
                 name = item.filename
                 parts = name.split("/")
-                require((name == "WAMX.exe" or (len(parts) > 1 and parts[0] in ("web", "server")))
+                # Windows 的 ZipInfo 会把反斜杠改成正斜杠，两端都要核对原始条目名。
+                require(item.orig_filename == name
+                        and (name == "WAMX.exe" or (len(parts) > 1 and parts[0] in ("web", "server")))
                         and all(p not in ("", ".", "..") and p.rstrip(" .") == p
                                 and not PureWindowsPath(p).is_reserved() for p in parts)
                         and not any(c in name for c in '\\:*?"<>|')

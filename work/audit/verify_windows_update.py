@@ -48,7 +48,14 @@ class PrepareTests(unittest.TestCase):
             for entry in windows_update.REQUIRED:
                 z.writestr(entry, json.dumps(self.meta) if entry.endswith(".json") else "program")
             if extra:
-                z.writestr(extra, "unexpected")
+                # Windows 的 writestr(str, ...) 会在测试读取前就把反斜杠规范化。
+                # 直接保留待测的原始条目名，保证两端生成相同的样本。
+                item = zipfile.ZipInfo(extra)
+                item.filename = extra
+                z.writestr(item, "unexpected")
+        if extra:
+            with zipfile.ZipFile(self.archive) as z:
+                self.assertEqual(z.infolist()[-1].orig_filename, extra)
         return selection(self.archive)
 
     def test_unicode_stage(self):
