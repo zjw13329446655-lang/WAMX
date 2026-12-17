@@ -64,7 +64,12 @@ window.__WAMX_TAURI_CALLS__ = [];
 window.__WAMX_APPLY_ARGS__ = [];
 window.__TAURI__ = { core: { invoke: function (cmd, args) {
   window.__WAMX_TAURI_CALLS__.push({cmd: cmd, args: args || null});
-  if (cmd === 'apply_update' && args) window.__WAMX_APPLY_ARGS__.push(args);
+  if (cmd === 'apply_update' && args) {
+    window.__WAMX_APPLY_ARGS__.push(args);
+    if (window.__WAMX_HOLD_HELPER__) {
+      return new Promise((resolve, reject) => {window.__failHelper = () => reject('助手未就绪');});
+    }
+  }
   return Promise.resolve("ok");
 } } };
 """
@@ -351,6 +356,20 @@ def main() -> None:
             check("A 场景无 console 错误", not page._wamx_errors, str(page._wamx_errors)[:160])
             page.close()
 
+            # 达到 100% 仍必须等待助手确认，助手失败时允许下载完整安装包。
+            page = open_page(ctx, payload_self())
+            page.wait_for_selector(".update-gate", timeout=8000)
+            page.evaluate("window.__WAMX_HOLD_HELPER__ = true")
+            page.locator(".update-download").click()
+            page.wait_for_function("typeof window.__failHelper === 'function'", timeout=10000)
+            page.wait_for_timeout(1200)
+            check("助手尚未就绪，主程序不退出", not any(c["cmd"] == "quit_app" for c in calls(page)))
+            page.evaluate("window.__failHelper()")
+            page.wait_for_timeout(1200)
+            check("助手失败，保留窗口和错误说明", "助手未就绪" in page.locator(".update-card").inner_text()
+                  and not any(c["cmd"] == "quit_app" for c in calls(page)))
+            page.close()
+
             # ── B 强制 + 不支持自更新（macOS/probe）：原生弹窗回退 ──
             print("[B] 强制 + 不支持自更新：去下载（原生弹窗）")
             page = open_page(ctx, payload_self(can_self_update=False))
@@ -480,9 +499,11 @@ def main() -> None:
     js = (ROOT / "web" / "static" / "app.js").read_text(encoding="utf-8")
     check("壳命令 apply_update 存在", "fn apply_update(" in main_src)
     check("apply_update 校验更新包路径在 updates 目录", "更新包路径不合法" in main_src)
-    check("helper 脚本：等退出", "Get-Process -Name 'WAMX'" in main_src)
-    check("helper 脚本：解压+校验目录", "Expand-Archive" in main_src and "更新包缺少 server/" in main_src)
-    check("helper 脚本：失败回滚 + 重启", "替换失败，回滚" in main_src and "Start-Process" in main_src)
+    native = (root / "src/windows_update.rs").read_text(encoding="utf-8")
+    check("Windows 不再生成 PowerShell 文件", "powershell" not in main_src.lower() and ".ps1" not in native)
+    check("助手等待指定进程和明确确认", "WaitForSingleObject" in native and '"COMMIT"' in native)
+    check("助手独立预检、回滚和启动确认", "--prepare-windows-update" in native
+          and "swap_and_start" in native and "confirm_startup" in native)
     check("build.rs 声明 apply_update", "apply_update" in build_rs)
     check("capabilities 放行 allow-apply-update", "allow-apply-update" in caps)
     check("后端：下载器（进度/校验/取消）", "def start_download(" in update_py and "sha256 校验失败" in update_py)

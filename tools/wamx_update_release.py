@@ -35,7 +35,7 @@ manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 
     客户端（backend/qcmix/update.py）按自身平台挑 installer；旧 manifest 没有 platform 时
     只兼容 Windows（Mac 客户端不会去打开 .exe）。产物识别规则：
       *setup*.exe → installer / windows-x86_64 ｜ *.dmg → installer / macos-aarch64
-      wamx-program-<ver>.zip → program / windows-x86_64（二期自动替换用）
+      wamx-program-<ver>.zip → program-v2 / windows-x86_64（原生助手）
       WAMX-<ver>-arm64.zip → package / macos-aarch64（dmg 之外的备用分发）
 
 签名用 minisign（Ed25519，「Ed」）：
@@ -99,7 +99,8 @@ def classify_artifact(name: str) -> tuple[str, str] | None:
     if low.startswith("wamx-program-") and low.endswith("-arm64.zip"):
         return "program", PLATFORM_MACOS
     if low.endswith(".zip") and "program" in low:
-        return "program", PLATFORM_WINDOWS
+        # 0.9.9 及以前仅识别 program，必须让这些版本打开完整安装包。
+        return "program-v2", PLATFORM_WINDOWS
     if low.endswith(".dmg"):
         return "installer", PLATFORM_MACOS
     if low.endswith(".zip") and ("arm64" in low or "aarch64" in low) and low.startswith("wamx"):
@@ -232,7 +233,7 @@ def cmd_build(args) -> int:
         print(f"⚠️ 单平台发布：缺少 {', '.join(missing)} 的安装包（--allow-missing-platform 已放行）")
     # v0.9.5 追加：应用内自更新需要 program 包；缺失时客户端会退回「打开下载页」
     has_win_installer = any(f["kind"] == "installer" and f.get("platform") == PLATFORM_WINDOWS for f in files)
-    has_program = any(f["kind"] == "program" and f.get("platform") == PLATFORM_WINDOWS for f in files)
+    has_program = any(f["kind"] == "program-v2" and f.get("platform") == PLATFORM_WINDOWS for f in files)
     if has_win_installer and not has_program:
         print("⚠️ 没有 wamx-program-<ver>.zip：Windows 客户端将无法应用内自更新（只能打开下载页）。")
         print("   程序包用 kit 的 tools\\make_program_zip.ps1 从 out\\portable 生成后放进产物目录。")

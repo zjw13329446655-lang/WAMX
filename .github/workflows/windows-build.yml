@@ -61,7 +61,7 @@ jobs:
         run: |
           $env:QCMIX_FFMPEG_DIR = Join-Path $PWD 'tools/ffmpeg/win-amd64'
           $env:PATH = "$env:QCMIX_FFMPEG_DIR;$env:PATH"
-          foreach ($suite in 'verify_update_core','verify_build_info','verify_p0_import','verify_p0_av','verify_release_pipeline') {
+          foreach ($suite in 'verify_update_core','verify_build_info','verify_p0_import','verify_p0_av','verify_release_pipeline','verify_windows_update') {
             ./.venv/Scripts/python.exe "work/audit/$suite.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
@@ -89,12 +89,14 @@ jobs:
           git status --short
           git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
-      - name: 在临时目录试装并核对程序和模型
-        timeout-minutes: 10
+      - name: 在 0.9.7 目录覆盖安装，验证模型、原生更新、重启及数据保留
+        timeout-minutes: 20
         run: |
           $out = "dist-release/$env:GITHUB_SHA/windows"
           $setup = Get-ChildItem $out -Filter '*-setup.exe' | Select-Object -First 1
           $dest = Join-Path $env:RUNNER_TEMP 'wamx-install-check'
+          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --seed $dest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
           if ($proc.ExitCode -ne 0) { throw "安装器返回 $($proc.ExitCode)" }
           if (!(Test-Path "$dest/WAMX.exe")) {
@@ -106,6 +108,9 @@ jobs:
           if ((Get-FileHash "$dest/server/BUILD-INFO.json").Hash -ne (Get-FileHash "$out/BUILD-INFO.json").Hash) { throw "安装版本不一致" }
           $env:PYTHONPATH = Join-Path $PWD 'tools'
           ./.venv/Scripts/python.exe -c "from pathlib import Path; import sys; from release_model import ensure_model, MODEL; ensure_model(Path(sys.argv[1]) / 'models' / MODEL)" $dest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $program = Get-ChildItem $out -Filter 'wamx-program-*.zip' | Select-Object -First 1
+          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --packaged $dest $program.FullName
       - name: 保存安装包及程序包一天
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

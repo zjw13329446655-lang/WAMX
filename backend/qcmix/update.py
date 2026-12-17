@@ -1,7 +1,7 @@
 """双端更新检查和程序包下载。
 
 使用客户端内置公钥验证 stable 清单，按系统选择安装包与程序包。
-程序包下载时校验长度和 SHA-256。安装时 Windows 通过 PowerShell 助手替换程序，
+程序包下载时校验长度和 SHA-256。安装时 Windows 通过独立的原生助手替换程序，
 Apple Silicon Mac 通过已安装的服务再次验签、迁移离线模型并交换应用。
 缺少适配的程序包时仍可使用完整安装包。应用保留任务保护和强制更新提示。
 """
@@ -257,11 +257,15 @@ def _pick_installer(files: list, plat: str | None = None) -> dict | None:
 
 
 def _program_entry(files: list, plat: str | None = None) -> dict | None:
-    """按平台挑程序包。无平台的早期格式只供 Windows 使用。"""
+    """program-v2 需要 Windows 原生助手。旧客户端忽略它，自动回退到完整安装包。"""
     plat = plat or client_platform()
     legacy = None
     for item in files:
-        if not isinstance(item, dict) or str(item.get("kind", "")) != "program":
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") == "program-v2" and item.get("platform") == plat == PLATFORM_WINDOWS:
+            return item
+        if item.get("kind") != "program":
             continue
         item_platform = str(item.get("platform") or "").strip()
         if item_platform:
@@ -416,7 +420,7 @@ def version_info() -> dict:
 # ── 应用内自更新下载器（2026-12-14，方案 A：程序 zip 增量替换）─────────────
 # 流程：页面 -> POST /api/update/download -> 本模块后台下载并校验 sha256
 #      -> 页面轮询 GET /api/update/download/status -> ready 后调壳 apply_update
-#      -> PowerShell helper 等应用退出 -> 替换 WAMX.exe/server/web -> 重启。
+#      -> 独立验签、解压、确认助手就绪 -> 等应用退出 -> 替换 WAMX.exe/server/web -> 重启。
 UPDATES_DIR = "updates"
 PROGRAM_CHUNK = 256 * 1024
 DOWNLOAD_TIMEOUT = 30.0

@@ -158,7 +158,7 @@ def test_release_tool(tmp: Path) -> dict:
     entries = {(f["kind"], f.get("platform", "")): f for f in manifest["files"]}
     check("files 识别 4 类产物（installer×2 平台 + program + package）",
           set(entries) == {("installer", "windows-x86_64"), ("installer", "macos-aarch64"),
-                           ("program", "windows-x86_64"), ("package", "macos-aarch64")},
+                           ("program-v2", "windows-x86_64"), ("package", "macos-aarch64")},
           str(sorted(entries)))
     check("每条 files 都带 platform（单 manifest 多平台）",
           all(f.get("platform") for f in manifest["files"]),

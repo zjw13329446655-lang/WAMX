@@ -92,6 +92,19 @@ class ReleaseTests(unittest.TestCase):
                         mac_update.check_download(self.base / p / archive, flow.VERSION,
                                                   dict(result, program_sha256="0" * 64))
 
+    def test_windows_legacy_fallback(self):
+        windows = [x for x in self.doc["files"] if x["platform"] == update.PLATFORM_WINDOWS]
+        self.assertEqual({x["kind"] for x in windows}, {"installer", "program-v2"})
+        # 旧客户端只认识 program。模拟忽略新条目，确认回退链接仍然有效。
+        old = dict(self.doc, files=[i for i in self.doc["files"] if i["kind"] != "program-v2"])
+        with patch.object(update, "__version__", "0.9.9"), patch.object(
+                update, "client_platform", return_value=update.PLATFORM_WINDOWS):
+            result = update._build_result(old)
+            self.assertEqual(result["status"], "update_available")
+            self.assertTrue(result["download_url"].endswith(flow.FILES[flow.WIN][0]))
+            self.assertFalse(result["can_self_update"])
+            self.assertFalse(result["program_url"])
+
     def test_promotion(self):
         store = Store(self.old)
         flow.promote(self.candidate, store, self.public)

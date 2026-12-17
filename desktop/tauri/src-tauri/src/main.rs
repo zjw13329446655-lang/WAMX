@@ -37,6 +37,8 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, 
 mod licensing;
 // v0.9.5 启动失败诊断（错误页 / 日志尾部 / error-report.json）
 mod diagnostics;
+#[cfg(any(windows, test))]
+mod windows_update;
 
 const DEFAULT_PORT: u16 = 8765;
 // v4.82 满窗形态：窗口 = 卡片，尺寸直接等于内容尺寸（不再为留缝放大）。
@@ -750,100 +752,11 @@ fn open_logs_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// v0.9.5 追加：错误页「关闭应用」——frameless 窗口没有系统关闭按钮，给一个明确出口。
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
-    shell_log(&app, "用户点击错误页「关闭应用」");
+    shell_log(&app, "收到关闭应用请求");
     app.exit(0);
 }
 
-/// v0.9.5 追加（应用内自更新）：PowerShell 单引号字符串转义。
-fn ps_quote_path(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "''"))
-}
-
-/// v0.9.5 追加（应用内自更新）：生成「等退出 → 解压 → 备份替换 → 重启」的 PowerShell helper。
-///
-/// 为什么用 helper：应用自己不能替换正在运行的 WAMX.exe/server/web；
-/// helper 由壳启动（不在 sidecar 的 Job Object 里，应用退出后仍存活），
-/// 等 WAMX.exe 退出后做替换，失败则回滚并重启旧版本。
-#[allow(dead_code)]
-fn build_update_helper_script(install_dir: &Path, zip: &Path, version: &str, updates_dir: &Path) -> String {
-    let install = ps_quote_path(install_dir);
-    let zip_q = ps_quote_path(zip);
-    let updates = ps_quote_path(updates_dir);
-    format!(
-        r#"$ErrorActionPreference = 'Stop'
-$install = {install}
-$zip = {zip_q}
-$updates = {updates}
-$version = '{version}'
-$log = Join-Path $updates 'update.log'
-function Log($m) {{
-  $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-  try {{ Add-Content -LiteralPath $log -Value "$ts $m" -Encoding UTF8 }} catch {{ }}
-}}
-try {{
-  Log "开始更新到 v$version（zip=$zip）"
-  # 1) 等应用退出（最多 60 秒）：文件被占用时无法替换
-  for ($i = 0; $i -lt 120; $i++) {{
-    $p = Get-Process -Name 'WAMX' -ErrorAction SilentlyContinue
-    if (-not $p) {{ break }}
-    Start-Sleep -Milliseconds 500
-  }}
-  Log "应用已退出"
-  # 2) 解压到 staging 并校验目录结构
-  $staging = Join-Path $updates "staging-$version"
-  if (Test-Path -LiteralPath $staging) {{ Remove-Item -LiteralPath $staging -Recurse -Force }}
-  Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force
-  if (-not (Test-Path -LiteralPath (Join-Path $staging 'WAMX.exe'))) {{ throw '更新包缺少 WAMX.exe' }}
-  if (-not (Test-Path -LiteralPath (Join-Path $staging 'server'))) {{ throw '更新包缺少 server/' }}
-  if (-not (Test-Path -LiteralPath (Join-Path $staging 'web'))) {{ throw '更新包缺少 web/' }}
-  Log "解压校验完成"
-  # 3) 备份旧程序（server/web 目录 + WAMX.exe）
-  $backup = Join-Path $updates 'backup'
-  if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Recurse -Force }}
-  New-Item -ItemType Directory -Path $backup | Out-Null
-  foreach ($name in @('server', 'web')) {{
-    $cur = Join-Path $install $name
-    if (Test-Path -LiteralPath $cur) {{ Move-Item -LiteralPath $cur -Destination (Join-Path $backup $name) }}
-  }}
-  $exe = Join-Path $install 'WAMX.exe'
-  if (Test-Path -LiteralPath $exe) {{ Copy-Item -LiteralPath $exe -Destination (Join-Path $backup 'WAMX.exe') }}
-  # 4) 替换（失败回滚）
-  try {{
-    foreach ($name in @('server', 'web')) {{
-      $src = Join-Path $staging $name
-      if (Test-Path -LiteralPath $src) {{ Move-Item -LiteralPath $src -Destination (Join-Path $install $name) }}
-    }}
-    Copy-Item -LiteralPath (Join-Path $staging 'WAMX.exe') -Destination $exe -Force
-    Log "替换完成"
-  }} catch {{
-    Log "替换失败，回滚：$_"
-    foreach ($name in @('server', 'web')) {{
-      $cur = Join-Path $install $name
-      if (Test-Path -LiteralPath $cur) {{ Remove-Item -LiteralPath $cur -Recurse -Force }}
-      $bak = Join-Path $backup $name
-      if (Test-Path -LiteralPath $bak) {{ Move-Item -LiteralPath $bak -Destination $cur }}
-    }}
-    if (Test-Path -LiteralPath (Join-Path $backup 'WAMX.exe')) {{
-      Copy-Item -LiteralPath (Join-Path $backup 'WAMX.exe') -Destination $exe -Force
-    }}
-    Start-Process -FilePath $exe
-    throw
-  }}
-  # 5) 清理并重启
-  Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
-  Log "更新完成，重新启动应用"
-  Start-Process -FilePath $exe
-}} catch {{
-  Log "更新失败：$_"
-  try {{ if (Test-Path -LiteralPath (Join-Path $install 'WAMX.exe')) {{ Start-Process -FilePath (Join-Path $install 'WAMX.exe') }} }} catch {{ }}
-  exit 1
-}}
-"#
-    )
-}
-
-/// v0.9.5 追加（应用内自更新）：下载完成后调壳应用更新（Windows：启动 PowerShell helper）。
+/// 在更新助手准备完成后返回，页面此时才允许退出。
 /// 校验：zip 必须位于 `<数据根>/updates/` 下、扩展名 zip、版本号只含数字与点。
 #[tauri::command]
 async fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) -> Result<(), String> {
@@ -867,41 +780,21 @@ async fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) 
 
     #[cfg(windows)]
     {
-        let install_dir = std::env::current_exe()
-            .map_err(|e| format!("无法定位应用目录：{e}"))?
-            .parent()
-            .map(|p| p.to_path_buf())
-            .ok_or_else(|| "无法定位应用目录".to_string())?;
-        let script_path = updates_dir.join(format!("wamx-update-{version}.ps1"));
-        let script = build_update_helper_script(&install_dir, &zip_canon, &version, &updates_dir);
-        fs::write(&script_path, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
-        let mut cmd = Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-        ])
-        .arg(&script_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        let expected = updates_dir.join(format!("wamx-program-{version}.zip"));
+        if zip_canon.parent() != Some(updates_canon.as_path())
+            || fs::canonicalize(&expected).ok().as_ref() != Some(&zip_canon)
         {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
+            return Err("程序包位置与目标版本不符".into());
         }
-        cmd.spawn().map_err(|e| format!("启动更新程序失败：{e}"))?;
-        shell_log(
-            &app,
-            &format!(
-                "应用内更新：已启动更新 helper（v{version}，脚本 {}）",
-                script_path.display()
-            ),
-        );
-        Ok(())
+        shell_log(&app, &format!("正在准备 Windows 更新 v{version}"));
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            windows_update::apply(data_root, expected, version)
+        }).await.map_err(|e| e.to_string())?;
+        match &result {
+            Ok(()) => shell_log(&app, "Windows 更新助手已就绪"),
+            Err(reason) => shell_log(&app, &format!("更新助手未就绪，保留当前窗口 {reason}")),
+        }
+        result
     }
     #[cfg(target_os = "macos")]
     {
@@ -947,6 +840,15 @@ async fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) 
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--finish-windows-update")) {
+        // 独立更新进程不创建窗口，也不注册主程序的单实例锁。
+        if let Err(e) = windows_update::finish() {
+            eprintln!("Windows 更新助手失败 {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut builder = tauri::Builder::default();
     if !skip_single_instance() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -1346,6 +1248,8 @@ fn launch(ctx: Launch) {
             }
         }
         if wait_page_loaded(Duration::from_secs(8)) {
+            #[cfg(windows)]
+            windows_update::confirm_startup();
             log_shell(&ctx.data_root, &format!("页面导航完成：{url}"));
             if close_probe_enabled() {
                 // 自测：像用户点关闭一样触发关窗，走完整退出链路（验收退出耗时用）
