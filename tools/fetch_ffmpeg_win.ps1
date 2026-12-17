@@ -28,10 +28,11 @@ foreach ($src in $sources) {
     $zip = Join-Path $env:TEMP ("wamx-ffmpeg-" + [Guid]::NewGuid().ToString("N") + ".zip")
     try {
         if ($curl) {
-            & curl.exe -L --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 3600 -o $zip $src
+            # 首选镜像限流时可能要求等待 600 秒，交给下一个源处理。
+            & curl.exe --fail --location --connect-timeout 20 --max-time 240 --speed-limit 4096 --speed-time 45 -o $zip $src
             if ($LASTEXITCODE -ne 0) { throw "curl 退出码 $LASTEXITCODE（网络中断或被拦）" }
         } else {
-            Invoke-WebRequest -Uri $src -OutFile $zip -UseBasicParsing
+            Invoke-WebRequest -Uri $src -OutFile $zip -UseBasicParsing -TimeoutSec 240
         }
 
         $len = (Get-Item $zip).Length
