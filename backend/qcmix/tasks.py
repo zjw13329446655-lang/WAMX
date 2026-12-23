@@ -9,12 +9,12 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
 import queue
 import random
-import shutil
 import sqlite3
 import stat
 import sys
@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import asr, db, naming, selection, utils
+from . import asr, db, edit_record, media_paths, naming, selection, utils
 from .selection import seg_trim as _seg_trim
 
 OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.DATA_ROOT / "output")))
@@ -132,7 +132,7 @@ def _item_options(item: dict) -> dict:
         cover_sec = 0.0
     tpl = item.get("name_tpl")
     return {
-        "name_tpl": tpl.strip() if isinstance(tpl, str) and tpl.strip() else naming.DEFAULT_TPL,
+        "name_tpl": tpl if isinstance(tpl, str) and tpl.strip() else naming.DEFAULT_TPL,
         "audio_norm": bool(item.get("audio_norm")),
         "fill": fill,
         "cover_mode": cover_mode,
@@ -192,18 +192,26 @@ def _fast_copy_concat(segs: list[dict], out_path: Path) -> bool:
             trimmed = True
             lines.append(f"inpoint {ti:.3f}")
             lines.append(f"outpoint {to:.3f}")
-    list_file = out_path.with_suffix(".txt")
-    list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    cmd = [
-        utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
-        "-f", "concat", "-safe", "0", "-i", str(list_file),
-        "-c", "copy", "-map_metadata", "-1", "-avoid_negative_ts", "make_zero",
-        str(out_path),
-    ]
+    # 同名 .txt 可能是已有文档。只操作本次独占创建的清单，Windows 上先关闭再交给 FFmpeg。
+    manifest = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=out_path.parent, prefix=".wamx-concat-", suffix=".txt", delete=False,
+    )
     try:
-        utils.run(cmd)
+        with manifest:
+            manifest.write("\n".join(lines) + "\n")
+        utils.run([
+            utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", manifest.name,
+            "-c", "copy", "-map_metadata", "-1", "-avoid_negative_ts", "make_zero",
+            str(out_path),
+        ])
     except RuntimeError:
         return False  # 混合编码等场景，回退重编码
+    finally:
+        try:
+            Path(manifest.name).unlink(missing_ok=True)
+        except OSError:
+            pass
     # P0-A3 落盘自检：有音轨的素材拼出来不能没音轨；时长要能对上（流拷贝不重编码）
     try:
         info = utils.probe(out_path)
@@ -346,7 +354,7 @@ def _resolve_watermark(conn, spec) -> tuple[dict | None, str]:
         opacity = int(spec.get("opacity") or 80)
     except (TypeError, ValueError):
         position, scale, opacity = 5, 15, 80
-    return {"path": p, "position": position, "scale": scale,
+    return {"asset_id": row["id"], "path": p, "position": position, "scale": scale,
             "opacity": opacity, "name": row["name"]}, ""
 
 
@@ -367,7 +375,7 @@ def _resolve_cta(conn, spec) -> tuple[dict | None, str]:
     except (TypeError, ValueError):
         seconds = 3.0
     seconds = min(10.0, max(1.0, seconds))
-    return {"path": p, "seconds": seconds, "name": row["name"]}, ""
+    return {"asset_id": row["id"], "path": p, "seconds": seconds, "name": row["name"]}, ""
 
 
 def _wm_xy(position: int, W: int, H: int, ww: int, wh: int) -> tuple[int, int]:
@@ -441,18 +449,19 @@ def _music_pick_id(cfg: dict) -> int | None:
     return pool[0]
 
 
-def _music_track(conn: sqlite3.Connection, track_id: int) -> tuple[str, Path | None]:
+def _music_track(conn: sqlite3.Connection, track_id: int) -> tuple[str, Path | None, float]:
     """曲目 id → (显示名, 本地文件)；记录被删/文件缺失都返回 None 路径（渲染降级跳过）。"""
-    row = conn.execute("SELECT name, path FROM music WHERE id = ?", (track_id,)).fetchone()
+    row = conn.execute("SELECT name, path, duration FROM music WHERE id = ?", (track_id,)).fetchone()
     if row is None:
-        return "", None
+        return "", None, 0.0
     path = db.LIBRARY_ROOT / row["path"]
-    return row["name"], (path if path.is_file() else None)
+    return row["name"], (path if path.is_file() else None), row["duration"] or 0.0
 
 
 def _precut_music(path: Path, trim_in: float, trim_out: float, out_dir: Path) -> Path:
     """把 BGM 预裁成临时 wav（-ss/-to 精确到 0.01s，统一 48k 立体声），渲染后清理。"""
-    tmp = out_dir / f".bgm-{uuid.uuid4().hex[:12]}.wav"
+    with tempfile.NamedTemporaryFile(dir=out_dir, prefix=".bgm-", suffix=".wav", delete=False) as f:
+        tmp = Path(f.name)
     try:
         utils.run([
             utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
@@ -474,10 +483,12 @@ def _bgm_level(cfg: dict, conn: sqlite3.Connection, out_dir: Path,
     track_id = _music_pick_id(cfg)
     if track_id is None:
         return None
-    name, path = _music_track(conn, track_id)
+    name, path, duration = _music_track(conn, track_id)
     if path is None:
         notes.append(f"音乐文件缺失，已跳过（{name or '曲目 ' + str(track_id)}）")
         return None
+    # 记录真实曲目，只有成功生成预裁 WAV 才采用裁剪范围。
+    track = dict(track_id=track_id, duration=duration, **edit_record.identity(path))
     if cfg.get("trim_in") is not None and cfg.get("trim_out") is not None:
         try:
             path = _precut_music(path, cfg["trim_in"], cfg["trim_out"], out_dir)
@@ -485,8 +496,10 @@ def _bgm_level(cfg: dict, conn: sqlite3.Connection, out_dir: Path,
             notes.append(f"音乐裁剪失败，已改用整首（{name}）：{e}")
         else:
             temps.append(path)
+            track.update(trim_in=cfg["trim_in"], trim_out=cfg["trim_out"])
     return {
         "path": path,
+        "track": track,
         "name": name,
         "volume": float(cfg.get("volume") if cfg.get("volume") is not None else 0.12),
         "loop": bool(cfg.get("loop", True)),
@@ -529,6 +542,7 @@ def _prepare_music(conn: sqlite3.Connection, music: dict, *, framework_id: int,
         parts.append(f"片段 BGM：{name}（片段）")
     bgm = {
         "name": main["name"] if main else "",
+        "track": main["track"] if main else None,
         "source": source,
         "path": main["path"] if main else None,
         "volume": main["volume"] if main else 0.12,
@@ -678,7 +692,7 @@ def _subtitle_font() -> str:
     return "Noto Sans CJK SC"
 
 
-def _subtitle_force_style(style: dict) -> str:
+def _subtitle_force_style(style: dict, effective: dict | None = None) -> str:
     """字幕样式串（force_style）：字体 / 字号 / 底部或中下位置 / 描边 / 背景条。"""
     size = style.get("size") if style.get("size") in SUBTITLE_FONT_RATIO else "m"
     pos = style.get("pos") if style.get("pos") in SUBTITLE_MARGIN_V else "bottom"
@@ -686,23 +700,29 @@ def _subtitle_force_style(style: dict) -> str:
     border = 3 if style.get("bg") == "semi" else 1   # 3 = 不透明底条（BackColour 半透明黑）
     margin_v = _even(SUBTITLE_MARGIN_V[pos] * 288.0)
     font_size = _even(SUBTITLE_FONT_RATIO[size] * SUBTITLE_FONT_UNIT)
+    family = _subtitle_font()
+    if effective is not None:
+        effective.update(font=family, font_size=font_size, margin_v=margin_v, play_res_y=288,
+                         outline=stroke, shadow=1, border_style=border)
     return (
-        f"FontName={_subtitle_font()},FontSize={font_size},"
+        f"FontName={family},FontSize={font_size},"
         f"PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,"
         f"BorderStyle={border},Outline={stroke},Shadow=1,"
         f"Alignment=2,MarginV={margin_v}"
     )
 
 
-def _subtitle_filter(srt: Path, style: dict, w: int, h: int) -> str:
+def _subtitle_filter(srt: Path, style: dict, w: int, h: int, effective: dict | None = None) -> str:
     """subtitles 滤镜：路径转义照 ``subtitles.burn``（Windows 盘符的冒号要转义）。
 
     ``original_size`` 必须带（规划 §3.3）：libass 用它换算字号/边距，缺了在竖屏
     输出上字幕会被放大到离谱。
     """
-    path = str(srt).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-    return (f"subtitles={path}:original_size={w}x{h}:"
-            f"force_style='{_subtitle_force_style(style)}'")
+    # 先转义 subtitles 的选项分隔符，再在滤镜图层引用完整路径，保护逗号、分号和方括号。
+    path = srt.as_posix().replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    path = path.replace("'", "'\\''")
+    return (f"subtitles='{path}':original_size={w}x{h}:"
+            f"force_style='{_subtitle_force_style(style, effective)}'")
 
 
 # SRT 硬换行：libass 对没有空格的中文不会自动折行（WrapStyle 0–3 实测都不折），
@@ -765,6 +785,17 @@ def _wrap_cues(cues: list[dict], w: int, h: int, style: dict) -> list[dict]:
     ]
 
 
+def _blur_filter(width: int, height: int, radius: int) -> str:
+    """boxblur 的半径必须小于各平面短边的一半，按实际裁切后的尺寸限制。"""
+    short = min(width, height)
+    if short < 8:
+        # 极窄选区的色度面连半径 1 都放不下。改用高斯模糊，避免半径归零导致遮挡失效。
+        return f"gblur=sigma={radius}:steps=2"
+    luma = min(radius, short // 2 - 1)
+    # 色度采样取决于输入格式，用滤镜自身的色度尺寸计算，保留原有亮度模糊强度。
+    return f"boxblur={luma}:2:'min({luma},max(0,min(cw,ch)/2-1))':2"
+
+
 def _occlusion_chains(i: int, head: str, vpre: str, block: dict, iw: int, ih: int,
                       chains: list[str]) -> tuple[str, tuple[int, int]]:
     """S6 原片字幕遮挡：在输入段 trim 之后、scale/填充之前盖住选区。
@@ -806,7 +837,7 @@ def _occlusion_chains(i: int, head: str, vpre: str, block: dict, iw: int, ih: in
                  min(SUBTITLE_BLUR_MAX,
                      int(round(min(iw, ih) * SUBTITLE_BLUR_SHORT_RATIO)) // 2 * 2))
     chains.append(f"{pre}split=2[oc{i}a][oc{i}b]")
-    chains.append(f"[oc{i}b]crop={cw}:{ch}:{cx}:{cy},boxblur={radius}:2[oc{i}blur]")
+    chains.append(f"[oc{i}b]crop={cw}:{ch}:{cx}:{cy},{_blur_filter(cw, ch, radius)}[oc{i}blur]")
     chains.append(f"[oc{i}a][oc{i}blur]overlay={cx}:{cy}[oc{i}]")
     return f"[oc{i}]", (iw, ih)
 
@@ -828,7 +859,7 @@ def _candidate_pool(slot: dict, ratio: str | None = None) -> list[dict]:
     for c in slot.get("candidates") or []:
         if c.get("letter") not in ("a", "b", "c"):
             continue
-        if c.get("media_status") == "missing":
+        if c.get("media_status", "ok") != "ok":
             continue
         if ratio is not None and c.get("ratio") != ratio:
             continue
@@ -924,7 +955,8 @@ def _output_subtitle_segments(segs: list[dict], intro_dur: float, outro_dur: flo
 _task_queue: "queue.Queue[int]" = queue.Queue()
 
 
-def _build_vary(vary: dict, seed: int, w: int, h: int) -> tuple[str, str, float]:
+def _build_vary(vary: dict, seed: int, w: int, h: int, *,
+                edit: dict | None = None) -> tuple[str, str, float]:
     """M3 差异化包装：按变体种子生成确定性的滤镜链（视频/音频）和真实变速倍率。
 
     返回 ``(vf_chain, af_chain, speed)``。``speed`` 语义与 ``asr.build_output_cues``
@@ -946,25 +978,30 @@ def _build_vary(vary: dict, seed: int, w: int, h: int) -> tuple[str, str, float]
             af.append(f"aresample=async=1:first_pts=0,atempo={f}")
     # v4.76：mirror 支持 "half"（随机约半数，旧值 True 兼容）/"all"（全部镜像）
     mirror = vary.get("mirror")
-    if mirror == "all":
+    mirrored = mirror == "all" or bool(mirror and rng.random() < 0.5)
+    if mirrored:
         vf.append("hflip")
-    elif mirror and rng.random() < 0.5:
-        vf.append("hflip")
+    zoom = zoom_y = 1.0
     lv = _vary_level(vary.get("zoom"))
     if lv:
         factor = ZOOM_LEVELS[lv]
         cw = int(w * factor) // 2 * 2
         ch = int(h * factor) // 2 * 2
         if cw >= 16 and ch >= 16:
+            zoom, zoom_y = w / cw, h / ch
             vf.append(f"crop={cw}:{ch}:(iw-{cw})/2:(ih-{ch})/2,scale={w}:{h}")
+    color = None
     lv = _vary_level(vary.get("color"))
     if lv:
         lo, hi, hue_max = COLOR_LEVELS[lv]
         sat = round(rng.uniform(lo, hi), 3)
         hue = rng.choice(range(-hue_max, hue_max + 1))
+        color = dict(saturation=sat, hue=hue)
         vf.append(f"eq=saturation={sat}")
         if hue:
             vf.append(f"hue=h={hue}")
+    if edit is not None:
+        edit.update(mirror=mirrored, zoom=zoom, zoom_y=zoom_y, color=color)
     return ",".join(vf), ",".join(af), speed
 
 
@@ -973,7 +1010,7 @@ def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
     if not mid:
         return None
     row = conn.execute("SELECT abs_path, status FROM media WHERE id = ?", (mid,)).fetchone()
-    if row and row["status"] != "missing" and file_state(Path(row["abs_path"])) is not None:
+    if row and media_paths.readable(conn, mid, Path(row["abs_path"]), row["status"]):
         return Path(row["abs_path"])
     return None
 
@@ -1047,10 +1084,11 @@ def _load_framework(conn: sqlite3.Connection, fid: int) -> dict:
         "SELECT * FROM slots WHERE framework_id = ? ORDER BY position, id", (fid,)
     ).fetchall():
         cands = []
+        # kind 只用于素材筛选。整理分类不改变已入槽的内容，也不参与排队校验。
         for c in conn.execute(
             "SELECT c.id, c.position, c.letter, c.media_id, c.trim_in, c.trim_out, m.abs_path, m.duration, "
             "m.ratio, m.has_audio, "
-            "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name, m.kind AS media_kind "
+            "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name "
             "FROM candidates c JOIN media m ON m.id = c.media_id "
             "WHERE c.slot_id = ? ORDER BY c.position, c.id",
             (s["id"],),
@@ -1076,10 +1114,71 @@ def _selection_plan(conn: sqlite3.Connection, items: list[dict]) -> selection.Pl
             for c in slot["candidates"]:
                 mid = c["media_id"]
                 if mid not in states:
-                    states[mid] = (file_state(Path(c["abs_path"]))
-                                   if c["media_status"] != "missing" else None)
+                    path = Path(c["abs_path"])
+                    states[mid] = (file_state(path)
+                                   if media_paths.readable(conn, mid, path, c["media_status"]) else None)
                 c["file_state"] = states[mid]
     return selection.build(config, frameworks)
+
+
+def _candidates(frameworks):
+    for fw in frameworks.values():
+        for slot in fw["slots"]:
+            yield from slot["candidates"]
+
+
+def _source_token(path, version, content):
+    return selection.digest([path, *(version[k] for k in media_paths.FILE_FIELDS), content])
+
+
+def queued_sources(conn, plan: selection.Plan) -> dict:
+    """提交端记录有内容摘要的原件。只存一次短摘要，旧任务保持原有严格校验。"""
+    proofs = {}
+    for c in _candidates(plan.frameworks):
+        key = str(c["media_id"])
+        if c["file_state"] and key not in proofs:
+            saved = media_paths.stored(conn, c["media_id"])
+            if saved.get("sha256"):
+                proofs[key] = _source_token(c["abs_path"], saved, saved["sha256"])
+    return proofs
+
+
+def _only_relocated(conn, config, plan) -> bool:
+    """仅在开工复检时还原旧路径重算原摘要。实际渲染始终使用重新检查后的新计划。"""
+    proofs = config[0].get("_queued_sources")
+    if not isinstance(proofs, dict) or not proofs:
+        return False
+    before = copy.deepcopy(plan.frameworks)
+    checked = {}
+    for c in _candidates(before):
+        mid = c["media_id"]
+        proof = proofs.get(str(mid))
+        if not proof or not c["file_state"]:
+            continue
+        if mid not in checked:
+            saved = media_paths.stored(conn, mid)
+            content = saved.get("sha256")
+            checked[mid] = None
+            if not content or _source_token(c["abs_path"], saved, content) == proof:
+                continue
+            old = next((v for v in saved.get("previous", [])
+                        if _source_token(v["path"], v, content) == proof), None)
+            if not old:
+                return False
+            try:
+                if media_paths.fingerprint(Path(c["abs_path"])) != content:
+                    return False
+            except (OSError, ValueError):
+                return False
+            checked[mid] = old
+        if old := checked[mid]:
+            c.update(abs_path=old["path"], file_state=(old["size"], old["mtime_ns"]))
+    if not any(checked.values()):
+        return False
+    original = selection.build(config, before)
+    return all(item.get("selection_version") == selection.VERSION and
+               item.get("plan_digest") == token["plan_digest"]
+               for item, token in zip(config, original.items))
 
 
 def _checked_plan(conn: sqlite3.Connection, config: list[dict]) -> selection.Plan:
@@ -1088,6 +1187,8 @@ def _checked_plan(conn: sqlite3.Connection, config: list[dict]) -> selection.Pla
         if item.get("group_scope") or item.get("plan_digest"):
             if (item.get("selection_version") != selection.VERSION
                     or item.get("plan_digest") != token["plan_digest"]):
+                if _only_relocated(conn, config, plan):
+                    break
                 raise ValueError(f"条目 {i} · {selection.STALE}")
     if any(e.summary["blocked"] for e in plan.entries):
         raise ValueError("申请条数超过可用组合数，请重新检查")
@@ -1164,6 +1265,7 @@ def _render(
     subtitle_style: dict | None = None,
     subtitle_block: dict | None = None,
     speed: float = 1.0,
+    edit: dict | None = None,
 ) -> str:
     """拼接成片（v4.55 渲染地基；C1 增画面填充 + 音量归一）。
 
@@ -1249,6 +1351,19 @@ def _render(
     if audio_norm and not has_bgm and not any(has for _p, has, *_ in srcs):
         audio_norm = False
 
+    # 沿用渲染器已选定的顺序、几何与混音窗口。流拷贝也要记录完整主轨。
+    if edit is not None:
+        paths = {src[0] for src in srcs}
+        if watermark:
+            paths.add(watermark["path"])
+        edit.update(
+            width=w, height=h, fps=fps, speed=speed, duration=final_dur,
+            srcs=srcs, fills=[], identities={p: edit_record.identity(p) for p in paths},
+            audio_norm=audio_norm, music_main=bgm if bgm and bgm.get("path") else None,
+            music_clips=clip_seg, music_windows=bgm_windows, watermark=None,
+            subtitle_block=subtitle_block, subtitle_style=dict(subtitle_style or {}) if subtitle_srt else None,
+        )
+
     # 快路径：无差异化、无片头片尾，且所有片段尺寸/帧率一致
     uniform = True
     for c in segs:
@@ -1304,7 +1419,10 @@ def _render(
                 i, vhead, vpre, subtitle_block, iw, ih, chains
             )
             vpre = ""
-        if _same_ratio(src_w, src_h, w, h) or fill == "black":
+        pad = _same_ratio(src_w, src_h, w, h) or fill == "black"
+        if edit is not None:
+            edit["fills"].append("black" if pad else fill)
+        if pad:
             # 同比例（或用户选「黑边」）：等比放进画布，多余留黑（v4.55 原路径）
             chains.append(
                 f"{vhead}{vpre}scale={w}:{h}:force_original_aspect_ratio=decrease,"
@@ -1323,7 +1441,7 @@ def _render(
             chains.append(f"{vhead}{vpre}split=2[ba{i}][fa{i}]")
             chains.append(
                 f"[ba{i}]scale={w}:{h}:force_original_aspect_ratio=increase,"
-                f"crop={w}:{h},boxblur={BLUR_RADIUS}:2[bb{i}]"
+                f"crop={w}:{h},{_blur_filter(w, h, BLUR_RADIUS)}[bb{i}]"
             )
             chains.append(
                 f"[fa{i}]scale={w}:{h}:force_original_aspect_ratio=decrease[ff{i}]"
@@ -1371,9 +1489,9 @@ def _render(
     # 时间轴同源：run_task 用同一条 speed 既做 setpts/atempo（vf/af_chain 里）又生成 SRT，
     # 所以这里不再二次变换；speed 参数保留在签名里做一致性兜底（非法值按 1.0）。
     if subtitle_srt is not None:
-        chains.append(
-            f"{vmap}{_subtitle_filter(Path(subtitle_srt), subtitle_style or {}, w, h)}[vsub]"
-        )
+        effective = edit["subtitle_style"] if edit is not None else None
+        sub_filter = _subtitle_filter(Path(subtitle_srt), subtitle_style or {}, w, h, effective)
+        chains.append(f"{vmap}{sub_filter}[vsub]")
         vmap = "[vsub]"
     # C1-2 音量归一：接在 concat 与 atempo 之后做单遍 loudnorm
     if has_bgm:
@@ -1434,6 +1552,12 @@ def _render(
             f"colorchannelmixer=aa={alpha:.3f}[wm]"
         )
         wx, wy = _wm_xy(watermark["position"], w, h, wm_w, wm_h)
+        if edit is not None:
+            edit["watermark"] = dict(
+                path=watermark["path"], asset_id=watermark["asset_id"],
+                original_width=iw_wm, original_height=ih_wm,
+                x=wx, y=wy, width=wm_w, height=wm_h, opacity=alpha,
+            )
         # P0-A3：水印结束不能让主片提前收尾（shortest=1 会把慢放成片截到水印长度）。
         # eof_action=pass：水印输入结束后继续透传主画面；主片自然收尾。
         chains.append(f"{vmap}[wm]overlay={wx}:{wy}:eof_action=pass:shortest=0:format=auto,"
@@ -1581,15 +1705,6 @@ def run_task(task_id: int) -> None:
 
     out_dir = task_output_root(t) / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    # 上次异常中断可能残留 BGM 预裁临时 wav（正常路径每条成片渲染后即删）
-    for stale in out_dir.glob(".bgm-*.wav"):
-        try:
-            stale.unlink()
-        except OSError:
-            pass
-    # S7：上次中断残留的 SRT 临时目录（正常路径任务结束会清掉）
-    shutil.rmtree(out_dir / ".subs", ignore_errors=True)
-    subs_dir = out_dir / ".subs"
     # C1-1 命名：同目录已有成片参与重名避让（大小写不敏感）
     taken: set[str] = {p.stem.lower() for p in out_dir.glob("*.mp4")}
 
@@ -1673,17 +1788,19 @@ def run_task(task_id: int) -> None:
                              round(processed / max(planned, 1), 3), task_id),
                         )
                         conn.commit()
-                        shutil.rmtree(subs_dir, ignore_errors=True)
                         return
-                segs = entry.picks[k] if entry.picks else []
-                missing = list(entry.summary["gaps"])
-                for seg in segs:
-                    if file_state(Path(seg["abs_path"])) != seg["file_state"]:
-                        missing.append(f"槽位「{seg['slot']}」素材已变化或不可用：{seg['media_name']}")
+                    segs = entry.picks[k] if entry.picks else []
+                    missing = list(entry.summary["gaps"])
+                    for seg in segs:
+                        if (file_state(Path(seg["abs_path"])) != seg["file_state"]
+                                or not media_paths.readable(conn, seg["media_id"], Path(seg["abs_path"]),
+                                                            seg["media_status"])):
+                            missing.append(f"槽位「{seg['slot']}」素材已变化或不可用：{seg['media_name']}")
                 cross_used = any(c["cross_ratio"] for c in segs)
                 base_stem = naming.render_stem(
                     opts["name_tpl"], framework=fw["name"], seq=seq,
                     ratio=ratio, item=item_i + 1,
+                    words=naming.matched_words(item.get("name_rules", []), segs),
                 )
                 if missing:
                     skipped += 1
@@ -1694,15 +1811,15 @@ def run_task(task_id: int) -> None:
                     name = naming.unique_stem(base_stem, out_dir, taken)
                     out_path = out_dir / f"{name}.mp4"
                     # S5：本条成片的 BGM（四层级联 + 预裁；曲目文件缺失时降级为不混 BGM）
-                    bgm, bgm_notes, bgm_temps, bgm_label = None, [], [], ""
+                    bgm, bgm_notes, render_temps, bgm_label = None, [], [], ""
                     try:
                         with db.connect() as conn:
-                            bgm, bgm_notes, bgm_temps, bgm_label = _prepare_music(
+                            bgm, bgm_notes, render_temps, bgm_label = _prepare_music(
                                 conn, music_cfg, framework_id=fid, item_index=item_i,
                                 seq=seq, out_dir=out_dir,
                             )
                     except Exception as e:
-                        bgm, bgm_temps, bgm_label = None, [], ""
+                        bgm, render_temps, bgm_label = None, [], ""
                         bgm_notes = [f"BGM 准备失败，已跳过（{e}）"]
                     for note in bgm_notes:
                         if note in bgm_missing_logged:
@@ -1711,15 +1828,20 @@ def run_task(task_id: int) -> None:
                         with db.connect() as conn:
                             _log(conn, task_id, f"[BGM] {note}")
                             conn.commit()
-                    subtitle_srt = None   # S7：本条成片的 SRT（渲染后即删）
+                    subtitle_srt = None
                     try:
                         # v4.77：目标画布按目标比例定——跨比例回退时不能沿用首段分辨率，
                         # 否则 9:16 素材出的 1:1 成片会变成 9:16 尺寸。
                         # 放在 try 内：空槽位框架等异常保持「每条失败继续下一条」的旧行为。
                         w, h = _target_canvas(segs, fw, ratio, cross_used)
+                        edit = dict(framework_id=fid, ratio=ratio, seq=seq, item_index=item_i,
+                                    round=round_no, intro_id=vary.get("intro") if intro else None,
+                                    outro_id=vary.get("outro") if outro else None,
+                                    cta_id=cta["asset_id"] if cta else None)
                         # S7：变速档位是随机的，speed 必须同时给字幕时间轴和渲染层
                         vf_chain, af_chain, speed = _build_vary(
-                            vary, task_id * 100000 + item_i * 1000 + k, int(w or 0), int(h or 0)
+                            vary, task_id * 100000 + item_i * 1000 + k, int(w or 0), int(h or 0),
+                            edit=edit,
                         )
                         target = (w, h, float(segs[0].get("fps") or 30.0))
                         fill_used = _fill_applies(
@@ -1732,6 +1854,7 @@ def run_task(task_id: int) -> None:
                         audio_norm_used = bool(opts["audio_norm"] and audio_any)
                         # S7：本条成片的字幕时间轴（trim 偏移 → 拼接累计 → 1/speed → CTA 无字幕）
                         subtitle_style_used = None
+                        cues = []
                         cue_count = 0
                         if transcripts and subtitle_style:
                             try:
@@ -1743,7 +1866,12 @@ def run_task(task_id: int) -> None:
                                     # 中文不自动折行：先按画布宽度硬换行，再落 SRT
                                     cues = _wrap_cues(cues, int(w or 0), int(h or 0),
                                                       subtitle_style)
-                                    subtitle_srt = asr.write_srt(cues, subs_dir / f"{name}.srt")
+                                    with tempfile.NamedTemporaryFile(
+                                        dir=out_dir, prefix=".wamx-", suffix=".srt", delete=False,
+                                    ) as f:
+                                        srt_path = Path(f.name)
+                                        render_temps.append(srt_path)
+                                    subtitle_srt = asr.write_srt(cues, srt_path)
                                     subtitle_style_used = subtitle_style
                                     cue_count = len(cues)
                             except Exception as e:  # 时间轴/SRT 失败：降级为不烧字幕，不拖垮出片
@@ -1759,7 +1887,7 @@ def run_task(task_id: int) -> None:
                             target=target, fill=opts["fill"], audio_norm=audio_norm_used,
                             watermark=wm, cta=cta, bgm=bgm,
                             subtitle_srt=subtitle_srt, subtitle_style=subtitle_style_used,
-                            subtitle_block=subtitle_block, speed=speed,
+                            subtitle_block=subtitle_block, speed=speed, edit=edit,
                         )
                         # P0-A3 落库前媒体自检：画幅/时长（±1 帧级别）/应有音轨，坏片不落库
                         expected_dur = (
@@ -1833,6 +1961,18 @@ def run_task(task_id: int) -> None:
                             if opts["audio_norm"] and not audio_any:
                                 _log(conn, task_id, f"[音量] {name}: 本条无音轨，已跳过音量归一")
                             conn.commit()
+                            # 成片已独立提交。剪辑记录写入失败不回滚成片，也不计入出片失败。
+                            try:
+                                edit_record.save(conn, rid, edit, segs, cues if cue_count else [])
+                                conn.commit()
+                            except Exception as exc:
+                                try:
+                                    conn.rollback()
+                                    _log(conn, task_id, f"[剪映] {name} 剪辑记录缺失（{type(exc).__name__}），"
+                                         "已保留成片，发送时仅尝试恢复主轨")
+                                    conn.commit()
+                                except sqlite3.Error:
+                                    conn.rollback()
                         used.add(tuple(map(selection.segment_key, segs)))
                         produced += 1
                     except Exception as e:
@@ -1841,22 +1981,12 @@ def run_task(task_id: int) -> None:
                             _log(conn, task_id, f"[失败] {name}（{location}）: {e}")
                             conn.commit()
                     finally:
-                        # 拼接清单 / BGM 预裁临时 wav / 字幕 SRT 只是给 ffmpeg 的中间文件，
-                        # 成功失败都别留在成片目录里（.subs 目录在任务结束时统一清）
-                        if subtitle_srt is not None:
-                            try:
-                                subtitle_srt.unlink(missing_ok=True)
-                            except OSError:
-                                pass
-                        for tmp in bgm_temps:
+                        # 输出目录可复用，只清理本条创建的配乐、字幕中间文件。
+                        for tmp in render_temps:
                             try:
                                 tmp.unlink(missing_ok=True)
                             except OSError:
                                 pass
-                        try:
-                            out_path.with_suffix(".txt").unlink()
-                        except OSError:
-                            pass
                 processed += 1
                 with db.connect() as conn:
                     conn.execute(
@@ -1908,5 +2038,3 @@ def run_task(task_id: int) -> None:
              round(processed / max(planned, 1), 3), task_id),
         )
         conn.commit()
-    # S7：字幕 SRT 全部是渲染中间产物，任务结束统一清目录（每条成片渲染后已单独删）
-    shutil.rmtree(subs_dir, ignore_errors=True)

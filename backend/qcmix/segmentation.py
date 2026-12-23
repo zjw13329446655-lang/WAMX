@@ -70,6 +70,8 @@ def split_clips(
     out_dir: Path,
     crf: int = 18,
     preset: str = "veryfast",
+    *,
+    overwrite: bool = True,
 ) -> list[Path]:
     """把每个镜头切成独立 mp4（重编码，保证帧精确）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -80,7 +82,7 @@ def split_clips(
         clip = out_dir / f"clip_{sc.index:04d}.mp4"
         dur = round(sc.end - sc.start, 3)
         cmd = [
-            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            ffmpeg, "-y" if overwrite else "-n", "-hide_banner", "-loglevel", "error",
             "-ss", f"{sc.start:.3f}", "-i", str(video_path), "-t", f"{dur:.3f}",
             "-map", "0:v:0",
         ]

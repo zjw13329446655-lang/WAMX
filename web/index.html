@@ -381,9 +381,9 @@
             <svg viewBox="0 0 24 24" :fill="favorites ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.9 5.8 6.4.9-4.7 4.6 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.6 6.4-.9z"/></svg>
             <span>五星收藏</span><em class="n">{{stats.favorites || 0}}</em>
           </div>
-          <div v-if="stats.missing || status" class="side-item" v-clickable :class="{active: status==='missing'}" :aria-pressed="status==='missing'" @click="setStatus('missing')">
+          <div v-for="issue in pathIssues" :key="issue.key" class="side-item" v-clickable :class="{active: status===issue.key}" :aria-pressed="status===issue.key" @click="setStatus(issue.key)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 3" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8.5v4M12 15.5h.01" stroke-dasharray="0"/></svg>
-            <span>已失效</span><em class="n">{{statsView.missing}}</em>
+            <span>{{issue.label}}</span><em class="n">{{stats[issue.key] || 0}}</em>
           </div>
 
           <div class="side-title">类型</div>
@@ -681,6 +681,8 @@
             <b :title="libLabel">{{libLabel}}</b><span>{{total}} 个{{kind==='clip' ? '片段' : kind==='video' ? '成片' : '素材'}}</span>
             <button v-if="!libAllActive || q" class="lib-clear" @click="clearFilters" title="清空全部筛选" aria-label="清空全部筛选">×</button>
             <span class="flex1"></span>
+            <button v-if="status" type="button" :disabled="pathChecking" @click="checkLibraryPaths(true)">{{pathChecking ? '检查中…' : '重新检查'}}</button>
+            <button v-if="status" type="button" :disabled="pathChecking || !stats[status]" @click="openRelink()">重新关联文件夹</button>
             <label class="lib-sort" title="素材排序">
               <svg viewBox="0 0 24 24"><path d="M6 4v16m-4-4 4 4 4-4m1-11h10m-10 5h7m-7 5h4"/></svg>
               <select v-model="libSort" aria-label="素材排序" @change="resetAndLoad">
@@ -713,7 +715,7 @@
               <div class="lib-cols" v-if="libView==='list'"><span></span><span>文件名</span><span>分类</span><span>分辨率</span><span>时长</span><span>大小</span><span>收藏</span></div>
               <div class="media-collection" :class="libView==='grid' ? 'grid' : 'lib-list'" ref="mediaGrid" @click.self="exitSelectMode">
                 <div class="card" v-for="m in items" :key="m.id" :data-id="m.id" role="button" :tabindex="(cursorId || items[0].id)===m.id ? 0 : -1"
-                     :class="{missing:m.status==='missing', enter:enterIds.includes(m.id), light:lightIds.includes(m.id), sel:selection.has(m.id)}"
+                     :class="{missing:m.status!=='ok', enter:enterIds.includes(m.id), light:lightIds.includes(m.id), sel:selection.has(m.id)}"
                      :aria-pressed="selection.has(m.id)" :aria-label="m.name + '，' + fmtDur(m.duration)"
                      :style="enterIds.includes(m.id) ? {'--d': enterDelay(m.id) + 'ms'} : null"
                      @click="onCardClick(m,$event)" @dblclick="reviewCard(m,$event)" @contextmenu.prevent="openLibMenu('selection',$event,m)"
@@ -722,7 +724,7 @@
                   <div class="thumb">
                     <img :src="'/api/thumb/'+m.id" alt="" loading="lazy" draggable="false" @error="onImgError"/>
                     <span v-if="libView==='grid'" class="dur">{{fmtDur(m.duration)}}</span>
-                    <span v-if="m.status==='missing'" class="miss">文件失效</span>
+                    <span v-if="m.status!=='ok'" class="miss">{{pathLabel(m)}}</span>
                   </div>
                   <div class="card-info">
                     <div class="name" :title="m.name">
@@ -734,7 +736,7 @@
                     </div>
                   </div>
                   <template v-if="libView==='list'">
-                    <span>{{m.status==='missing' ? '文件失效' : mediaCategory(m)}}</span>
+                    <span>{{pathLabel(m) || mediaCategory(m)}}</span>
                     <span>{{m.width && m.height ? m.width + ' × ' + m.height : '—'}}</span>
                     <span>{{fmtDur(m.duration)}}</span><span>{{fmtSize(m.size_bytes)}}</span>
                     <button class="lib-star" :aria-pressed="m.rating===5" :title="m.rating===5 ? '取消五星收藏' : '设为五星收藏'" @click.stop="setRating(m,m.rating===5 ? 0 : 5)" @dblclick.stop>{{m.rating===5 ? '★' : '☆'}}</button>
@@ -775,6 +777,7 @@
           <hr/>
           <button @click="openScan">扫描文件夹 <span>文件保持原位</span></button>
           <button @click="rescan" title="收录新增素材并检查失效文件">重扫已添加的文件夹</button>
+          <button v-if="pathIssues.length" @click="openRelink()">重新关联文件夹</button>
         </template>
         <template v-else>
           <button @click="reviewSelection">快速查看 <span>空格键</span></button>
@@ -783,6 +786,8 @@
           <button @click="openBatchTag">添加标签</button>
           <button @click="openBatchMove">移动到文件夹</button>
           <button @click="batchAddToSlot()">加入框架</button>
+          <button v-if="selectedIds.length>1 || selectedItems()[0]?.kind==='video'" :disabled="kindBusy" @click="changeMediaKind('clip')">改为片段</button>
+          <button v-if="selectedIds.length>1 || selectedItems()[0]?.kind==='clip'" :disabled="kindBusy" @click="changeMediaKind('video')">改为成片</button>
           <hr/>
           <button @click="batchCopyPaths">复制路径</button>
           <button v-if="selectedIds.length===1" @click="batchReveal">{{isMac ? '在访达中显示' : '在文件夹中显示'}}</button>
@@ -1209,11 +1214,18 @@
                 <small v-if="!it.group_scope">{{taskReplay.letter ? '旧任务换组沿用固定首条。' : '沿用旧版选片规则。'}}可在上方调整素材范围和组合方式。</small>
                 <small>{{it.ratios.join(' / ')}} · {{it.allow_mixed_ratio ? '允许跨比例' : '仅同比例'}} · {{it.fill==='blur' ? '模糊背景' : it.fill==='black' ? '黑边' : '裁切'}}</small>
                 <small>{{it.name_tpl || '默认命名'}} · 音量归一{{it.audio_norm ? '开' : '关'}} · 水印{{it.watermark.asset_id ? '开' : '关'}} · 片尾{{it.cta.asset_id ? it.cta.seconds+' 秒' : '关'}}</small>
+                <small class="name-history" v-for="(rule,n) in it.name_rules" :key="n">
+                  加字 {{n+1}} · {{rule.text}} · {{namePositions[rule.position]}} · {{rule.candidate_ids.length}} 个候选
+                  <button type="button" class="link-btn" @click="it.name_rules.splice(n,1)" title="只从本次重跑中移除">移除</button>
+                </small>
               </div>
               <div class="panel replay-item">
                 <div class="panel-head"><span class="panel-title">沿用原任务的输出与包装</span></div>
                 <small>背景音乐{{taskReplay.music.enabled ? '开' : '关'}} · 字幕遮挡{{taskReplay.subtitle.block?.en ? '开' : '关'}} · 生成字幕{{taskReplay.subtitle.gen?.en ? '开' : '关'}}</small>
                 <small>输出路径 · {{taskReplay.output_dir || '默认文件夹'}}</small>
+                <small class="name-history" v-for="s in taskPlan?.data?.name_samples" :key="s.matched">
+                  条目 {{s.item}} · {{s.ratio}} · 第 {{s.seq}} 条 · {{s.matched ? '已加字' : '未命中'}}　{{s.name}}
+                </small>
                 <small>按当前候选重新检查搭配。新建任务的草稿会保留。</small>
               </div>
             </div>
@@ -1463,6 +1475,9 @@
                   <button type="button" class="tab" :aria-pressed="taskTab==='r'" :class="{on: taskTab==='r'}" @click="taskTab='r'">成片 <span class="count" v-if="taskSel">{{taskSel.result_count}}</span></button>
                 </div>
                 <span class="tab-tools">
+                  <button type="button" class="btn btn-sm btn-ghost" v-if="jyJobs.length" @click="jyQueue">
+                    剪映队列{{jyPending ? ' · ' + jyPending : ''}}
+                  </button>
                   <button type="button" class="btn btn-sm btn-ghost" v-if="taskTab==='r' && taskResults.length"
                           :class="{on: resSelMode}" :aria-pressed="resSelMode" @click="toggleResSelectMode">{{ resSelMode ? '退出多选' : '多选' }}</button>
                   <button type="button" class="btn btn-sm btn-ghost" v-if="taskTab==='r' && taskResults.length"
@@ -1680,19 +1695,93 @@
                     </select>
                   </div>
                 </div>
-                <div class="pd-field">
+                <div class="pd-field name-field">
                   <span class="pd-label">模板</span>
-                  <div class="pd-ctl">
-                    <input class="input pd-input" :disabled="taskNamePreset!=='custom'"
-                           v-model="taskNameTpl" :placeholder="taskNameTplResolved"
-                           title="变量：{框架} {序号} {比例} {日期} {时间}；非法字符会替换为「-」"
-                           aria-label="命名模板" @input="onNameTplInput"/>
+                  <div class="name-col">
+                    <input v-if="taskNamePreset!=='custom'" class="input pd-input" disabled :value="taskNameTplResolved" aria-label="命名模板"/>
+                    <template v-else>
+                      <input class="input pd-input" ref="nameTemplate" maxlength="120" v-model="taskNameTpl"
+                             placeholder="{框架}_{序号}_{比例}" title="最多 120 个字符，非法字符会替换为短横线"
+                             aria-label="命名模板" @input="refreshNamePreview"/>
+                      <div class="pd-ctl name-buttons" role="group" aria-label="命名快捷操作">
+                        <button type="button" class="btn btn-sm btn-ghost" @mousedown.prevent @click="insertNameToken('today')" title="插入今天的固定日期，如 2026.12.21">＋ 日期</button>
+                        <button type="button" class="btn btn-sm btn-ghost" @mousedown.prevent @click="insertNameToken('{序号}')">＋ 序号</button>
+                        <button type="button" class="btn btn-sm btn-ghost" :aria-expanded="nameVariablesOpen" @mousedown.prevent @click="nameVariablesOpen=!nameVariablesOpen">
+                          更多变量<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                        <button type="button" class="btn btn-sm" :class="nameRulesOpen ? 'btn-primary' : 'btn-ghost'" :aria-expanded="nameRulesOpen" @click="nameRulesOpen=!nameRulesOpen">
+                          按素材加字<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                      </div>
+                      <div v-if="nameVariablesOpen" class="pd-ctl name-buttons" role="group" aria-label="更多命名变量">
+                        <button v-for="v in ['{框架}','{比例}','{条目}','{日期}','{时间}']" :key="v" type="button" class="btn btn-sm btn-ghost"
+                                :title="v==='{日期}' ? '出片日期，如 20261221' : v" @mousedown.prevent @click="insertNameToken(v)">{{v}}</button>
+                      </div>
+                    </template>
                   </div>
                 </div>
-                <div class="pd-field">
+                <div class="pd-field name-field" v-if="taskNamePreset==='custom' && nameRulesOpen">
+                  <span class="pd-label">按素材加字</span>
+                  <div class="name-col name-rules">
+                    <template v-if="!namePicker">
+                      <div class="pd-ctl name-row" v-for="row in nameRuleRows" :key="row.index">
+                        <button type="button" class="name-source" :class="{invalid:row.invalid}" :title="row.title+' · 点击更改候选'" @click="openNamePicker(row)">{{row.label}}</button>
+                        <input class="input input-sm" maxlength="60" v-model="row.rule.text" :class="{err:!row.rule.text.trim()}" placeholder="输入文字" :aria-label="row.label+'的加字'"/>
+                        <select class="select pd-select" v-model="row.rule.position" aria-label="加字位置" title="没有序号时，序号前后均追加到末尾">
+                          <option v-for="(label,key) in namePositions" :key="key" :value="key">{{label}}</option>
+                        </select>
+                        <button type="button" class="btn btn-icon" title="移除规则" :aria-label="'移除规则 '+row.rule.text" @click="taskNameRules.splice(row.index,1)">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                        </button>
+                      </div>
+                      <button ref="addNameRule" type="button" class="btn btn-sm btn-ghost" @click="openNamePicker()">＋ 选择候选</button>
+                    </template>
+                    <template v-else>
+                      <div ref="nameChoices" tabindex="-1" role="group" aria-label="选择候选" class="name-choices">
+                        <span v-if="musicClipLoading()" class="pd-hint" role="status">正在读取候选…</span>
+                        <span v-if="nameLoadError" role="alert">部分候选读取失败 <button type="button" class="link-btn" @click="ensureFwDetails()">重试</button></span>
+                        <span v-else-if="!musicClipLoading() && !nameGroups.length" class="pd-hint">请先选择框架并为候选分组</span>
+                        <div v-for="group in nameGroups" :key="group.key" class="name-group">
+                          <b>{{group.label}}</b>
+                          <label class="name-option" v-for="c in group.candidates" :key="c.id" :class="{unavailable:!c.available || nameUsedIds.has(c.id)}">
+                            <span class="check"><input type="checkbox" v-model="namePicker.ids" :value="c.id" :disabled="!c.available || nameUsedIds.has(c.id)"/><span class="box"></span></span>
+                            <img class="fw-cover" :src="'/api/thumb/'+c.media_id" alt="" loading="lazy" @error="onImgError"/>
+                            <span>{{c.media_name}}<small>{{c.ratio}} · {{candTrimText(c)}} · {{fmtTrimT(c.duration)}}</small></span>
+                            <span v-if="!c.available">已失效</span><span v-else-if="nameUsedIds.has(c.id)">已绑定</span>
+                          </label>
+                        </div>
+                      </div>
+                      <div v-if="namePickerTags.length" class="pd-ctl name-tags">
+                        <span class="pd-hint">用标签填入</span>
+                        <button v-for="tag in namePickerTags" :key="tag" type="button" class="btn btn-sm btn-ghost" :disabled="tag.length>60" :title="tag" @click="namePicker.text=tag">{{tag}}</button>
+                      </div>
+                      <div class="pd-ctl name-row">
+                        <span>已选 {{namePicker.ids.length}} 个</span>
+                        <input class="input input-sm" maxlength="60" v-model="namePicker.text" placeholder="输入文字" aria-label="为所选候选加字"/>
+                        <select class="select pd-select" v-model="namePicker.position" aria-label="加字位置" title="没有序号时，序号前后均追加到末尾">
+                          <option v-for="(label,key) in namePositions" :key="key" :value="key">{{label}}</option>
+                        </select>
+                      </div>
+                      <div class="pd-ctl">
+                        <button type="button" class="btn btn-sm btn-ghost" @click="namePicker=null">取消</button>
+                        <button type="button" class="btn btn-sm btn-ghost" :disabled="!nameCanApply" @click="applyNamePicker">保存规则</button>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+                <div class="pd-field name-field">
                   <span class="pd-label">文件名预览</span>
-                  <div class="pd-ctl">
-                    <span class="pd-file" :title="taskNamePreview">{{taskNamePreview || "—"}}</span>
+                  <div class="name-col name-preview" aria-live="polite">
+                    <span v-if="namePreviewError" class="pd-hint">{{namePreviewError}}
+                      <button type="button" v-if="!taskCheck.busy" class="link-btn" @click="nameRuleRows.length ? refreshPlan() : refreshNamePreview()">重新检查</button>
+                    </span>
+                    <template v-else-if="nameSamples.length">
+                      <div class="pd-ctl" v-for="sample in nameSamples" :key="sample.matched">
+                        <span class="pd-file" :title="sample.name">{{sample.name}}</span>
+                        <span class="pd-hint">{{sample.matched ? '已加字' : '未命中'}} · 条目 {{sample.item}} · {{sample.ratio}} · 第 {{sample.seq}} 条</span>
+                      </div>
+                    </template>
+                    <span class="pd-file" v-else :title="taskNamePreview">{{taskNamePreview || "—"}}</span>
                     <span class="pd-hint" v-if="taskNameUnknown.length">未知变量会原样保留</span>
                   </div>
                 </div>
@@ -2191,7 +2280,8 @@
                 <span class="pd-sum-k">{{it.k}}</span>
                 <span class="pd-sum-v" :class="{mono: it.mono}" :title="it.title || it.v">{{it.v}}</span>
               </div>
-              <div class="pd-sum-file" :title="taskNamePreview">文件名 {{taskNamePreview || "—"}}</div>
+              <div class="pd-sum-file" v-if="nameRuleRows.length">按素材加字 · {{nameRuleRows.length}} 条规则</div>
+              <div class="pd-sum-file" v-else :title="taskNamePreview">文件名 {{taskNamePreview || "—"}}</div>
               <div class="pd-sum-actions">
                 <button type="button" class="btn btn-sm btn-ghost" @click="resetPackDefaults">全部恢复默认</button>
               </div>
@@ -2224,7 +2314,7 @@
       <button type="button" class="btn btn-sm btn-ghost" @click="openLicenseOverlay">{{ license.status === 'trial' ? '激活 WAMX' : '查看详情' }}</button>
     </div>
     <div class="set-row set-access">
-      <div><span class="set-label">在线热更新</span><small>{{ upd.current ? 'WAMX ' + upd.current : 'WAMX' }}{{ upd.available ? ' · 有新版' : '' }}</small></div>
+      <div><span class="set-label">在线热更新</span><small :title="upd.buildId">{{ upd.current ? 'WAMX ' + upd.current : 'WAMX' }}{{ upd.available ? ' · 有新版' : '' }}</small></div>
       <button type="button" class="btn btn-sm btn-ghost" @click="openUpdate">检查更新</button>
     </div>
     <div class="set-row">
@@ -2291,10 +2381,14 @@
       <div class="review-body">
         <div class="review-stage" tabindex="-1" data-autofocus>
           <img class="review-ambient" :src="'/api/thumb/'+detail.id" alt="" @error="onImgError"/>
-          <video v-if="detail.status!=='missing' && !reviewFailed" :key="detail.id" ref="detailVideo"
+          <video v-if="detail.status==='ok' && !reviewFailed" :key="detail.abs_path" ref="detailVideo"
                  :src="'/api/media/'+detail.id+'/file'" :poster="'/api/thumb/'+detail.id" muted controls playsinline
-                 aria-label="素材预览" @error="reviewFailed=true"></video>
-          <div v-else role="status" class="review-unavailable">{{detail.status==='missing' ? '文件失效，无法预览' : '此视频无法播放，请检查文件或编码格式'}}</div>
+                 aria-label="素材预览" @error="reviewError"></video>
+          <div v-else role="status" class="review-unavailable">
+            <div>{{detail.status!=='ok' ? pathLabel(detail)+'，无法预览' : '此视频无法播放，请检查文件或编码格式'}}
+              <button class="btn btn-primary btn-sm" :disabled="pathChecking" @click="openRelink(detail.id)">重新关联文件夹</button>
+            </div>
+          </div>
           <span class="review-index">{{detailIndex+1}} / {{total}}</span>
           <button class="review-prev" :disabled="detailIndex<=0" @click="moveReview(-1)" title="上一条（←）" aria-label="上一条"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
           <button class="review-next" :disabled="detailIndex+1>=total" @click="moveReview(1)" title="下一条（→）" aria-label="下一条"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -2328,9 +2422,9 @@
           </div>
           <div class="review-actions">
             <span v-if="detail.split_status==='error'" class="note" role="alert">拆条失败，请检查素材文件后重试。</span>
-            <button class="btn btn-primary" :disabled="detail.status==='missing'" @click="batchAddToSlot(detail)">＋ 加入框架</button>
+            <button class="btn btn-primary" :disabled="detail.status!=='ok'" @click="batchAddToSlot(detail)">＋ 加入框架</button>
             <div>
-              <button v-if="detail.kind==='video'" class="btn btn-ghost btn-sm" :disabled="detail.split_status==='processing' || detail.status==='missing'" @click="split(detail)">
+              <button v-if="detail.kind==='video' && !detail.parent_id" class="btn btn-ghost btn-sm" :disabled="detail.split_status==='processing' || detail.status!=='ok'" @click="split(detail)">
                 {{ detail.split_status==='processing' ? '拆条中…' : (detail.split_status==='done' ? '重新拆条' : '拆条入库') }}
               </button>
               <button class="btn btn-danger btn-sm" @click="remove(detail)">移出资源库</button>
@@ -2489,7 +2583,7 @@
       </div>
       <div class="picker-grid" v-if="picker.items.length">
         <div class="pick-item" v-for="m in picker.items" :key="m.id" v-clickable :aria-pressed="picker.selected.includes(m.id)"
-             :class="{sel: picker.selected.includes(m.id), missing: m.status==='missing'}"
+             :class="{sel: picker.selected.includes(m.id), missing: m.status!=='ok'}"
              @click="pickerToggle(m)">
           <div class="p-thumb"><img :src="'/api/thumb/'+m.id" alt="" @error="onImgError"/><span class="p-dur">{{fmtDur(m.duration)}}</span></div>
           <div class="p-main">
@@ -2585,7 +2679,9 @@
             <span>取 {{ fmtTrimT(trimDlg.inVal) }}–{{ fmtTrimT(trimDlg.outVal) }}</span>
             <span class="trim-meta">片段 {{ fmtTrimT(trimEff) }} · 原片 {{ fmtTrimT(trimDur) }} · 最短 0.5 秒</span>
           </div>
-          <p class="trim-err" v-if="trimDlg.err" role="alert">{{trimDlg.err}}</p>
+          <p class="trim-err" v-if="trimDlg.err" role="alert">{{trimDlg.err}}
+            <button class="btn btn-ghost btn-sm" :disabled="pathChecking" @click="openRelink(trimDlg.cand.media_id)">重新关联文件夹</button>
+          </p>
         </div>
       </div>
       <div class="modal-foot">
@@ -2595,6 +2691,49 @@
         <button type="button" class="btn btn-primary" :disabled="!trimValid || trimDlg.busy" :aria-busy="trimDlg.busy" @click="saveTrim">
           {{ trimDlg.busy ? '保存中…' : '保存' }}
         </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" v-if="relinkDlg" role="dialog" aria-modal="true" aria-labelledby="relink-title" @click.self="closeRelink">
+    <div class="modal-box" style="width:min(var(--modal-w-md),94vw)">
+      <div class="modal-head"><h2 id="relink-title">重新关联文件夹</h2></div>
+      <div class="modal-body lib-dest">
+        <label>原文件夹
+          <select class="select" aria-label="原文件夹" v-model="relinkDlg.directory"
+                  :disabled="relinkDlg.busy" @change="resetRelink">
+            <option v-for="g in relinkDlg.groups" :key="g.directory" :value="g.directory">{{g.count}} 条 · {{g.directory}}</option>
+          </select>
+        </label>
+        <div class="row">
+          <input class="input w100" data-autofocus ref="relinkInput" aria-label="新文件夹路径"
+                 v-model="relinkDlg.destination" :disabled="relinkDlg.busy || relinkDlg.picking"
+                 @input="resetRelink" @keyup.enter="previewRelink" placeholder="粘贴移动后的文件夹完整路径"/>
+          <button v-if="isDesktopShell()" class="btn btn-ghost" :disabled="relinkDlg.busy || relinkDlg.picking"
+                  @click="pickRelinkDirectory">选择文件夹</button>
+        </div>
+        <p v-if="!relinkDlg.preview" class="note">按原来的子目录和文件名核对。确认后更新原卡路径，保留标签、裁剪和框架，未匹配项留在原处。</p>
+        <template v-else>
+          <p role="status">可关联 {{relinkDlg.preview.ready}} 条 · 需核对 {{relinkDlg.preview.review}} 条 · 未找到 {{relinkDlg.preview.missing}} 条</p>
+          <div tabindex="0" style="max-height:30vh;overflow:auto;overflow-wrap:anywhere">
+            <p class="note" v-for="item in relinkDlg.preview.items" :key="item.id">
+              <b>{{item.state==='ready' ? '可关联' : item.state==='missing' ? '未找到' : '需核对'}}</b>
+              · {{item.relative}} · {{item.reason}}
+            </p>
+          </div>
+          <label v-if="relinkDlg.preview.confirmable" class="note">
+            <input type="checkbox" v-model="relinkDlg.confirmLegacy" :disabled="relinkDlg.busy"/>
+            我已核对原件，一并关联 {{relinkDlg.preview.confirmable}} 条缺少身份记录的旧素材。无法验证来源的历史成片仍会阻止发送。
+          </label>
+        </template>
+        <p v-if="relinkDlg.error" class="scan-err" role="alert">{{relinkDlg.error}}</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" :disabled="relinkDlg.busy || relinkDlg.picking" @click="closeRelink">取消</button>
+        <button class="btn btn-ghost" :disabled="relinkDlg.busy || relinkDlg.picking || !relinkDlg.directory || !relinkDlg.destination.trim()" @click="previewRelink">
+          {{relinkDlg.busy ? '核对中…' : '预览关联'}}
+        </button>
+        <button v-if="relinkDlg.preview" class="btn btn-primary" :disabled="relinkDlg.busy || !relinkCount" @click="confirmRelink">确认关联 {{relinkCount}} 条</button>
       </div>
     </div>
   </div>
@@ -2710,6 +2849,8 @@
                  ref="pvVideo" @timeupdate="taskPreviewTime"></video>
         </div>
         <div class="preview-side">
+          <button type="button" class="btn btn-ghost" ref="jyPreviewButton"
+                  @click="jyPreview(taskPreviewItem.task_id, [taskPreviewItem.id])">在剪映中编辑</button>
           <div class="dl">
             <div><label>时长</label><span>{{fmtDur(taskPreviewItem.duration)}}</span></div>
             <div><label>比例</label><span>{{taskPreviewItem.ratio}}</span></div>
@@ -2960,6 +3101,97 @@
     </div>
   </div>
 
+  <!-- 单条和多选共用预检。已确认的批次留在会话队列，关闭弹窗后继续处理。 -->
+  <div class="modal" v-if="jyPanel" role="dialog" aria-modal="true" aria-labelledby="jy-title" @click.self="jyClose">
+    <div class="modal-box jy-box">
+      <div class="modal-head">
+        <h2 id="jy-title">{{jyCheck ? '发送到剪映 · ' + jyCheck.ids.length + ' 条成片' : '剪映队列'}}</h2>
+        <button type="button" class="btn btn-icon" data-autofocus aria-label="关闭" :disabled="jyCheck?.starting" @click="jyClose">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <template v-if="jyCheck">
+        <div class="modal-body" :aria-busy="jyCheck.loading">
+          <p class="jy-lead">每条成片生成一个独立工程，包含用到的完整候选文件和被裁掉的内容。拆条素材只带完整拆条文件。</p>
+          <p v-if="jyDesktop" class="note">请先回到剪映专业版 12.0.0 及以上版本的首页，确认草稿区有「导入外部剪映草稿」。<strong>停在编辑页时，剪映可能不会导入。</strong>系统可能要求确认。</p>
+          <p v-else class="note">当前环境仅生成本地工程包。请在剪映首页手动导入。</p>
+          <p v-if="jyCheck.repeat" class="rename-err">
+            已有成片生成过工程包。{{jyDesktop ? '请先核对剪映任务列表，再次发送可能生成重复草稿。' : '继续会生成新副本并额外占用磁盘空间。'}}
+          </p>
+          <p class="note mt2" role="status" v-if="jyCheck.loading">正在检查素材和可用空间…</p>
+          <template v-else-if="jyCheck.items.length">
+            <div class="jy-summary">
+              <strong>可用 {{jyUsable}} / {{jyCheck.items.length}} 条</strong>
+              <span>预计占用 {{fmtSize(jyCheck.total_bytes)}} · 工作盘可用 {{fmtSize(jyCheck.free_bytes)}}</span>
+              <p>剪映解包还需额外空间。请保留工程包，避免草稿素材离线。</p>
+            </div>
+            <p v-if="jyNoSpace" class="rename-err" role="alert">工作盘空间不足，请减少选择后再试。</p>
+            <div v-for="item in jyReport" :key="item.id" class="jy-row">
+              <div class="jy-name"><strong>{{item.name || '成片 #' + item.id}}</strong>
+                <span>{{item.error ? '不可用' : fmtSize(item.bytes)}}</span>
+              </div>
+              <p class="rename-err" v-if="item.error">{{item.error}}</p>
+              <p class="note" v-for="(warning,i) in item.warnings" :key="i">{{warning}}</p>
+            </div>
+          </template>
+          <p v-if="jyCheck.error" class="rename-err" role="alert">{{jyCheck.error}}</p>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" :disabled="jyCheck.starting" @click="jyClose">{{jyCheck.fromQueue ? '返回队列' : '取消'}}</button>
+          <button type="button" class="btn btn-ghost" v-if="jyCheck.error || (!jyCheck.loading && (!jyUsable || jyNoSpace))"
+                  @click="jyPreview(jyCheck.tid, jyCheck.ids)">重新检查</button>
+          <button type="button" class="btn btn-primary" :aria-busy="jyCheck.starting"
+                  :disabled="jyCheck.loading || jyCheck.starting || !!jyCheck.error || !jyUsable || jyNoSpace" @click="jyStart">
+            <span class="spinner" v-if="jyCheck.starting"></span>
+            {{jyCheck.starting ? '正在排队…' : jyUsable && jyUsable !== jyCheck.items.length ? '仅继续可用项（' + jyUsable + '）' : jyDesktop ? '生成并发送' : '生成工程包'}}
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <div class="modal-body">
+          <p class="jy-lead" v-if="jyDesktop">「已发起导入」只表示系统已接收请求。请回到剪映首页核对任务列表和本地草稿。确认没有正在导入或已完成的同名工程后，再逐条重试。</p>
+          <p class="note" v-if="jyDesktop && isMac">若剪映显示两张同名卡片，它们可能指向同一份草稿。请暂停重发，先核对保存位置。位置相同时请勿删除任一张。</p>
+          <p class="note">手动导入请在剪映首页的草稿区选择「… → 导入外部剪映草稿」，打开对应的 .otioz 文件。</p>
+          <p class="note">工程包保存在 WAMX 数据目录的 jianying 文件夹中。取消会保留已生成的包，重启后不会自动重发。</p>
+          <section v-for="job in jyJobs" :key="job.job_id" class="jy-batch">
+            <div class="jy-name">
+              <strong>任务 #{{job.task_id}} · {{job.items.length}} 条</strong>
+              <button type="button" v-if="job.items.some(item => jyCanCancel(job,item))" class="btn btn-sm btn-ghost"
+                      :disabled="job.cancellingRest" @click="jyCancelRest(job)">取消未发送项</button>
+            </div>
+            <p v-if="job.error" class="rename-err" role="alert">{{job.error}}</p>
+            <p class="note" v-if="job.paused && jyDesktop && job.items.some(item => ['queued','packing','ready'].includes(item.state))">
+              本批自动发送已暂停，已生成的工程包仍可手动导入。
+            </p>
+            <div class="jy-row" v-for="item in job.items" :key="item.id">
+              <div class="jy-name">
+                <strong>{{item.name || '成片 #' + item.id}}</strong>
+                <span role="status">{{jyStatus(job,item)}}</span>
+              </div>
+              <p class="rename-err" v-if="job.issues[item.id] || item.error">{{job.issues[item.id] || item.error}}</p>
+              <p class="note" v-for="(warning,i) in item.warnings" :key="i">{{warning}}</p>
+              <p v-if="item.path" class="note jy-path">{{fmtSize(item.bytes)}} · {{item.path}}</p>
+              <div class="jy-actions" v-if="!job.lost">
+                <button type="button" class="btn btn-sm btn-ghost" v-if="item.path" @click="jyOpen(job,item)">打开工程包所在位置</button>
+                <button type="button" class="btn btn-sm btn-ghost" v-if="jyCanCancel(job,item)" :disabled="job.cancellingRest" @click="jyCancel(job,item)">取消</button>
+                <button type="button" class="btn btn-sm btn-ghost" v-if="item.state==='failed' || item.state==='cancelled'"
+                        @click="jyPreview(job.task_id,[item.id])">重新检查并重试</button>
+                <button type="button" class="btn btn-sm btn-ghost" v-if="jyManual(job,item)"
+                        :disabled="!!jySending || jyConfirming" @click="jyDispatch(job,item,true)">
+                  {{item.state==='sent' ? '重新发送' : '继续发送'}}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="modal-foot">
+          <div class="left" role="status">{{jyPending ? jyPending + ' 条处理中，关闭后继续' : '可从任务后台重新打开剪映队列'}}</div>
+          <button type="button" class="btn btn-primary" @click="jyClose">{{jyPending ? '后台继续' : '关闭'}}</button>
+        </div>
+      </template>
+    </div>
+  </div>
+
   <!-- ==================== 应用内确认弹窗 ==================== -->
   <div class="modal" v-if="confirmDlg.open" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
     <div class="modal-box small" style="width:min(var(--modal-w-confirm),94vw)">
@@ -3005,12 +3237,14 @@
   </div>
 
   <!-- B 成片多选批量条 -->
-  <div class="batch-bar" v-if="resSelMode && nav==='task' && taskTab==='r'" role="toolbar" aria-label="成片批量操作">
+  <div class="batch-bar" v-if="resSelMode && nav==='task' && taskTab==='r'" v-show="!jyPanel" role="toolbar" aria-label="成片批量操作">
     <span class="batch-cnt">已选 <b>{{resSelected.length}}</b> / {{taskResults.length}}</span>
     <button type="button" class="bbtn" title="全选（Ctrl/⌘+A）" @click="resSelectAllVisible">全选</button>
     <span class="bb-sep"></span>
     <button type="button" class="bbtn" :disabled="!resSelected.length" @click="openResRename">重命名</button>
     <button type="button" class="bbtn" :disabled="!resSelected.length" @click="resToLibrary">回传素材库</button>
+    <button type="button" class="bbtn" :disabled="!taskSel || !resSelected.length"
+            @click="jyPreview(taskSel.id, resSelected)">发送到剪映（{{resSelected.length}}）</button>
     <button type="button" class="bbtn" :disabled="!resSelected.length" @click="resExportManifest(true)">导出清单</button>
     <button type="button" class="bbtn danger" :disabled="!resSelected.length" title="删除（多选态可按 Delete）" @click="resBatchDelete">删除</button>
     <span class="bb-sep"></span>
@@ -3123,6 +3357,7 @@
 <script src="/static/license.js"></script>
 <script src="/static/update.js"></script>
 <script src="/static/library.js"></script>
+<script src="/static/jianying.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/frame.js"></script>
 </body>

@@ -29,7 +29,7 @@ function historyScope(item) {
 }
 
 const app = createApp({
-  mixins: [libraryWorkspace],
+  mixins: [libraryWorkspace, jianyingWorkspace],
   data() {
     return {
       nav: "lib",
@@ -67,7 +67,7 @@ const app = createApp({
       upd: {
         open: false, available: false, mandatory: false, platform: "", linkError: "",
         state: "idle", title: "", percent: 0, downloaded: 0, total: 0, speed: 0,
-        error: "", version: "", current: "", notes: "", url: "", path: "",
+        error: "", version: "", current: "", buildId: "", notes: "", url: "", path: "",
         canSelf: false, ctaText: "", metaText: "", pollTimer: null, applying: false,
       },
       /* v0.9.5 W1：首次启动引导（仅桌面客户端首次显示，localStorage 记忆） */
@@ -95,6 +95,9 @@ const app = createApp({
       packDrawerOpen: false, packSec: "spec", _packFocusBack: null,
       taskNamePreset: "default", taskNameTpl: "",
       taskNamePreview: "", taskNameUnknown: [], _namePreviewT: null,
+      nameSamples: [], namePreviewError: "", namePreviewRequest: 0,
+      nameRulesOpen: false, nameVariablesOpen: false, taskNameRules: [], namePicker: null,
+      namePositions: { before_seq: "序号前", after_seq: "序号后", start: "最前", end: "末尾" },
       taskAudioNorm: false, taskFill: "blur",
       // v4.77 比例过滤放宽：同比例优先，缺候选时回退其他比例 + 自动填充（默认开）
       taskAllowMixed: true,
@@ -289,7 +292,7 @@ const app = createApp({
     taskPlanBaseKey() {
       // 只换一批不会改变超量条数。候选快照在每次预检返回后另行核对。
       return JSON.stringify([this.taskReplay?.name, this.taskPlanInputs],
-        (key, value) => key === "selection_seed" ? undefined : value);
+        (key, value) => ["selection_seed", "name_tpl", "name_rules"].includes(key) ? undefined : value);
     },
     taskPlanItems() {
       return this.taskPlanInputs.map((item, i) => {
@@ -337,13 +340,14 @@ const app = createApp({
     taskCanStart() {
       return !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
         && !this.taskCheck.busy && !this.taskCheck.error && !this.taskCheck.blocked
-        && this.taskCheck.ready > 0 && !this.invalidMusic.length;
+        && this.taskCheck.ready > 0 && !this.invalidMusic.length && !this.nameRuleIssue;
     },
     taskStartNote() {
       if (!this.packCount) return "请先选择框架、条数和成片尺寸";
       if (this.packCount > 100) return "计划超过单任务 100 条上限";
       if (this.taskCheck.error) return "请返回创建任务，重新检查候选";
       if (this.taskCheck.busy) return "正在检查候选…";
+      if (this.nameRuleIssue) return this.nameRuleIssue;
       if (this.invalidMusic.length) return "请返回创建任务，处理超出条数的单条配乐";
       if (this.taskCheck.blocked && this.taskCheck.ready) return "请返回出片前检查，调整条数或确认允许重复";
       if (this.taskCheck.missing) return "预计跳过 " + this.taskCheck.missing + " 条，符合选材条件 " + this.taskCheck.ready + " 条";
@@ -377,6 +381,65 @@ const app = createApp({
       };
       return map[this.taskNamePreset] || map.default;
     },
+    // 同一个素材可在不同槽位用不同的裁剪，绑定按候选 ID 保留。
+    nameGroups() {
+      const groups = [];
+      for (const f of this.musicSingleItems) {
+        const slots = this._fwDetails[f.id]?.slots || [];
+        slots.forEach((slot, i) => {
+          for (const letter of ["a", "b", "c"]) {
+            const source = "槽位 " + (i + 1) + " · " + letter + " 组";
+            const candidates = slot.candidates.filter(c => c.letter === letter)
+              .map(c => ({ ...c, fid: f.id, source }));
+            if (candidates.length) groups.push({ key: slot.id + letter, candidates,
+              label: [f.name, source, slot.name].filter(Boolean).join(" · ") });
+          }
+        });
+      }
+      return groups;
+    },
+    nameCandidateMap() {
+      return new Map(this.nameGroups.flatMap(group => group.candidates.map(c => [c.id, c])));
+    },
+    nameRuleRows() {
+      if (this.taskNamePreset !== "custom") return [];
+      const selected = new Set(this.musicSingleItems.map(f => f.id));
+      const rows = [];
+      this.taskNameRules.forEach((rule, index) => {
+        const targets = rule.targets.filter(t => selected.has(t.fid));
+        if (!targets.length) return;
+        const choices = targets.map(t => this.nameCandidateMap.get(t.id));
+        const invalid = targets.some((t, i) => this._fwDetails[t.fid]?.slots && !choices[i]?.available);
+        const first = choices[0];
+        const label = invalid ? "候选已失效，重新选择" : !first ? "读取候选中…"
+          : first.source + "　" + first.media_name + (targets.length > 1 ? " 等 " + targets.length + " 个" : "");
+        rows.push({ index, rule, targets, invalid, label,
+          title: choices.map(c => c ? c.source + " · " + c.media_name + " · " + this.candTrimText(c) : "候选不可用").join("\n") });
+      });
+      return rows;
+    },
+    nameRuleIssue() {
+      if (this.taskReplay || this.taskNamePreset !== "custom") return "";
+      if (this.namePicker?.ids.length) return "请在输出规格中保存或取消候选选择";
+      if (this.nameRuleRows.some(r => r.invalid)) return "按素材加字有失效候选，请重新选择或移除规则";
+      if (this.nameRuleRows.some(r => !r.rule.text.trim())) return "请填写按素材添加的文字或移除规则";
+      return "";
+    },
+    nameUsedIds() {
+      return new Set(this.nameRuleRows.filter(r => r.index !== this.namePicker?.index)
+        .flatMap(r => r.targets.map(t => t.id)));
+    },
+    namePickerTags() {
+      return [...new Set((this.namePicker?.ids || []).flatMap(id => this.nameCandidateMap.get(id)?.tags || []))];
+    },
+    nameCanApply() {
+      const p = this.namePicker;
+      return p && p.text.trim() && [...p.text].length <= 60 && p.ids.length > 0
+        && p.ids.every(id => this.nameCandidateMap.get(id)?.available && !this.nameUsedIds.has(id));
+    },
+    nameLoadError() {
+      return this.musicSingleItems.some(f => this._fwDetails[f.id]?.error);
+    },
     /* v4.63：包装摘要（第一步摘要条 + 抽屉摘要卡同源；BGM/字幕 S5/S8 接入后改这里一处） */
     packCount() { return this.taskPlanInputs.reduce((n,it) => n + it.count * it.ratios.length, 0); },
     packSummaryItems() {
@@ -400,7 +463,7 @@ const app = createApp({
       ];
     },
     packSpecState() {
-      return (this.taskNamePreset !== "default" || !!(this.taskNameTpl || "").trim() || this.taskAudioNorm) ? "已设置" : "默认";
+      return (this.taskNamePreset !== "default" || this.taskAudioNorm) ? "已设置" : "默认";
     },
     /* v4.76：效果面板「全部关闭」可见性（任一效果开启时按钮可用） */
     fxAnyOn() {
@@ -671,11 +734,11 @@ const app = createApp({
       return Math.min(100, Math.round((j.done / j.total) * 100));
     },
     dialogDepth() {
-      return (this.destination ? 1 : 0) + (this.batchTagOpen ? 1 : 0) + (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
+      return (this.relinkDlg ? 1 : 0) + (this.destination ? 1 : 0) + (this.batchTagOpen ? 1 : 0) + (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
         (this.picker.open ? 1 : 0) + (this.ruleDlg ? 1 : 0) + (this.taskLogItem ? 1 : 0) + (this.taskPreviewItem ? 1 : 0) +
         (this.confirmDlg.open ? 1 : 0) + (this.nameDlg.open ? 1 : 0) + (this.shortcutsDlg ? 1 : 0) +
         (this.assetsDlg.open ? 1 : 0) + (this.trimDlg.open ? 1 : 0) +
-        (this.resRenameDlg.open ? 1 : 0) + (this.packDrawerOpen ? 1 : 0) +
+        (this.resRenameDlg.open ? 1 : 0) + (this.jyPanel ? 1 : 0) + (this.packDrawerOpen ? 1 : 0) +
         (this.musicUpload.open ? 1 : 0) + (this.musicTagsDlg.open ? 1 : 0) +
         (this.musicTrim.open ? 1 : 0) + (this.musicPick.open ? 1 : 0);
     },
@@ -832,11 +895,12 @@ const app = createApp({
           linkLabel: "关闭",
         };
       }
-      if (nav === "lib" && this.statsView.missing > 0) {
+      const issue = this.pathIssues.find(x => this.stats[x.key]);
+      if (nav === "lib" && issue) {
         return {
-          title, nums, mode: "expand", key: "missing",
-          stateText: this.statsView.missing + " 条素材失效待处理",
-          linkLabel: "查看失效",
+          title, nums, mode: "expand", key: issue.key,
+          stateText: this.stats[issue.key] + " 条素材" + issue.label,
+          linkLabel: "查看" + issue.label,
         };
       }
       if (nav === "fw") {
@@ -931,7 +995,9 @@ const app = createApp({
     musicTag() { this.$nextTick(() => this.updateSideInd()); },
     musicFavoriteOnly() { this.$nextTick(() => this.updateSideInd()); },
 
-    taskSelectionKey() { this.ensureFwDetails(); },
+    taskSelectionKey() { this.namePicker = null; this.ensureFwDetails(); },
+    taskNameRules: { deep: true, handler() { this.refreshNamePreview(); } },
+    taskPlan() { if (this.nameRuleRows.length) this.refreshNamePreview(); },
     taskPlanBaseKey() { this.planApprovals = {}; },
     taskPlanKey() { this.requestPlan(); },
     taskTab() {
@@ -960,6 +1026,7 @@ const app = createApp({
     this.initOnboarding();
     this.api("/api/version").then(info => {
       if (info?.version) this.upd.current = info.version;
+      if (info?.build_id) this.upd.buildId = info.build_id;
       if (!this.upd.platform) this.upd.platform = window.WAMX_Update.platform(info?.platform);
     }).catch(() => {});
     window.WAMX_Update.schedule(() => this.checkUpdate(false));
@@ -1257,6 +1324,9 @@ const app = createApp({
     beginApp() {
       if (this._booted) return;
       this._booted = true;
+      window.addEventListener("focus", this.schedulePathCheck);
+      document.addEventListener("visibilitychange", this.schedulePathCheck);
+      this.checkLibraryPaths();
       this.api("/api/scan/status").then(st => {
         if (st && st.running) { this.scanJob = Object.assign({}, this.scanJob, st); this.startScanPoll(); }
       }).catch(() => {});
@@ -1907,14 +1977,14 @@ const app = createApp({
       try { this.musicTags = await this.api("/api/tags?scope=music"); }
       catch (e) { console.warn("加载音乐标签失败", e); this.musicTags = []; }
     },
-    async loadMedia(append = false) {
+    async loadMedia(append = false, keep = false) {
       append = append === true;
       // 后台导入/扫描完成时，保留正在浏览的胶片和当前页，退出审片后再刷新。
-      if (!append && this.detail) { this.refreshOnClose = true; return; }
+      if (!append && this.detail && !keep) { this.refreshOnClose = true; return; }
       if (append) {
         if (this.loading || this.loadingMore || this.noMore) return;
         this.loadingMore = true;
-      } else {
+      } else if (!keep) {
         this.loading = true; this.loadError = "";
         this.libMenu = "";
         this.exitSelectMode();
@@ -1931,13 +2001,19 @@ const app = createApp({
         if (this.status) params.set("status", this.status);
         if (this.q) params.set("q", this.q);
         params.set("offset", append ? this.items.length : 0);
-        params.set("limit", this.pageSize);
+        params.set("limit", keep ? Math.max(this.items.length, this.pageSize) : this.pageSize);
         const d = await this.api("/api/media?" + params.toString());
         if (request !== this.libRequest) return;
         this.items = append ? this.items.concat(d.items) : d.items;
         this.total = d.total;
         this.noMore = this.items.length >= d.total;
-        this.markEnter(d.items, append);
+        if (keep) {
+          const visible = new Set(d.items.map(m => m.id));
+          this.selectedIds = this.selectedIds.filter(id => visible.has(id));
+          if (!visible.has(this.cursorId)) this.cursorId = this.anchorId = null;
+          this.loadError = "";
+          this.$nextTick(() => this.observeNewCards());
+        } else this.markEnter(d.items, append);
       } catch (e) {
         if (request !== this.libRequest) return;
         if (append) {
@@ -2161,7 +2237,7 @@ const app = createApp({
       if (m.split_status === "done") {
         const ok = await this.askConfirm({
           type: "danger", title: "重新拆条",
-          msg: "重新拆条会删除 <b>" + this.esc(m.name) + "</b> 的现有片段（含片段上已打的标签），并按新结果重建。",
+          msg: "按新镜头重新拆分 <b>" + this.esc(m.name) + "</b>？已改类、已打标签或已使用的片段会保留。",
           okText: "重新拆条",
         });
         if (!ok) return;
@@ -2288,7 +2364,7 @@ const app = createApp({
       }
     },
     finishScan(st) {
-      this.loadMedia(); this.loadStats();
+      this.refreshLibraryPaths(st.merged || {});
       const errs = (st && st.errors) || [];
       let msg;
       if (st && st.error) msg = "扫描失败：" + st.error;
@@ -2308,8 +2384,11 @@ const app = createApp({
       this.bcSetReceipt("重扫中…", "lib", "info");
       try {
         const d = await this.api("/api/rescan", { method: "POST" });
-        this.bcSetReceipt("重扫完成 · 新增 " + d.added + " · 失效 " + d.missing, "lib", "ok");
-        this.loadMedia(); this.loadStats();
+        await this.refreshLibraryPaths(d.merged);
+        const pending = this.pathIssues.filter(x => this.stats[x.key]).map(x => x.label + " " + this.stats[x.key]);
+        this.bcSetReceipt(["重扫完成", "新增 " + d.added, "更新路径 " + d.moved,
+          d.recovered && "已恢复 " + d.recovered, ...pending].filter(Boolean).join(" · "), "lib", pending.length ? "info" : "ok");
+        if (d.deferred) this.schedulePathCheck();
       } catch (e) { this.showToast("重扫失败：" + this.errText(e), "err"); }
     },
     async addFolder() {
@@ -2522,6 +2601,8 @@ const app = createApp({
            危险确认不响应 Esc，也不能在它背后偷偷改状态。 */
         if (this.shortcutsDlg) { this.shortcutsDlg = false; return; }
         if (this.confirmDlg.open) return;
+        if (this.relinkDlg) { this.closeRelink(); return; }
+        if (this.jyPanel) { this.jyClose(); return; }
         if (this.destination) { if (!this.destination.busy) this.destination = null; return; }
         if (this.batchTagOpen) { this.batchTagOpen = false; return; }
         if (this.libMenu) { this.libMenu = ""; return; }
@@ -3830,7 +3911,7 @@ const app = createApp({
       this.picker.items = d.items;
     },
     pickerToggle(m) {
-      if (m.status === "missing") return;
+      if (m.status !== "ok") return;
       const i = this.picker.selected.indexOf(m.id);
       if (i >= 0) this.picker.selected.splice(i, 1);
       else this.picker.selected.push(m.id);
@@ -3904,11 +3985,11 @@ const app = createApp({
         const wanted = this.tags.filter(t => tags.includes(t.name));
         if (wanted.length) {
           for (const t of wanted) {
-            const d = await this.api("/api/media?tag=" + t.id + "&kind=clip&ratio=" + ratio + "&limit=200");
+            const d = await this.api("/api/media?tag=" + t.id + "&kind=clip&status=ok&ratio=" + ratio + "&limit=200");
             for (const m of d.items) if (!existing.has(m.id)) ids.add(m.id);
           }
         } else {
-          const d = await this.api("/api/media?kind=clip&ratio=" + ratio + "&limit=200");
+          const d = await this.api("/api/media?kind=clip&status=ok&ratio=" + ratio + "&limit=200");
           for (const m of d.items) if (!existing.has(m.id)) ids.add(m.id);
         }
         if (!ids.size) return this.showToast("没有命中规则的新素材，可先检查标签与比例条件", "info");
@@ -4145,11 +4226,16 @@ const app = createApp({
       this.taskVary = { speed: false, mirror: false, zoom: false, color: false };
     },
     /* ── v4.58 输出与包装（字段名不变；v4.63 滑杆默认 20 / 50） ── */
-    taskOutputOpts() {
-      const tpl = this.taskNamePreset === "custom"
-        ? (this.taskNameTpl || "").trim() : this.taskNameTplResolved;
+    nameOptions(fid) {
+      const name_rules = this.nameRuleRows.map(({ targets, rule }) => ({
+        candidate_ids: targets.filter(t => t.fid === fid).map(t => t.id),
+        text: rule.text, position: rule.position,
+      })).filter(r => r.candidate_ids.length);
+      return { name_tpl: name_rules.length ? this.taskNameTpl : this.taskNameTplResolved, name_rules };
+    },
+    taskOutputOpts(fid) {
       return {
-        name_tpl: tpl || "",
+        ...this.nameOptions(fid),
         audio_norm: !!this.taskAudioNorm,
         fill: this.taskFill,
         cover_mode: this.taskCoverMode,
@@ -4247,7 +4333,7 @@ const app = createApp({
     },
     /* 摘要卡「全部恢复默认」：只恢复输出规格 / 画面 / 音频 BGM / 字幕 / 包装，不动任务内容 */
     resetPackDefaults() {
-      this.taskNamePreset = "default"; this.taskNameTpl = "";
+      this.resetNameOptions();
       this.taskAudioNorm = false;
       this.taskVary = { speed: false, mirror: false, zoom: false, color: false };
       this.taskVaryLevels = { speed: "std", mirror: "half", zoom: "std", color: "std" };
@@ -4261,35 +4347,96 @@ const app = createApp({
       this.refreshNamePreview();
       this.showToast("包装已恢复默认", "ok");
     },
+    resetNameOptions() {
+      this.taskNamePreset = "default"; this.taskNameTpl = "";
+      this.taskNameRules = []; this.namePicker = null;
+      this.nameRulesOpen = this.nameVariablesOpen = false;
+    },
     onNamePresetChange() {
       if (this.taskNamePreset === "custom" && !(this.taskNameTpl || "").trim()) {
         this.taskNameTpl = "{框架}_{序号}_{比例}";
       }
       this.refreshNamePreview();
     },
-    onNameTplInput() {
-      this.taskNamePreset = "custom";
+    insertNameToken(token) {
+      const input = this.$refs.nameTemplate;
+      if (!input) return;
+      if (token === "today") {
+        const now = new Date();
+        token = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+          .map(n => String(n).padStart(2, "0")).join(".");
+      }
+      const start = input.selectionStart;
+      const next = input.value.slice(0, start) + token + input.value.slice(input.selectionEnd);
+      this.nameVariablesOpen = false;
+      if (next.length > input.maxLength) {
+        input.focus();
+        return this.showToast("命名模板不能超过 120 个字符", "err");
+      }
+      this.taskNameTpl = next;
       this.refreshNamePreview();
+      this.$nextTick(() => {
+        input.focus();
+        input.setSelectionRange(start + token.length, start + token.length);
+      });
     },
-    /* 即时预览走后端同一套清洗规则（保证「预览 = 落盘文件名」） */
+    openNamePicker(row = null) {
+      this.ensureFwDetails();
+      this.namePicker = {
+        index: row?.index ?? -1, text: row?.rule.text || "",
+        position: row?.rule.position || "before_seq",
+        ids: (row?.targets || []).map(t => t.id).filter(id => this.nameCandidateMap.get(id)?.available),
+      };
+      this.$nextTick(() => this.$refs.nameChoices?.focus());
+    },
+    applyNamePicker() {
+      if (!this.nameCanApply) return;
+      const { index, text, position, ids } = this.namePicker;
+      const targets = ids.map(id => ({ id, fid: this.nameCandidateMap.get(id).fid }));
+      if (index < 0) this.taskNameRules.push({ text, position, targets });
+      else {
+        // 未勾选的框架不参与本次编辑，也不会提交。
+        const old = this.taskNameRules[index];
+        const hidden = old.targets.filter(t => !this.musicSingleItems.some(f => f.id === t.fid));
+        if (hidden.length) this.taskNameRules.push({ ...old, targets: hidden });
+        this.taskNameRules.splice(index, 1, { text, position, targets });
+      }
+      this.namePicker = null;
+      this.$nextTick(() => this.$refs.addNameRule?.focus());
+    },
+    /* 预览只读已确认的选片参数，不写种子、计划或超量确认。 */
     refreshNamePreview() {
-      if (this._namePreviewT) clearTimeout(this._namePreviewT);
+      clearTimeout(this._namePreviewT);
+      const request = ++this.namePreviewRequest;
+      this.nameSamples = []; this.namePreviewError = "";
+      this.taskNamePreview = ""; this.taskNameUnknown = [];
+      if (this.taskReplay) return;
       this._namePreviewT = setTimeout(async () => {
-        const fw = this.taskFws.find(f => f.checked) || this.taskFws[0];
-        const q = new URLSearchParams({
-          tpl: this.taskNameTplResolved || "",
-          framework: (fw && fw.name) || "框架",
-          ratio: this.taskRatios[0] || "9:16",
-          seq: "1",
-          item: "1",
-        });
         try {
-          const d = await this.api("/api/naming/preview?" + q.toString());
-          this.taskNamePreview = d.name || "";
+          let d;
+          if (this.nameRuleRows.length) {
+            if (this.taskPlan?.key !== this.taskPlanKey || !this.taskPlan?.data) {
+              this.namePreviewError = this.taskCheck.busy ? "正在检查候选…" : "请先检查选片计划";
+              return;
+            }
+            const items = this.taskPlanItems.map((it, i) => ({
+              ...it, ...this.taskPlan.data.items[i], ...this.nameOptions(it.framework_id),
+            }));
+            d = await this.api("/api/naming/preview", { method: "POST", body: { items } });
+          } else {
+            const fw = this.taskFws.find(f => f.checked) || this.taskFws[0];
+            const q = new URLSearchParams({ tpl: this.taskNameTplResolved, framework: fw?.name || "框架",
+              ratio: this.taskRatios[0] || "9:16", seq: "1", item: "1" });
+            d = await this.api("/api/naming/preview?" + q.toString());
+          }
+          if (request !== this.namePreviewRequest) return;
+          this.nameSamples = d.samples || [];
+          this.taskNamePreview = d.name || this.nameSamples[0]?.name || "";
           this.taskNameUnknown = d.unknown || [];
+          if (!this.taskNamePreview) this.namePreviewError = "暂无可出片的搭配";
         } catch (e) {
-          this.taskNamePreview = "";
-          this.taskNameUnknown = [];
+          if (request !== this.namePreviewRequest) return;
+          this.namePreviewError = this.errText(e, "命名预览失败");
         }
       }, 180);
     },
@@ -4337,6 +4484,7 @@ const app = createApp({
     },
     closeTrimDlg() { this.trimDlg.open = false; },
     trimVideoError() {
+      this.schedulePathCheck();
       if (!this.trimDlg.err) {
         this.trimDlg.err = "视频加载失败：素材文件可能已被移动或删除。";
       }
@@ -4471,7 +4619,7 @@ const app = createApp({
       this.taskVary = { speed: false, mirror: false, zoom: false, color: false };
       this.taskVaryLevels = { speed: "std", mirror: "half", zoom: "std", color: "std" };
       /* v4.58：输出与包装恢复默认（命名默认 / 音量关 / 填充模糊 / 封面首帧） */
-      this.taskNamePreset = "default"; this.taskNameTpl = "";
+      this.resetNameOptions();
       this.taskAudioNorm = false; this.taskFill = "blur";
       this.taskAllowMixed = true;   /* v4.77 跨比例回退默认开 */
       this.taskCoverMode = "first"; this.taskCoverSec = 1;
@@ -4491,7 +4639,7 @@ const app = createApp({
         const items = this.taskPlanItems.map((it,i) => {
           const { selection_seed, selection_version, plan_digest } = this.taskPlan.data.items[i];
           return { ...it, selection_seed, selection_version, plan_digest,
-            ...(replay ? {} : { vary, ...this.taskOutputOpts() }) };
+            ...(replay ? {} : { vary, ...this.taskOutputOpts(it.framework_id) }) };
         });
         const total = this.packCount;
         const body = replay
@@ -4689,6 +4837,7 @@ const app = createApp({
             swap_mode: letter && legacy ? "fixed" : c.swap_mode || "fixed",
             allow_mixed_ratio: c.allow_mixed_ratio !== false, selection_seed: c.selection_seed || newSelectionSeed(),
             vary: c.vary || {}, name_tpl: c.name_tpl || "", audio_norm: !!c.audio_norm,
+            name_rules: c.name_rules || [],
             fill: c.fill || "blur", cover_mode: c.cover_mode || "first", cover_sec: c.cover_sec || 0,
             watermark: c.watermark || {}, cta: c.cta || {},
           };
@@ -4948,7 +5097,7 @@ const app = createApp({
       const v = this.bcView;
       if (this.nav === "lib") {
         if (this.importError) { this.importError = null; return; }
-        if (this.status !== "missing") this.setStatus("missing");
+        if (this.status !== v.key && this.pathIssues.some(x => x.key === v.key)) this.setStatus(v.key);
         return;
       }
       if (this.nav === "fw") {

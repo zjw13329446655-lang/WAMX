@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import gc
 import itertools
 import json
 import math
@@ -17,12 +18,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-TMP = tempfile.TemporaryDirectory(prefix="wamx-selection-plan-")
-ROOT = Path(TMP.name)
-os.environ.update(QCMIX_DATA_ROOT=str(ROOT), QCMIX_LIBRARY_DIR=str(ROOT / "library"),
-                  QCMIX_OUTPUT_DIR=str(ROOT / "output"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
-from qcmix import api, db, selection, tasks  # noqa: E402
+# api 首次导入会加载剪映路由并取走会话变量，测试不使用外部会话。
+with (patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] / "backend"), *sys.path]),
+      patch.dict(os.environ, WAMX_JY_SESSION="")):
+    from qcmix import api, db, naming, selection, tasks
 
 
 class IndexTest(unittest.TestCase):
@@ -51,12 +50,27 @@ class IndexTest(unittest.TestCase):
 class SelectionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 同进程的其他测试可能已导入 db、tasks，单改环境变量不会重算模块路径。
+        # 在任何 SQLite 连接之前切换，初始化失败也由 unittest 逆序恢复。
+        temp = cls.enterClassContext(tempfile.TemporaryDirectory(prefix="wamx-selection-plan-"))
+        # 在 Windows 清理临时目录前释放 SQLite 的循环引用和文件句柄。
+        cls.addClassCleanup(gc.collect)
+        cls.root = root = Path(temp).resolve()
+        library, output = root / "library", root / "output"
+        cls.enterClassContext(patch.dict(os.environ, QCMIX_DATA_ROOT=str(root),
+                                        QCMIX_LIBRARY_DIR=str(library), QCMIX_OUTPUT_DIR=str(output)))
+        cls.enterClassContext(patch.multiple(
+            db, DATA_ROOT=root, LIBRARY_ROOT=library, DB_PATH=library / "library.db",
+            THUMB_DIR=library / ".thumbs", CLIP_DIR=library / ".segments",
+            COVER_DIR=library / ".covers", ASSET_DIR=library / "assets",
+            MUSIC_DIR=library / "music", UPLOAD_DIR=library / "media", BACKUP_DIR=library / "backups",
+        ))
+        cls.enterClassContext(patch.object(tasks, "OUTPUT_ROOT", output))
+        for module in (api, tasks.utils, tasks.asr):
+            cls.enterClassContext(patch.object(module, "DATA_ROOT", root))
         db.init_db()
         cls.client = TestClient(api.app)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.close()
+        cls.addClassCleanup(cls.client.close)
 
     def setUp(self):
         self.conn = db.connect()
@@ -83,7 +97,7 @@ class SelectionTest(unittest.TestCase):
 
     def add(self, slot, letter="a", ratio="9:16", mid=None, trim=(None, None)):
         if not mid:
-            path = ROOT / f"clip-{self.conn.total_changes}-{slot}"
+            path = self.root / f"clip-{self.conn.total_changes}-{slot}"
             path.write_bytes(b"clip")
             mid = self.conn.execute(
                 "INSERT INTO media(name,abs_path,duration,ratio,width,height) "
@@ -99,7 +113,7 @@ class SelectionTest(unittest.TestCase):
 
     def preview(self, *items):
         res = self.client.post("/api/tasks/preview", json={"items": list(items) or [self.item],
-                                                          "output_dir": str(ROOT / "no-write")})
+                                                          "output_dir": str(self.root / "no-write")})
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()["data"]
 
@@ -122,6 +136,133 @@ class SelectionTest(unittest.TestCase):
 
     def task(self, tid):
         return dict(self.conn.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
+
+    def test_custom_name_preserves_existing_files(self):
+        # 已有成片避让为「试拍_2」后，流拷贝清单和任务收尾都不能碰同名文档。
+        tid = self.submit(self.request(dict(self.item, count=1, name_tpl="试拍")))
+        dest = self.root / "output" / f"task_{tid}"
+        dest.mkdir(parents=True)
+        old, note = dest / "试拍.mp4", dest / "试拍_2.txt"
+        old.write_bytes(b"old video")
+        note.write_bytes(b"old notes")
+        existing = [dest / ".subs" / "keep.srt", dest / ".bgm-local.wav"]
+        existing[0].parent.mkdir()
+        for file in existing:
+            file.write_bytes(b"keep")
+        manifests = []
+
+        def fail_render(cmd):
+            if "concat" in cmd:
+                manifests.append(Path(cmd[cmd.index("-i") + 1]))
+            raise RuntimeError("模拟流拷贝失败、重编码失败")
+
+        with (patch.object(tasks.utils, "ffmpeg", return_value="ffmpeg"),
+              patch.object(tasks.utils, "probe", return_value={}),
+              patch.object(tasks.utils, "run", fail_render)):
+            tasks.run_task(tid)
+        self.assertEqual(len(manifests), 1)
+        self.assertNotEqual(manifests[0], note)
+        self.assertFalse(manifests[0].exists())
+        self.assertEqual(old.read_bytes(), b"old video")
+        self.assertEqual(note.read_bytes(), b"old notes")
+        for file in existing:
+            self.assertEqual(file.read_bytes(), b"keep")
+
+    def test_name_rule_order_and_literals(self):
+        tpl = "样片-2026.12.21-画面甲-测试-样本乙-{序号}"
+        rules = [dict(candidate_ids=[4, 3], text="实测", position="before_seq"),
+                 dict(candidate_ids=[2], text="素材丙", position="before_seq")]
+        words = naming.matched_words(rules, [{"id": 2}, {"id": 3}, {"id": 4}])
+        self.assertEqual(naming.render_stem(tpl, seq=2, words=words),
+                         "样片-2026.12.21-画面甲-测试-样本乙-素材丙-实测-002")
+        self.assertEqual(naming.render_stem(tpl, words=naming.matched_words(rules, [{"id": 1}])),
+                         "样片-2026.12.21-画面甲-测试-样本乙-001")
+        self.assertEqual(naming.matched_words(rules, [{"candidate_id": 2}]), [("素材丙", "before_seq")])
+        self.assertEqual(naming.render_stem("样片_{序号}_{序号}", words=words), "样片_素材丙_实测_001_001")
+        self.assertEqual(naming.render_stem("样片 {序号}", words=words), "样片 素材丙 实测 001")
+        self.assertEqual(naming.render_stem("样片-", words=words), "样片-素材丙-实测")
+        self.assertEqual(naming.render_stem("样片 ", words=words), "样片 素材丙 实测")
+        self.assertEqual(naming.render_stem("{序号}", words=[("{日期}/测试", "before_seq")]), "{日期}-测试-001")
+        positions = [("甲", "start"), ("乙", "before_seq"), ("丙", "after_seq"), ("丁", "end")]
+        self.assertEqual(naming.render_stem("片_{序号}_{比例}", ratio="9:16", words=positions),
+                         "甲-片_乙_001_丙_9x16-丁")
+        self.assertEqual(naming.render_stem("{序号}", words=positions), "甲-乙-001-丙-丁")
+        self.assertEqual(naming.render_stem("片", words=positions), "甲-片-乙-丙-丁")
+        long = naming.render_stem("a" * 110 + "_{序号}_{比例}", ratio="9:16", words=words)
+        self.assertLessEqual(len(long), 120)
+        self.assertTrue(long.endswith("素材丙_实测_001_9x16"))
+
+    def test_long_name_keeps_matched_words_and_sequence(self):
+        first, second = "甲组" + "甲" * 36 + "甲尾", "乙组" + "乙" * 36 + "乙尾"
+        for tpl in ("长" * 115 + "_{序号}", "{序号}_" + "长" * 115, "长" * 120):
+            for positions in itertools.product(naming.RULE_POSITIONS, repeat=2):
+                with self.subTest(tpl=tpl, positions=positions):
+                    words = list(zip((first, second), positions))
+                    stem = naming.render_stem(tpl, seq=12, words=words)
+                    self.assertLessEqual(len(stem), naming.MAX_STEM)
+                    self.assertIn(first, stem)
+                    self.assertIn(second, stem)
+                    self.assertEqual(stem.count("012"), int("{序号}" in tpl))
+        stem = naming.render_stem("长" * 115 + "_{序号}", seq=12,
+                                  words=[(first, "before_seq"), (second, "before_seq")])
+        self.assertTrue(stem.endswith(f"_{first}_{second}_012"))
+
+    def test_long_name_preview_keeps_sequence_on_miss(self):
+        fid, (slot,) = self.framework([2])
+        cid = self.conn.execute("SELECT max(id) FROM candidates WHERE slot_id=?", (slot,)).fetchone()[0]
+        item = dict(self.item, framework_id=fid, swap_mode="cycle", count=2,
+                    name_tpl="长" * 111 + "{日期}_{序号}",
+                    name_rules=[dict(candidate_ids=[cid], text="实测", position="before_seq")])
+        preview = self.preview(item)["name_samples"]
+        self.assertEqual([s["matched"] for s in preview], [False, True])
+        self.assertTrue(preview[0]["name"].endswith("_001.mp4"))
+        self.assertTrue(preview[1]["name"].endswith("_实测_002.mp4"))
+        self.assertTrue(all(len(s["name"]) <= naming.MAX_STEM + 4 for s in preview))
+
+    def test_name_rule_late_match_preview_and_save(self):
+        fid, (slot,) = self.framework([6])
+        cid = self.conn.execute("SELECT max(id) FROM candidates WHERE slot_id=?", (slot,)).fetchone()[0]
+        item = dict(self.item, framework_id=fid, swap_mode="cycle", count=6)
+        token = self.preview(item)["items"][0]
+        rule = dict(candidate_ids=[cid], text="甲", position="before_seq")
+        item.update(name_tpl="样片-{序号}", name_rules=[rule])
+        self.assertEqual(self.preview(item)["items"][0], token)
+        body = dict(items=[dict(item, **token)])
+        samples = self.client.post("/api/naming/preview", json=body).json()["data"]["samples"]
+        self.assertEqual([s["name"] for s in samples], ["样片-001.mp4", "样片-甲-006.mp4"])
+        saved = json.loads(self.task(self.submit(body))["config"])
+        self.assertEqual(saved[0]["name_rules"], [rule])
+        # 候选同素材同裁剪时去重只保留首个，不把名字转移给它。
+        mid = self.conn.execute("SELECT media_id FROM candidates WHERE id=?", (cid,)).fetchone()[0]
+        self.add(slot, mid=mid)
+        self.submit(body, 409)
+        duplicate = self.conn.execute("SELECT max(id) FROM candidates WHERE slot_id=?", (slot,)).fetchone()[0]
+        rule["candidate_ids"] = [duplicate]
+        item["swap_mode"] = "unique"
+        unchanged = self.request(item)
+        miss = self.client.post("/api/naming/preview", json=unchanged).json()["data"]["samples"]
+        self.assertEqual([s["matched"] for s in miss], [False])
+
+    def test_name_rule_validation_and_replay(self):
+        cid = self.plan().picks[0][0]["id"]
+        rule = dict(candidate_ids=[cid], text="实测", position="before_seq")
+        for rules in ([rule, rule], [dict(rule, candidate_ids=[])], [dict(rule, text=" ")],
+                      [dict(rule, position="unknown")], [dict(rule, text="字" * 61)],
+                      [dict(rule, candidate_ids=[-1])]):
+            body = self.request()
+            body["items"][0]["name_rules"] = rules
+            self.submit(body, 400)
+        for slot in self.slots:
+            self.add(slot, "b")
+        changed = self.request(dict(self.item, count=1, group_scope="b", name_rules=[rule]))
+        samples = self.client.post("/api/naming/preview", json=changed).json()["data"]["samples"]
+        self.assertEqual([s["matched"] for s in samples], [False])
+        self.conn.execute("DELETE FROM candidates WHERE id=?", (cid,))
+        self.conn.commit()
+        self.add(self.slots[0])
+        stale = self.client.post("/api/tasks/preview", json=changed)
+        self.assertEqual(stale.status_code, 400)
+        self.assertIn("已失效", stale.json()["detail"])
 
     def test_four_slots_and_legacy_scope(self):
         for slot in self.slots:
@@ -246,7 +387,7 @@ class SelectionTest(unittest.TestCase):
     def test_preview_and_worker_revalidation(self):
         for change in ("position=1", "trim_in=0.2,trim_out=1.7", "letter='b'"):
             req = self.request()
-            self.assertFalse((ROOT / "no-write").exists())
+            self.assertFalse((self.root / "no-write").exists())
             self.conn.execute(f"UPDATE candidates SET {change} WHERE slot_id=?", (self.slots[1],))
             self.conn.commit()
             self.submit(req, 409)
@@ -263,7 +404,7 @@ class SelectionTest(unittest.TestCase):
         t = self.task(tid)
         self.assertEqual(t["status"], "error")
         self.assertIn(selection.STALE, t["log"])
-        self.assertFalse((ROOT / "output" / f"task_{tid}").exists())
+        self.assertFalse((self.root / "output" / f"task_{tid}").exists())
         path.with_suffix(".moved").rename(path)
         self.submit(self.request())
         req = self.request()
@@ -284,7 +425,7 @@ class SelectionTest(unittest.TestCase):
             self.submit({"items": [{**req["items"][0], key: {"asset_id": mark}}]}, 400)
         self.submit(dict(req, music=dict(enabled=True, track_ids=[song])), 400)
         self.submit(dict(req, output_dir="relative/path"), 400)
-        self.submit(dict(req, output_dir=str(ROOT / "valid-dir")))
+        self.submit(dict(req, output_dir=str(self.root / "valid-dir")))
 
     def test_failure_positions_and_subtitle_scope(self):
         item = dict(self.item, count=3)
@@ -326,7 +467,4 @@ class SelectionTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    try:
-        unittest.main(verbosity=2)
-    finally:
-        TMP.cleanup()
+    unittest.main(verbosity=2)

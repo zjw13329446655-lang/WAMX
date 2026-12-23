@@ -4,7 +4,7 @@
 0. 白盒/纯函数：字幕配置兜底（坏 JSON / 非法枚举 / crop 不贴边降级）、样式映射
    （字号 14/16/20、MarginV 24/80、描边/背景条/字体）、subtitles 滤镜串
    （必须带 original_size、Windows 盘符冒号转义）、中文硬换行（不丢字、不横向裁切）；
-1. 结构/迁移：新库 tasks.subtitle 列 + user_version=当前 SCHEMA_VERSION（4）；真实库副本 v2→v3 幂等迁移；
+1. 结构/迁移：新库 tasks.subtitle 列 + user_version=当前 SCHEMA_VERSION；真实库副本 v2 起幂等迁移；
    真实 library/ 只读不动（版本/mtime/表结构不变）；
 2. 配置校验与默认行为：POST /api/tasks 的 subtitle 归一/持久化（默认值、未知字段忽略）与
    错误分支（选区越界/宽高不足/枚举/类型/非对象 → 中文 400，且不建任务）；**省略 subtitle
@@ -580,14 +580,13 @@ def temp_db_info() -> dict:
 
 
 def test_temp_db() -> None:
-    print("[结构] 临时库 tasks.subtitle 列 + user_version=3", flush=True)
+    print("[结构] 临时库 tasks.subtitle 列 + user_version", flush=True)
     source = (ROOT / "backend" / "qcmix" / "db.py").read_text(encoding="utf-8")
     match = re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", source)
-    # v0.9.6 起 SCHEMA_VERSION=5（P0-A2 任务状态），跟当前值核对，避免硬编码过时
-    check("结构：SCHEMA_VERSION 为当前值（v0.9.6 起 = 5）",
-          int(match.group(1)) if match else None, 5)
+    schema = int(match.group(1)) if match else None
+    check("结构：可读取 SCHEMA_VERSION", schema is not None, True)
     info = temp_db_info()
-    check("结构：临时库 user_version=当前 SCHEMA_VERSION（5）", info["version"], 5)
+    check("结构：临时库 user_version=当前 SCHEMA_VERSION", info["version"], schema)
     check("结构：tasks 有 subtitle 列", "subtitle" in info["tasks_cols"], True)
 
 
@@ -796,6 +795,32 @@ def scenario_config(client, fw_id: int, source: Path | None = None) -> None:
 
 
 # ---------------- 3. S6 遮挡渲染 ----------------
+
+def test_blur_bounds() -> None:
+    """按真实滤镜链处理一帧黑白竖线，覆盖横屏默认框和最小 2×2 像素框。"""
+    for w, h, box in [
+        (640, 360, tasks.SUBTITLE_DEFAULT_BOX),
+        (1920, 1080, tasks.SUBTITLE_DEFAULT_BOX),
+        (540, 960, tasks.SUBTITLE_DEFAULT_BOX),
+        (640, 360, dict(x=0, y=0, w=2, h=3)),
+        (192, 108, dict(x=0, y=0, w=1, h=1)),
+    ]:
+        label = f"模糊选区 {w}×{h} / {box['w']}%×{box['h']}%"
+        chains: list[str] = []
+        out, _ = tasks._occlusion_chains(0, "[0:v]", "", dict(style="blur", box=box), w, h, chains)
+        proc = subprocess.run([
+            utils.ffmpeg(), "-v", "error", "-f", "lavfi", "-i",
+            f"nullsrc=s={w}x{h},geq=lum='16+219*mod(X,2)':cb=128:cr=128",
+            "-filter_complex", ";".join(chains), "-map", out, "-frames:v", "1",
+            "-pix_fmt", "yuv420p", "-f", "rawvideo", "-",
+        ], capture_output=True)
+        check(label + "：滤镜完成", proc.returncode, 0, proc.stderr.decode("utf-8", "replace")[:200])
+        if not proc.returncode:
+            y = round(h * box["y"] / 100)
+            plane = proc.stdout[:w * h]
+            check_lt(label + "：框内对比度下降", abs(plane[y*w] - plane[y*w + 1]), 50)
+            check(label + "：框外原样保留", plane[-2:], bytes([16, 235]))
+
 
 def scenario_occlusion(client, fw: int, fw_hi: int, source_clip: Path | None = None) -> dict:
     print("[遮挡] blur / bar / crop / 降级 / 不同分辨率（抽帧方差·均值 + 强制重编码）", flush=True)
@@ -1261,6 +1286,7 @@ def main() -> int:
     if SKIP_REGRESSION:
         print("（--skip-regression：跳过回归脚本）")
     real_before = real_db_snapshot()
+    test_blur_bounds()
     reset_cache_dirs()
     print("[素材] 生成遮挡测试素材（540×960 / 1080×1920 底部条纹）+ CTA 图 + BGM",
           flush=True)

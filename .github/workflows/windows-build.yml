@@ -61,8 +61,13 @@ jobs:
         run: |
           $env:QCMIX_FFMPEG_DIR = Join-Path $PWD 'tools/ffmpeg/win-amd64'
           $env:PATH = "$env:QCMIX_FFMPEG_DIR;$env:PATH"
-          foreach ($suite in 'verify_update_core','verify_build_info','verify_p0_import','verify_p0_av','verify_release_pipeline','verify_windows_update') {
-            ./.venv/Scripts/python.exe "work/audit/$suite.py"
+          $suites = @(
+            'verify_update_core', 'verify_build_info', 'verify_p0_import', 'verify_p0_av'
+            'verify_library_paths', 'verify_selection_plan', 'verify_otio_timeline', 'verify_otioz'
+            'verify_jianying_queue', 'verify_release_pipeline', 'verify_windows_update'
+          )
+          foreach ($suite in $suites) {
+            & './.venv/Scripts/python.exe' "work/audit/$suite.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: 缓存模型和 Rust 依赖
@@ -89,7 +94,7 @@ jobs:
           git status --short
           git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
-      - name: 在 0.9.7 目录覆盖安装，验证模型、原生更新、重启及数据保留
+      - name: 覆盖 0.9.7 安装，验证 0.9.7 和 0.9.10 的程序替换、重启及数据保留
         timeout-minutes: 20
         run: |
           $out = "dist-release/$env:GITHUB_SHA/windows"

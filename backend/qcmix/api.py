@@ -14,12 +14,12 @@ from typing import Any
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, StrictBool, StrictInt
 
 from . import assets as assets_mod
 from . import music as music_mod
 from . import update as update_mod
-from . import db, library, naming, results_ops, selection
+from . import db, jianying, library, media_paths, naming, relink, results_ops, selection
 from .utils import DATA_ROOT, PROJECT_ROOT
 from .version import __version__
 
@@ -36,6 +36,7 @@ class UIStaticFiles(StaticFiles):
 
 
 app = FastAPI(title="qcmix 素材库", docs_url=None, redoc_url=None)
+app.include_router(jianying.router)
 app.mount("/static", UIStaticFiles(directory=WEB_DIR / "static"), name="static")
 
 
@@ -141,6 +142,8 @@ def stats():
                 "clips": c("SELECT COUNT(*) FROM media WHERE kind='clip'"),
                 "favorites": c("SELECT COUNT(*) FROM media WHERE rating=5"),
                 "missing": c("SELECT COUNT(*) FROM media WHERE status='missing'"),
+                "review": c("SELECT COUNT(*) FROM media WHERE status='review'"),
+                "offline": c("SELECT COUNT(*) FROM media WHERE status='offline'"),
                 "unfiled": c("SELECT COUNT(*) FROM media WHERE folder_id IS NULL"),
                 "folders": c("SELECT COUNT(*) FROM folders"),
                 "tags": c("SELECT COUNT(*) FROM tags WHERE scope='media'"),
@@ -514,6 +517,53 @@ def delete_tag(tag_id: int):
 
 # ---------- 素材 ----------
 
+@app.post("/api/library/check")
+def library_check():
+    with db.connect() as conn:
+        try:
+            return ok(media_paths.check(conn))
+        except (ValueError, OSError, sqlite3.Error):
+            raise err("未能安全更新素材路径，已保留原记录。请检查磁盘空间和读写权限。", 409)
+
+
+class RelinkIn(BaseModel):
+    directory: str
+    destination: str
+
+
+class RelinkConfirm(RelinkIn):
+    token: str
+    confirm_legacy: StrictBool = False
+
+
+@app.get("/api/library/relink/groups")
+def relink_groups():
+    with db.connect() as conn:
+        return ok(relink.groups(conn))
+
+
+@app.post("/api/library/relink/preview")
+def preview_relink(body: RelinkIn):
+    with db.connect() as conn:
+        try:
+            conn.execute("BEGIN")
+            return ok(relink.preview(conn, body.directory, body.destination))
+        except ValueError as exc:
+            raise err(str(exc))
+        except (OSError, RuntimeError, sqlite3.Error):
+            raise err("无法核对该目录，请检查路径、磁盘和读取权限")
+
+
+@app.post("/api/library/relink/confirm")
+def confirm_relink(body: RelinkConfirm):
+    with db.connect() as conn:
+        try:
+            return ok(relink.apply(conn, body.directory, body.destination, body.token, body.confirm_legacy))
+        except ValueError as exc:
+            raise err(str(exc), 409)
+        except (OSError, RuntimeError, sqlite3.Error):
+            raise err("无法安全完成关联，已保留原记录。请检查磁盘和读写权限。", 409)
+
 @app.get("/api/media")
 def media_list(
     folder: int | None = None,
@@ -621,17 +671,34 @@ def media_reveal(media_id: int):
 @app.delete("/api/media/{media_id}")
 def media_delete(media_id: int, remove_file: bool = False):
     with db.connect() as conn:
-        library.delete_media(conn, media_id, remove_file=remove_file)
+        try:
+            library.delete_media(conn, media_id, remove_file=remove_file)
+        except ValueError as exc:
+            raise err(str(exc), 409)
         return ok()
+
+
+class KindChange(BaseModel):
+    ids: list[StrictInt]
+    kind: str
+
+
+@app.post("/api/media/change-kind")
+def change_media_kind(body: KindChange):
+    with db.connect() as conn:
+        try:
+            return ok(library.change_kind(conn, body.ids, body.kind))
+        except ValueError as exc:
+            raise err(str(exc), 409)
 
 
 @app.get("/api/media/{media_id}/file")
 def media_file(media_id: int):
     with db.connect() as conn:
-        row = conn.execute("SELECT abs_path FROM media WHERE id = ?", (media_id,)).fetchone()
-        if row is None or not Path(row["abs_path"]).is_file():
-            raise err("文件不存在", 404)
-        return FileResponse(row["abs_path"])
+        row = conn.execute("SELECT abs_path,status FROM media WHERE id = ?", (media_id,)).fetchone()
+        if not row or not media_paths.readable(conn, media_id, Path(row["abs_path"]), row["status"]):
+            raise err("原文件不可用，请重新检查或关联文件夹", 404)
+        return FileResponse(row["abs_path"], headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/thumb/{media_id}")
@@ -668,7 +735,11 @@ def upload(files: list[UploadFile] = File(...), folder: int | None = None, kind:
                 with tmp.open("wb") as out:
                     while chunk := f.file.read(1024 * 1024):
                         out.write(chunk)
-                final = library.unique_media_path(db.UPLOAD_DIR, original)
+                candidate = library.unique_media_path(db.UPLOAD_DIR, original, conn)
+                # 并发导入或用户刚恢复原件时，不能替换或在失败分支删除对方的文件。
+                with candidate.open("xb"):
+                    pass
+                final = candidate
                 os.replace(tmp, final)
                 ids.append(library.import_file(
                     conn, final, folder_id=folder, kind=kind,
@@ -739,7 +810,7 @@ def scan(body: ScanIn):
         raise err("kind 只能是 video（成片）或 clip（片段）")
     if SCAN["running"]:
         raise err("已有扫描在进行中，先等它完成或点「取消扫描」")
-    dir_path = Path(body.dir).expanduser()
+    dir_path = Path(body.dir).expanduser().resolve()
     if not dir_path.is_dir():
         raise err(f"不是文件夹：{dir_path}")
     with db.connect() as conn:
@@ -809,24 +880,18 @@ def do_rescan():
 def _split_job(media_id: int) -> None:
     try:
         with db.connect() as conn:
-            library.split_to_clips(conn, media_id)
+            library.split_to_clips(conn, media_id, claimed=True)
     except Exception as e:
-        with db.connect() as conn:
-            conn.execute("UPDATE media SET split_status='error' WHERE id = ?", (media_id,))
-            conn.commit()
         print(f"[split] {media_id}: {e}")
 
 
 @app.post("/api/media/{media_id}/split")
 def split(media_id: int, background: BackgroundTasks):
     with db.connect() as conn:
-        item = library.get_media(conn, media_id)
-        if item is None:
-            raise err("素材不存在", 404)
-        if item["split_status"] == "processing":
-            raise err("正在拆条中")
-        conn.execute("UPDATE media SET split_status='processing' WHERE id = ?", (media_id,))
-        conn.commit()
+        try:
+            library.begin_split(conn, media_id)
+        except ValueError as exc:
+            raise err(str(exc), 409)
     background.add_task(_split_job, media_id)
     return ok()
 
@@ -843,6 +908,15 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
     slots = []
     # 仅向工作台返回可用性。素材被外部移动后，即使尚未重扫，也不能计作可出片。
     available: dict[int, bool] = {}
+    # 取字只读素材标签。这里的展示信息不放入选片快照，改标签不换搭配。
+    labels: dict[int, list[str]] = {}
+    for row in conn.execute(
+        "SELECT DISTINCT mt.media_id, t.name, t.sort_order FROM slots s "
+        "JOIN candidates c ON c.slot_id=s.id JOIN media_tags mt ON mt.media_id=c.media_id "
+        "JOIN tags t ON t.id=mt.tag_id WHERE s.framework_id=? AND t.scope='media' "
+        "ORDER BY t.sort_order, t.name", (fid,)
+    ):
+        labels.setdefault(row["media_id"], []).append(row["name"])
     for s in conn.execute(
         "SELECT * FROM slots WHERE framework_id = ? ORDER BY position, id", (fid,)
     ).fetchall():
@@ -860,9 +934,9 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
             path = Path(cand.pop("abs_path") or "")
             mid = cand["media_id"]
             if mid not in available:
-                available[mid] = (cand["media_status"] != "missing"
-                                  and tasks_mod.file_state(path) is not None)
+                available[mid] = media_paths.readable(conn, mid, path, cand["media_status"])
             cand["available"] = available[mid]
+            cand["tags"] = labels.get(mid, [])
             cands.append(cand)
         s["candidates"] = cands
         slots.append(s)
@@ -1097,6 +1171,12 @@ def _norm_allow_mixed(value) -> bool:
     raise err("跨比例填充开关无效（只能是开或关）")
 
 
+class NameRule(BaseModel):
+    candidate_ids: list[StrictInt]
+    text: str
+    position: str = "before_seq"
+
+
 class TaskItem(BaseModel):
     framework_id: StrictInt
     count: StrictInt
@@ -1111,6 +1191,7 @@ class TaskItem(BaseModel):
     vary: dict = {}
     # C1 基础剪辑第二批：输出规格（界面整任务一套，提交时复制给每个 item）
     name_tpl: str = ""
+    name_rules: list[NameRule] = []
     audio_norm: bool = False
     fill: str = "blur"
     cover_mode: str = "first"
@@ -1534,7 +1615,7 @@ def _task_items(body: TaskIn) -> tuple[list[dict], int]:
         if not (0 <= float(it.cover_sec) < 86400):
             raise err("封面时间无效")
         it.allow_mixed_ratio = _norm_allow_mixed(it.allow_mixed_ratio)
-        tpl = (it.name_tpl or "").strip()
+        tpl = it.name_tpl if it.name_rules else (it.name_tpl or "").strip()
         if len(tpl) > naming.MAX_STEM:
             raise err(f"命名模板不能超过 {naming.MAX_STEM} 个字符")
         it.name_tpl = tpl
@@ -1574,12 +1655,40 @@ def _check_packaging_files(conn: sqlite3.Connection, items: list[dict], music: d
             raise err(f"音乐文件无法读取：{track['name']}，请恢复文件或重新选择")
 
 
+def _check_name_rules(items: list[dict], plan: selection.Plan):
+    for i, item in enumerate(items, 1):
+        try:
+            naming.validate_rules(item["name_rules"], plan.frameworks[item["framework_id"]])
+        except ValueError as exc:
+            raise err(f"条目 {i} · {exc}")
+
+
 @app.post("/api/tasks/preview")
 def task_preview(body: TaskIn):
     items, _ = _task_items(body)
     with db.connect() as conn:
         conn.execute("BEGIN")
-        return ok(_task_plan(conn, items).preview())
+        plan = _task_plan(conn, items)
+        _check_name_rules(items, plan)
+        preview = plan.preview()
+        if any(item["name_rules"] for item in items):
+            preview["name_samples"] = naming.preview_names(items, plan.entries)
+        return ok(preview)
+
+
+@app.post("/api/naming/preview")
+def planned_name_preview(body: TaskIn):
+    """沿用已检查的种子和摘要。只返回命名样例，不改变已确认的计划。"""
+    items, _ = _task_items(body)
+    with db.connect() as conn:
+        conn.execute("BEGIN")
+        plan = _task_plan(conn, items, submitting=True)
+        for item, token in zip(items, plan.items):
+            if item.get("plan_digest") != token["plan_digest"]:
+                raise err(selection.STALE, 409)
+        _check_name_rules(items, plan)
+        return ok({"samples": naming.preview_names(items, plan.entries),
+                   "unknown": naming.unknown_vars(items[0]["name_tpl"])})
 
 
 @app.post("/api/tasks")
@@ -1597,6 +1706,7 @@ def task_create(body: TaskIn):
                         or it.plan_digest != token["plan_digest"]):
                     raise err(selection.STALE, 409)
             item.update(token)
+        _check_name_rules(items, plan)
         for entry in plan.entries:
             row = entry.summary
             if row["blocked"]:
@@ -1621,6 +1731,9 @@ def task_create(body: TaskIn):
         subtitle_cfg = _norm_subtitle(body.subtitle)
         if modern:
             _check_packaging_files(conn, items, music_cfg)
+            proofs = tasks_mod.queued_sources(conn, plan)
+            if proofs:
+                items[0]["_queued_sources"] = proofs
         if body.output_dir and body.output_dir.strip():
             try:
                 output_dir = str(tasks_mod.validate_output_root(body.output_dir))

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dispatch-jianying"
+description = "Enables the dispatch_jianying command without any pre-configured scope."
+commands.allow = ["dispatch_jianying"]
+
+[[permission]]
+identifier = "deny-dispatch-jianying"
+description = "Denies the dispatch_jianying command without any pre-configured scope."
+commands.deny = ["dispatch_jianying"]

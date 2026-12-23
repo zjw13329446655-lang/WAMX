@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 from .utils import DATA_ROOT
@@ -28,7 +29,51 @@ BACKUP_KEEP = 5
 # v4 = 标签分域（tags.scope = media | music；音乐标签与素材标签互不相通）
 # v5 = 任务状态如实（P0-A2）：tasks.planned（计划数，提交后不变）、skipped、failed
 #      total 语义 = 计划数；实际产出看 results 行数 / 收尾计数
-SCHEMA_VERSION = 5
+# v6 = 按 result_id 保存实际出片时的剪辑记录，按需读取
+# v7 = 素材文件身份、重定位记录、归并存档及人工改类保护
+SCHEMA_VERSION = 7
+
+# 仅删除库内记录，不涉及已保存的工程包或外部客户端的草稿。
+# 现有连接没有全局开启 foreign_keys，用触发器保证所有删除入口一致。
+EDIT_TABLE = """
+CREATE TABLE IF NOT EXISTS result_edits(
+  result_id INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+"""
+EDIT_DELETE = """
+CREATE TRIGGER IF NOT EXISTS results_delete_edit AFTER DELETE ON results
+BEGIN
+  DELETE FROM result_edits WHERE result_id = OLD.id;
+END;
+"""
+
+MEDIA_IDENTITY = """
+CREATE INDEX IF NOT EXISTS media_unresolved ON media(status)
+  WHERE status IN ('missing','offline','review');
+CREATE TABLE IF NOT EXISTS media_identity(
+  media_id INTEGER PRIMARY KEY,
+  file_key TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS media_file_key ON media_identity(file_key);
+CREATE TABLE IF NOT EXISTS media_pending_paths(
+  media_id INTEGER PRIMARY KEY,
+  target TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pending_path ON media_pending_paths(target);
+CREATE TRIGGER IF NOT EXISTS media_delete_identity AFTER DELETE ON media
+BEGIN
+  DELETE FROM media_identity WHERE media_id = OLD.id;
+  DELETE FROM media_pending_paths WHERE media_id = OLD.id;
+END;
+CREATE TABLE IF NOT EXISTS media_archive(
+  media_id INTEGER PRIMARY KEY,
+  original_id INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS folders(
@@ -44,6 +89,7 @@ CREATE TABLE IF NOT EXISTS media(
   name TEXT NOT NULL,
   abs_path TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL DEFAULT 'video',
+  kind_manual INTEGER NOT NULL DEFAULT 0,
   parent_id INTEGER,
   tc_start REAL,
   tc_end REAL,
@@ -166,7 +212,7 @@ CREATE TABLE IF NOT EXISTS music_tags(
 CREATE TABLE IF NOT EXISTS music_favorites(
   music_id INTEGER PRIMARY KEY
 );
-"""
+""" + EDIT_TABLE + EDIT_DELETE + MEDIA_IDENTITY
 
 
 def connect() -> sqlite3.Connection:
@@ -218,12 +264,14 @@ def backup_if_due(force: bool = False) -> Path | None:
     today = time.strftime("%Y%m%d")
     if not force and any(BACKUP_DIR.glob(f"library-{today}-*.db")):
         return None
-    dest = BACKUP_DIR / f"library-{time.strftime('%Y%m%d-%H%M%S')}.db"
+    dest = BACKUP_DIR / f"library-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
     src = sqlite3.connect(DB_PATH)
     dst = sqlite3.connect(dest)
     try:
         with dst:
             src.backup(dst)
+            if force and dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("迁移前备份校验失败，已保留原素材库")
     finally:
         dst.close()
         src.close()
@@ -232,6 +280,22 @@ def backup_if_due(force: bool = False) -> Path | None:
             old.unlink()
         except OSError:
             pass
+    return dest
+
+
+def backup_before_merge(conn: sqlite3.Connection) -> Path:
+    """归并事务持有写锁。独立读连接备份已提交的原库，失败时禁止归并。"""
+    source = conn.execute("PRAGMA database_list").fetchone()["file"]
+    if not source:
+        raise ValueError("无法备份当前素材库，已保留原记录")
+    folder = Path(source).parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"before-merge-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex}.db"
+    from contextlib import closing
+    with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(dest)) as dst:
+        src.backup(dst)
+        if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("素材库备份校验失败，已保留原记录")
     return dest
 
 

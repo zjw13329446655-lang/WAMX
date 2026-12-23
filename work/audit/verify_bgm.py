@@ -759,9 +759,8 @@ def test_temp_db(lib: Path) -> None:
     print("[结构] 临时库 tasks.music 列 + 版本 + 无临时文件残留", flush=True)
     source = (ROOT / "backend" / "qcmix" / "db.py").read_text(encoding="utf-8")
     match = re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", source)
-    # v0.9.6 起 SCHEMA_VERSION=5（P0-A2 任务状态），改为跟当前值核对，避免硬编码过时
-    check("临时库：SCHEMA_VERSION 为当前值（v0.9.6 起 = 5）",
-          int(match.group(1)) if match else None, 5)
+    schema = int(match.group(1)) if match else None
+    check("临时库：可读取 SCHEMA_VERSION", schema is not None, True)
     path = lib / "library.db"
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
@@ -769,7 +768,7 @@ def test_temp_db(lib: Path) -> None:
         tcols = [r[1] for r in con.execute("PRAGMA table_info(tasks)")]
     finally:
         con.close()
-    check("临时库：迁移到 user_version=当前 SCHEMA_VERSION（5）", version, 5)
+    check("临时库：迁移到 user_version=当前 SCHEMA_VERSION", version, schema)
     check("临时库：tasks.music 列存在", "music" in tcols, True)
 
 

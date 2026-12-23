@@ -1,5 +1,6 @@
 """工作台 v4.87。独立临时库验证素材选择、连续审片、管理和显示偏好。"""
 import sqlite3
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,6 +30,25 @@ def exercise(p, url, lib):
     p.set_default_timeout(5000)
     p.goto(url)
     p.locator('#splash').wait_for(state='hidden', timeout=7000)
+    base = url.split("/?")[0]
+    version = p.request.get(base + "/api/version").json()["data"]
+    docs = p.request.get(base + "/")
+    assert docs.headers["cache-control"] == "no-store"
+    loaded = p.evaluate("""() => [...document.querySelectorAll('link[rel=stylesheet],script[src]')]
+      .map(el=>el.src || el.href).filter(src=>src.includes('/static/'))""")
+    assert len(loaded) >= 10
+    for src in loaded:
+        assert src.endswith("?v=" + version["version"]), src
+        response = p.request.get(src)
+        assert response.ok and response.headers["cache-control"] == "no-store", src
+        file = Path(__file__).resolve().parents[2] / "web" / src.removeprefix(base + "/").split("?")[0]
+        assert response.body() == file.read_bytes()
+    p.locator('button[aria-label=设置]:visible').first.click()
+    info = p.locator(".set-access", has_text="在线热更新").locator("small")
+    expect(info).to_contain_text("WAMX " + version["version"])
+    expect(info).to_have_attribute("title", version["build_id"])
+    p.keyboard.press("Escape")
+    print("PASS 版本与设置一致", version["build_id"], "本轮 JS/CSS", len(loaded), "份")
     cards = p.locator('.media-collection .card')
     selected = p.locator('.media-collection .sel')
     expect(cards).to_have_count(60)
@@ -126,6 +146,124 @@ def exercise(p, url, lib):
     assert not errors, errors
 
 
+def exercise_paths(p, url, root):
+    """仅用合成样本和隔离目录。模拟切回窗口，不点击重扫。"""
+    old = root.resolve() / "同级" / "新建文件夹"
+    old.mkdir(parents=True)
+    shutil.copy2(Path(__file__).resolve().parents[2] / "samples" / "sA.mp4", old / "跟随路径.mp4")
+    base = url.split("/?")[0]
+    assert p.request.post(base + "/api/scan", data={"dir": str(old)}).ok
+    p.wait_for_function("async () => !(await (await fetch('/api/scan/status')).json()).data.running")
+    p.reload()
+    p.locator("#splash").wait_for(state="hidden", timeout=7000)
+    p.locator('[aria-label="搜索素材或标签"]').fill("跟随路径")
+    card = p.locator(".media-collection .card", has_text="跟随路径")
+    expect(card).to_have_count(1)
+    mid = card.get_attribute("data-id")
+    card.dblclick()
+    expect(p.locator(".review-path")).to_contain_text("新建文件夹")
+    new = old.rename(old.with_name("1"))
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator(".review-path")).to_have_text(str(new / "跟随路径.mp4"))
+    expect(p.locator(".review video")).to_be_visible()
+    assert p.request.get(base + "/api/media/" + mid + "/file").ok
+    p.keyboard.press("Escape")
+    expect(card).to_have_count(1)
+    assert card.get_attribute("data-id") == mid
+    assert p.request.post(base + "/api/rescan").json()["data"]["added"] == 0
+    restarted = new.rename(new.with_name("重开后"))
+    p.reload()
+    p.wait_for_function("""async id => (await (await fetch('/api/media/'+id)).json()).data.abs_path
+                        .includes('重开后')""", arg=mid)
+    assert p.request.get(base + "/api/scan_roots").json()["data"][0]["dir"] == str(restarted)
+    print("PASS 同级改名切回窗口、快速查看、重扫和重载仍为同一张卡")
+    (root / "搬到这里").mkdir()
+    moved = restarted.rename(root.resolve() / "搬到这里" / "目标")
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    p.locator('[aria-label="搜索素材或标签"]').fill("跟随路径")
+    expect(card.locator(".miss")).to_have_text("文件失效")
+    card.dblclick()
+    p.evaluate("""path => {
+      document.documentElement.dataset.shell = "tauri";
+      window.__TAURI__ = {core:{invoke:async (cmd, args) => {
+        window.folderRequest = [cmd, args.options.directory, args.options.multiple]; return path;
+      }}};
+    }""", str(moved))
+    p.locator(".review-unavailable button").click()
+    dialog = p.get_by_role("dialog", name="重新关联文件夹")
+    expect(dialog).to_be_visible()
+    dialog.get_by_text("选择文件夹").click()
+    expect(dialog.get_by_label("新文件夹路径")).to_have_value(str(moved))
+    assert p.evaluate("window.folderRequest") == ["plugin:dialog|open", True, False]
+    dialog.get_by_text("预览关联").click()
+    expect(dialog.get_by_role("status")).to_contain_text("可关联 1 条")
+    dialog.get_by_text("取消").click()
+    expect(dialog).to_have_count(0)
+    p.evaluate("delete document.documentElement.dataset.shell; delete window.__TAURI__")
+    assert p.request.get(base + "/api/media/" + mid).json()["data"]["status"] == "missing"
+    p.keyboard.press("Escape")
+    p.locator(".side-item", has_text="已失效").click()
+    p.locator(".lib-strip button", has_text="重新关联文件夹").click()
+    dialog.get_by_label("原文件夹").select_option(str(restarted))
+    dialog.get_by_label("新文件夹路径").fill(str(moved))
+    dialog.get_by_text("预览关联").click()
+    dialog.get_by_text("确认关联 1 条").click()
+    expect(dialog).to_have_count(0)
+    assert p.request.get(base + "/api/media/" + mid).json()["data"]["abs_path"] == str(moved / "跟随路径.mp4")
+    print("PASS 预览失败入口、取消、失效页再次预览和确认")
+    p.locator(".side-item", has_text="全部素材").first.click()
+    search = p.locator('[aria-label="搜索素材或标签"]')
+    search.fill("跟随路径")
+    expect(card).to_have_count(1)
+    card.click(button="right")
+    p.locator(".lib-popup button", has_text="改为片段").click()
+    expect(card.locator(".meta")).to_contain_text("片段")
+    second = moved / "跟随路径-2.mp4"
+    shutil.copy2(Path(__file__).resolve().parents[2] / "samples" / "sB.mp4", second)
+    assert p.request.post(base + "/api/rescan").json()["data"]["added"] == 1
+    p.reload()
+    search.fill("跟随路径")
+    expect(p.locator(".media-collection .card")).to_have_count(2)
+    card = p.locator(f'.media-collection .card[data-id="{mid}"]')
+    card.click()
+    another = p.locator(".media-collection .card", has_text="跟随路径-2")
+    another.click(modifiers=["ControlOrMeta"])
+    expect(p.locator(".media-collection .sel")).to_have_count(2)
+    p.locator(".lib-footer button[aria-label=所选素材操作]").click()
+    p.locator(".lib-popup button", has_text="改为成片").click()
+    expect(card.locator(".meta")).to_contain_text("成片")
+    assert p.request.get(base + "/api/media/" + mid).json()["data"]["kind"] == "video"
+    print("PASS 单条右键改类和多选菜单批量改类")
+    fid = p.request.post(base + "/api/frameworks", data={"name": "改类规则检查"}).json()["data"]["id"]
+    fw = base + f"/api/frameworks/{fid}"
+    sid = p.request.post(fw + "/slots", data={"name": "拉取片段"}).json()["data"]["id"]
+    assert p.request.patch(base + f"/api/slots/{sid}", data={"auto_rule": '{"tags":[]}' }).ok
+    p.reload()
+    p.locator("button[aria-label=框架库]:visible").first.click()
+    expect(p.locator(".prod-header strong")).to_have_text("改类规则检查")
+    pull = p.get_by_role("button", name="立即拉取").first
+
+    def candidates():
+        return p.request.get(fw).json()["data"]["slots"][0]["candidates"]
+
+    def run_rule():
+        with p.expect_response(lambda r: "kind=clip&status=ok" in r.url):
+            pull.click()
+        expect(pull).to_be_enabled()
+
+    run_rule()
+    assert int(mid) not in [c["media_id"] for c in candidates()]
+    assert p.request.post(base + "/api/media/change-kind", data={"ids":[int(mid)], "kind":"clip"}).ok
+    with p.expect_response(lambda r: r.url.endswith(f"/slots/{sid}/candidates")):
+        run_rule()
+    previous = [c["id"] for c in candidates() if c["media_id"] == int(mid)]
+    assert len(previous) == 1
+    assert p.request.post(base + "/api/media/change-kind", data={"ids":[int(mid)], "kind":"video"}).ok
+    run_rule()
+    assert [c["id"] for c in candidates() if c["media_id"] == int(mid)] == previous
+    print("PASS 拉取规则按新分类筛选，改回成片后保留已有候选和 ID")
+
+
 def main():
     with TemporaryDirectory() as tmp:
         tasks.CACHE = Path(tmp)
@@ -139,6 +277,7 @@ def main():
                 try:
                     page = browser.new_page(reduced_motion="reduce")
                     exercise(page, f'http://127.0.0.1:{port}/?frame=frameless&glass=brand', lib)
+                    exercise_paths(page, page.url, tasks.CACHE)
                 finally:
                     browser.close()
         finally:

@@ -56,8 +56,13 @@ def setup(root):
         utils.run([utils.ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", str(track)])
         tid = conn.execute("INSERT INTO music(name,path,duration) VALUES ('轻快节奏',?,3)", (track.name,)).lastrowid
         clip = next(k for k, v in media.items() if v == "S1-A1")
+        cid = conn.execute("SELECT id FROM candidates WHERE media_id=?", (clip,)).fetchone()[0]
+        tagged = next(k for k, v in media.items() if v == "S2-A2")
+        tag = conn.execute("INSERT INTO tags(name) VALUES ('达人')").lastrowid
+        conn.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (?,?)", (tagged, tag))
         cfg = dict(framework_id=fid, count=2, ratios=["9:16"], swap_mode="unique", group_scope="a",
                    allow_mixed_ratio=False, selection_seed="replay-test", name_tpl="样片_{序号}",
+                   name_rules=[dict(candidate_ids=[cid], text="命中", position="before_seq")],
                    audio_norm=True, fill="black", cover_mode="sec", cover_sec=1,
                    vary=dict(speed=False, mirror="all", zoom=False, color=False),
                    watermark=dict(asset_id=mark, position=1, opacity=70, scale=20),
@@ -179,6 +184,40 @@ def keyboard_selection(page, groups, modes):
     expect(modes.first).to_have_attribute("aria-pressed", "true")
 
 
+def check_naming(page, token):
+    page.locator(".task-next").click()
+    drawer = page.locator(".pack-drawer")
+    preset = drawer.get_by_label("命名预设")
+    preset.select_option("custom")
+    field = drawer.get_by_label("命名模板")
+    field.fill("前缀-替换-结尾")
+    field.evaluate("el => el.setSelectionRange(3, 5)")
+    drawer.get_by_text("＋ 序号", exact=True).click()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("前缀-{序号}-结尾")
+    drawer.locator(".name-buttons button", has_text="按素材加字").click()
+    drawer.get_by_text("＋ 选择候选", exact=True).click()
+    drawer.locator(".name-option", has_text="S2-A2").click()
+    drawer.locator(".name-tags button", has_text="达人").click()
+    with page.expect_response("**/api/naming/preview") as preview:
+        drawer.get_by_text("保存规则", exact=True).click()
+    response = preview.value
+    assert response.ok and response.request.post_data_json["items"][0]["plan_digest"] == token["plan_digest"]
+    expect(drawer.locator(".name-preview .pd-file")).to_have_text(["前缀-001-结尾.mp4", "前缀-达人-002-结尾.mp4"])
+    expect(drawer.locator(".pd-sum-file")).to_contain_text("1 条规则")
+    page.keyboard.press("Escape")
+    page.locator(".task-next").click()
+    expect(drawer.locator(".name-source")).to_contain_text("S2-A2")
+    preset.select_option("default")
+    expect(drawer.locator(".name-source")).to_have_count(0)
+    drawer.get_by_text("全部恢复默认", exact=True).click()
+    preset.select_option("custom")
+    drawer.locator(".name-buttons button", has_text="按素材加字").click()
+    expect(drawer.locator(".name-source")).to_have_count(0)
+    drawer.get_by_text("全部恢复默认", exact=True).click()
+    page.keyboard.press("Escape")
+
+
 def exercise(page, root, cfg, bgm, output):
     count = page.locator(".config-col .fw-row", has_text=FW).locator(".stepper input")
     groups = page.locator(".swap-head-group button")
@@ -232,13 +271,15 @@ def exercise(page, root, cfg, bgm, output):
     assert data["items"][0]["selection_seed"] != shuffled["items"][0]["selection_seed"]
     assert shuffled["rows"][0]["distinct"] == 36 and count.input_value() == "36"
     for i, mode in enumerate(("cycle", "random", "fixed"), 1):
-        result = checked_preview(page, lambda: modes.nth(i).press("Space"))["rows"][0]
+        plan = checked_preview(page, lambda: modes.nth(i).press("Space"))
+        result = plan["rows"][0]
         expect(groups.first).to_have_attribute("aria-pressed", "true")
         assert result["swap_mode"] == mode
         assert all(seg["letter"] == "a" for sample in result["preview"] for seg in sample["segments"])
         if mode == "cycle":
             assert result["distinct"] == 12
             expect(row).to_contain_text("第 13 条")
+            check_naming(page, plan["items"][0])
         if mode == "fixed":
             assert result["distinct"] == 1
             expect(row).to_contain_text("同一套镜头")
@@ -377,10 +418,12 @@ def exercise(page, root, cfg, bgm, output):
     cancel.click()
     plan = replay(NEW)
     assert plan["items"][0]["selection_seed"] == cfg["selection_seed"]
+    assert [sample["matched"] for sample in plan["name_samples"]] == [True]
     body = submit_replay(plan)
     assert body["subtitle"] == SUB and body["music"] == bgm and body["output_dir"] == output
     assert all(body["items"][0][k] == v for k, v in cfg.items())
     changed = replay(NEW, ".rg-btn:nth-of-type(2)")
+    assert [sample["matched"] for sample in changed["name_samples"]] == [False]
     assert changed["blocked"] and changed["rows"][0]["capacity"] == 1
     expect(start).to_be_disabled()
     expect(page.locator(".plan-shuffle")).to_be_disabled()
@@ -436,7 +479,8 @@ def exercise(page, root, cfg, bgm, output):
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as tmp:
-        server.CACHE = root = Path(tmp)
+        # 与实际入库的 resolve() 一致，避免 macOS 的 /var 链接触发重解析点保护。
+        server.CACHE = root = Path(tmp).resolve()
         config = setup(root)
         port = server.free_port()
         proc = server.start_server(root / "library", port)

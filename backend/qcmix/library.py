@@ -12,9 +12,10 @@ import concurrent.futures
 import hashlib
 import json
 import sqlite3
+import tempfile
 from pathlib import Path
 
-from . import db, segmentation, utils
+from . import db, media_paths, segmentation, utils
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".flv", ".webm", ".ts"}
 
@@ -61,18 +62,21 @@ def probe_media(path: Path) -> dict:
     }
 
 
-def _thumb_path_for(path: Path) -> Path:
-    digest = hashlib.md5(str(path.resolve()).encode()).hexdigest()[:16]
+def _thumb_path_for(path: Path, content: str = "") -> Path:
+    # 不能让同名替换物在入库校验前覆盖原卡（含旧库）的缩略图。
+    digest = hashlib.md5((str(path.resolve()) + content).encode()).hexdigest()[:16]
     return db.THUMB_DIR / f"{digest}.jpg"
 
 
-def make_thumb(path: Path, duration: float | None = None) -> Path:
+def make_thumb(path: Path, duration: float | None = None, *, content: str = "") -> Path:
     """从视频 1 秒处抽一帧做缩略图。
 
     duration 已知时直接传入，省掉一次 ffprobe 子进程（扫描时每个文件省 1/3 的进程启动）。
     """
     db.THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    out = _thumb_path_for(path)
+    out = _thumb_path_for(path, content)
+    if content and out.is_file() and out.stat().st_size:
+        return out
     if duration is None:
         duration = utils.duration(Path(path))
     t = min(1.0, max(0.0, duration / 2))
@@ -91,14 +95,16 @@ def make_thumb(path: Path, duration: float | None = None) -> Path:
 def probe_only(abs_path: Path, want_thumb: bool = True) -> dict:
     """只做探测 + 缩略图，不碰数据库（扫描的并发阶段调用，可在多个线程里跑）。"""
     abs_path = Path(abs_path).resolve()
+    identity = media_paths.snapshot(abs_path)
     meta = probe_media(abs_path)
     thumb = ""
     if want_thumb:
         try:
-            thumb = str(make_thumb(abs_path, meta["duration"]).relative_to(db.LIBRARY_ROOT))
+            image = make_thumb(abs_path, meta["duration"], content=identity["sha256"])
+            thumb = str(image.relative_to(db.LIBRARY_ROOT))
         except Exception:
             thumb = ""
-    return {**meta, "thumb": thumb}
+    return {**meta, "thumb": thumb, "identity": identity}
 
 
 def persist_media(
@@ -114,9 +120,10 @@ def persist_media(
 ) -> int:
     """把 probe_only 的结果写进库；同路径已存在则更新。返回 media id。"""
     abs_path = Path(abs_path).resolve()
-    existing = conn.execute(
-        "SELECT id FROM media WHERE abs_path = ?", (str(abs_path),)
-    ).fetchone()
+    identity = meta.get("identity") or media_paths.snapshot(abs_path)
+    if not media_paths.matches(abs_path, identity) or identity["size"] != meta["size_bytes"]:
+        raise ValueError("探测期间文件发生变化，请稍后重试")
+    existing = media_paths.existing_or_renamed(conn, abs_path, identity)
     values = {
         "folder_id": folder_id,
         "name": name or abs_path.stem,
@@ -136,19 +143,15 @@ def persist_media(
         "status": "ok",
     }
     if existing:
+        # 收录同一路径只刷新探测结果。名称、分组、人工分类与拆条关系均归用户所有。
         fields = (
-            "folder_id=:folder_id, name=:name, "
-            "parent_id=:parent_id, tc_start=:tc_start, tc_end=:tc_end, "
             "duration=:duration, width=:width, height=:height, fps=:fps, "
             "has_audio=:has_audio, size_bytes=:size_bytes, ratio=:ratio, "
-            "thumb=:thumb, status='ok'"
+            "thumb=COALESCE(NULLIF(:thumb,''),thumb), status='ok'"
         )
-        if kind is not None:
-            fields = "kind=:kind, " + fields
-        # 注意：sqlite3 的 execute 只接受 (sql, params) 两个位置参数；旧实现传了第三个参数，
-        # 导致「同路径重新收录（扫描更新 / 回传素材库已存在）」直接 TypeError（B 批验收发现）。
         values["id"] = existing["id"]
         conn.execute(f"UPDATE media SET {fields} WHERE id = :id", values)
+        media_paths.remember(conn, existing["id"], {**json.loads(existing["snapshot"] or "{}"), **identity})
         return existing["id"]
     cur = conn.execute(
         "INSERT INTO media (folder_id, name, abs_path, kind, parent_id, tc_start, tc_end, "
@@ -157,6 +160,7 @@ def persist_media(
         ":duration, :width, :height, :fps, :has_audio, :size_bytes, :ratio, :thumb, :status)",
         values,
     )
+    media_paths.remember(conn, cur.lastrowid, identity)
     return cur.lastrowid
 
 
@@ -183,13 +187,12 @@ def import_file(
     )
 
 
-def unique_media_path(dir_path: Path, filename: str) -> Path:
+def unique_media_path(dir_path: Path, filename: str, conn=None) -> Path:
     """在 ``dir_path`` 下给上传文件分配一个不冲突的落盘路径（A1）。
 
     同名不复用、不覆盖：``名字.mp4`` → ``名字_2.mp4`` → ``名字_3.mp4`` …
     判断按**大小写不敏感**（macOS/Windows 默认文件系统不区分大小写；Linux 上也保持
-    行为一致，避免同一素材换机器后互相覆盖）。``conn`` 不参与判断：文件名唯一之后
-    ``media.abs_path`` 自然唯一，同名再次导入会得到新行、新文件。
+    行为一致，避免同一素材换机器后互相覆盖）。失效记录和待核对位置也要保留。
     """
     dir_path = Path(dir_path)
     name = Path(filename or "").name.strip() or "视频.mp4"
@@ -204,7 +207,11 @@ def unique_media_path(dir_path: Path, filename: str) -> Path:
     n = 1
     while True:
         candidate = dir_path / (f"{stem}{suffix}" if n == 1 else f"{stem}_{n}{suffix}")
-        if candidate.name.lower() not in existing:
+        if candidate.name.lower() not in existing and (conn is None or not conn.execute(
+            "SELECT 1 FROM media WHERE abs_path=? COLLATE NOCASE UNION ALL "
+            "SELECT 1 FROM media_pending_paths WHERE target=? COLLATE NOCASE LIMIT 1",
+            (str(candidate.resolve()), str(candidate.resolve())),
+        ).fetchone()):
             return candidate
         n += 1
         if n > 999:
@@ -240,6 +247,7 @@ def scan_dir(
     progress=None,
     workers: int = SCAN_WORKERS,
     skip_unchanged: bool = True,
+    check_paths: bool = True,
 ) -> dict:
     """递归收录目录下的视频。
 
@@ -251,9 +259,12 @@ def scan_dir(
     dir_path = Path(dir_path).expanduser().resolve()
     if not dir_path.is_dir():
         raise NotADirectoryError(f"不是文件夹: {dir_path}")
+    changes = media_paths.check(conn) if check_paths else {}
+    last_id = conn.execute("SELECT COALESCE(MAX(id),0) FROM media").fetchone()[0]
 
     report = {"total": 0, "done": 0, "written": 0, "added": 0, "updated": 0,
-              "skipped": 0, "errors": [], "current": "", "canceled": False}
+              "skipped": 0, "errors": [], "current": "", "canceled": False,
+              "merged": changes.get("merged", {})}
 
     def emit() -> None:
         if progress:
@@ -263,9 +274,9 @@ def scan_dir(
     for p in dir_path.rglob("*"):
         if not p.is_file() or p.suffix.lower() not in VIDEO_EXTS:
             continue
-        if db.LIBRARY_ROOT in p.parents:
+        if db.LIBRARY_ROOT in p.parents or p.is_symlink() or not p.resolve().is_relative_to(dir_path):
             continue
-        files.append(p)
+        files.append(p.resolve())
     report["total"] = len(files)
     emit()
 
@@ -278,6 +289,11 @@ def scan_dir(
             "SELECT id, size_bytes, status, thumb FROM media WHERE abs_path = ?",
             (str(p),),
         ).fetchone()
+        if row and row["status"] != "ok":
+            report["errors"].append({"name": p.name, "reason": "原文件待核对，已保留原卡"})
+            report["done"] += 1
+            emit()
+            continue
         try:
             size = p.stat().st_size
         except OSError:
@@ -314,9 +330,9 @@ def scan_dir(
                     emit()
                     continue
                 try:
-                    persist_media(conn, p, meta, folder_id=folder_id, kind=kind)
+                    mid = persist_media(conn, p, meta, folder_id=folder_id, kind=kind)
                     conn.commit()
-                    if is_new:
+                    if is_new and mid > last_id:
                         report["added"] += 1
                     else:
                         report["updated"] += 1
@@ -333,56 +349,131 @@ def scan_dir(
     return report
 
 
-def split_to_clips(conn: sqlite3.Connection, media_id: int) -> None:
-    """把成片拆条，片段登记为 kind=clip 并带时间码。"""
-    row = conn.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"素材不存在: {media_id}")
+def _check_not_splitting(conn, row) -> None:
+    if row["split_status"] == "processing" or (row["parent_id"] and conn.execute(
+        "SELECT 1 FROM media WHERE id=? AND split_status='processing'", (row["parent_id"],)
+    ).fetchone()):
+        raise ValueError("素材或母片正在拆条，请稍后重试")
+
+
+def change_kind(conn: sqlite3.Connection, ids: list[int], kind: str) -> dict:
+    """仅变更人工分类。子片往返改类后仍受保护，不更换文件或候选 ID。"""
+    if kind not in ("video", "clip"):
+        raise ValueError("请选择改为成片或片段")
+    if not ids or any(type(mid) is not int or not 0 < mid < 2**63 for mid in ids):
+        raise ValueError("请选择有效素材")
+    ids = list(dict.fromkeys(ids))
+    changed = []
+    with media_paths.writing(conn):
+        for mid in ids:
+            row = conn.execute("SELECT * FROM media WHERE id=?", (mid,)).fetchone()
+            if not row:
+                raise ValueError("部分素材已被移出，请刷新后重试")
+            if row["kind"] == kind:
+                continue
+            _check_not_splitting(conn, row)
+            changed.append(mid)
+        conn.executemany("UPDATE media SET kind=?,kind_manual=1 WHERE id=?",
+                         ((kind, mid) for mid in changed))
+    return dict(kind=kind, changed=len(changed), skipped=len(ids)-len(changed))
+
+
+def _disposable_children(conn, parent_id: int):
+    """已改类、已整理或在用的子片继续独立存在，即使原成片已移出。"""
+    children = conn.execute(
+        "SELECT m.* FROM media m JOIN media p ON p.id=m.parent_id "
+        "WHERE m.parent_id=? AND m.kind='clip' AND m.kind_manual=0 AND m.status='ok' "
+        "AND substr(m.name,1,length(p.name)+2)=p.name||' #' "
+        "AND substr(m.name,length(p.name)+3) NOT GLOB '*[^0-9]*' "
+        "AND length(m.name)>=length(p.name)+5 "
+        "AND COALESCE(m.rating,0)=0 AND COALESCE(m.note,'')='' AND m.folder_id IS NULL "
+        "AND NOT EXISTS(SELECT 1 FROM candidates c WHERE c.media_id=m.id) "
+        "AND NOT EXISTS(SELECT 1 FROM media_tags t WHERE t.media_id=m.id) "
+        "AND NOT EXISTS(SELECT 1 FROM media child WHERE child.parent_id=m.id)",
+        (parent_id,)).fetchall()
+    if not children:
+        return []
+    history = media_paths.history_ids(conn)
+    if history is None:
+        return []
+    return [r for r in children if r["id"] not in history
+            and Path(r["abs_path"]).is_relative_to(db.CLIP_DIR / str(parent_id))
+            and media_paths.readable(conn, r["id"], Path(r["abs_path"]), r["status"])]
+
+
+def begin_split(conn, media_id: int):
+    with media_paths.writing(conn):
+        row = conn.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
+        if row is None:
+            raise ValueError("素材不存在")
+        _check_not_splitting(conn, row)
+        if row["kind"] != "video" or row["parent_id"] is not None:
+            raise ValueError("请选择原始成片，自动拆出的素材不能再次拆条")
+        if not media_paths.readable(conn, media_id, Path(row["abs_path"]), row["status"]):
+            raise ValueError("原片不可用，请先重新检查或关联文件夹")
+        conn.execute("UPDATE media SET split_status='processing' WHERE id=?", (media_id,))
+
+
+def split_to_clips(conn: sqlite3.Connection, media_id: int, *, claimed=False) -> None:
+    """重拆复用同一时间段的完整子片，其余仅写到全新目录，最后一起切换记录。"""
+    if not claimed:
+        begin_split(conn, media_id)
+        conn.commit()
+    row = conn.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
+    if not row or row["split_status"] != "processing":
+        raise ValueError("拆条任务状态已改变")
     src = Path(row["abs_path"])
-    if not src.is_file():
-        conn.execute("UPDATE media SET status='missing', split_status='error' WHERE id = ?", (media_id,))
-        return
+    out_dir = None
     try:
-        conn.execute("UPDATE media SET split_status='processing' WHERE id = ?", (media_id,))
-        conn.commit()
+        if not media_paths.readable(conn, media_id, src, row["status"]):
+            raise ValueError("原片已发生变化")
         scenes = segmentation.detect_scenes(src)
-        out_dir = db.CLIP_DIR / str(media_id)
-        clips = segmentation.split_clips(src, scenes, out_dir)
-        conn.execute("DELETE FROM media WHERE parent_id = ? AND kind = 'clip'", (media_id,))
-        for sc, clip_path in zip(scenes, clips):
-            conn.execute(
-                "INSERT INTO media (name, abs_path, kind, parent_id, tc_start, tc_end, "
-                "duration, width, height, fps, has_audio, size_bytes, ratio, thumb, status, split_status) "
-                "VALUES (?, ?, 'clip', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'ok', 'idle')",
-                (
-                    f"{row['name']} #{sc.index:03d}",
-                    str(clip_path.resolve()),
-                    media_id,
-                    sc.start,
-                    sc.end,
-                    round(sc.end - sc.start, 3),
-                    row["width"],
-                    row["height"],
-                    row["fps"],
-                    row["has_audio"],
-                    int(clip_path.stat().st_size),
-                    ratio_str(row["width"], row["height"]),
-                ),
-            )
-        # 片段缩略图
-        for c in conn.execute(
-            "SELECT id, abs_path FROM media WHERE parent_id = ? AND kind = 'clip'", (media_id,)
-        ).fetchall():
-            try:
-                thumb = make_thumb(Path(c["abs_path"])).relative_to(db.LIBRARY_ROOT)
-                conn.execute("UPDATE media SET thumb = ? WHERE id = ?", (str(thumb), c["id"]))
-            except Exception:
-                pass
-        conn.execute("UPDATE media SET split_status='done' WHERE id = ?", (media_id,))
-        conn.commit()
+        if not scenes:
+            raise ValueError("未检测到可用镜头，保留原片段")
+        keep, ranges = set(), set()
+        wanted = {(sc.start, sc.end) for sc in scenes}
+        for child in conn.execute("SELECT * FROM media WHERE parent_id=?", (media_id,)):
+            if media_paths.readable(conn, child["id"], Path(child["abs_path"]), child["status"]):
+                key = (child["tc_start"], child["tc_end"])
+                if key in wanted:
+                    keep.add(child["id"])
+                    ranges.add(key)
+        todo = [sc for sc in scenes if (sc.start, sc.end) not in ranges]
+        outputs = []
+        if todo:
+            parent = db.CLIP_DIR / str(media_id)
+            parent.mkdir(parents=True, exist_ok=True)
+            if parent.resolve() != db.LIBRARY_ROOT.resolve() / db.CLIP_DIR.name / str(media_id):
+                raise ValueError("拆条目录异常")
+            out_dir = Path(tempfile.mkdtemp(prefix="split-", dir=parent))
+            clips = segmentation.split_clips(src, todo, out_dir, overwrite=False)
+            for sc, path in zip(todo, clips, strict=True):
+                outputs.append((sc, path, probe_only(path)))
+        with media_paths.writing(conn):
+            if not media_paths.readable(conn, media_id, src, row["status"]):
+                raise ValueError("拆条过程中原片已变化，已保留旧片段")
+            for child in _disposable_children(conn, media_id):
+                if child["id"] not in keep:
+                    conn.execute("DELETE FROM media WHERE id=?", (child["id"],))
+            for sc, path, meta in outputs:
+                persist_media(conn, path, meta, kind="clip", name=f"{row['name']} #{sc.index:03d}",
+                              parent_id=media_id, tc_start=sc.start, tc_end=sc.end)
+            conn.execute("UPDATE media SET split_status='done' WHERE id=?", (media_id,))
     except Exception:
-        conn.execute("UPDATE media SET split_status='error' WHERE id = ?", (media_id,))
+        # 失败时仅撤回本次新建的输出，绝不递归清空母片目录。
+        conn.rollback()
+        conn.execute("UPDATE media SET split_status='error' WHERE id=?", (media_id,))
         conn.commit()
+        if out_dir is not None:
+            for sc in todo:
+                try:
+                    (out_dir / f"clip_{sc.index:04d}.mp4").unlink(missing_ok=True)
+                except OSError:
+                    pass
+            try:
+                out_dir.rmdir()
+            except OSError:
+                pass
         raise
 
 
@@ -397,7 +488,10 @@ def migrate() -> None:
 
         shutil.move(str(old), str(new))
     with db.connect() as conn:
+        conn.executescript(db.MEDIA_IDENTITY)
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(media)").fetchall()]
+        if "kind_manual" not in cols:
+            conn.execute("ALTER TABLE media ADD COLUMN kind_manual INTEGER NOT NULL DEFAULT 0")
         if "ratio" not in cols:
             conn.execute("ALTER TABLE media ADD COLUMN ratio TEXT DEFAULT ''")
             for m in conn.execute("SELECT id, width, height FROM media").fetchall():
@@ -418,13 +512,12 @@ def migrate() -> None:
                 for i, r in enumerate(rows):
                     conn.execute(f"UPDATE {table} SET sort_order = ? WHERE id = ?", (i, r["id"]))
         if new.is_dir():
-            old_s = str(old)
             for m in conn.execute(
                 "SELECT id, abs_path FROM media WHERE kind = 'clip'"
             ).fetchall():
-                s = str(m["abs_path"])
-                if s.startswith(old_s):
-                    rel = s[len(old_s):].lstrip("/\\")
+                path = Path(m["abs_path"])
+                if path.is_relative_to(old) and not path.exists():
+                    rel = path.relative_to(old)
                     conn.execute(
                         "UPDATE media SET abs_path = ? WHERE id = ?",
                         (str(new / rel), m["id"]),
@@ -527,26 +620,26 @@ def migrate() -> None:
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
         if "planned" not in tcols:
             conn.execute("UPDATE tasks SET planned = total WHERE planned IS NULL")
+        # v6 不回填历史任务，用户选中成片时才尝试恢复旧主轨。
+        conn.execute(db.EDIT_TABLE)
+        conn.execute(db.EDIT_DELETE)
+        media_paths.seed_legacy(conn)
         conn.commit()
 
 
 # ---------- 重扫 ----------
 
 def rescan(conn: sqlite3.Connection) -> dict:
-    """1) 标记失效文件；2) 重新收录各扫描根目录下的新文件。"""
-    missing = 0
-    for m in conn.execute("SELECT id, abs_path FROM media WHERE status != 'missing'").fetchall():
-        if not Path(m["abs_path"]).is_file():
-            conn.execute("UPDATE media SET status='missing' WHERE id = ?", (m["id"],))
-            missing += 1
+    """先跟随改名并重新检查失效项，再从修正后的根收录。"""
+    result = media_paths.check(conn)
     added = 0
     for r in conn.execute("SELECT dir FROM scan_roots").fetchall():
         try:
-            added += scan_dir(conn, Path(r["dir"]))["added"]
+            added += scan_dir(conn, Path(r["dir"]), check_paths=False)["added"]
         except Exception as e:
             print(f"[rescan] {r['dir']}: {e}")
     conn.commit()
-    return {"missing": missing, "added": added}
+    return dict(result, added=added)
 
 
 # ---------- 查询 ----------
@@ -639,34 +732,28 @@ def get_media(conn: sqlite3.Connection, media_id: int) -> dict | None:
 
 
 def delete_media(conn: sqlite3.Connection, media_id: int, remove_file: bool = False) -> None:
-    row = conn.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
-    if row is None:
-        return
-    if row["kind"] == "video":
-        for c in conn.execute(
-            "SELECT id, abs_path FROM media WHERE parent_id = ? AND kind = 'clip'", (media_id,)
-        ).fetchall():
-            if remove_file:
-                try:
-                    Path(c["abs_path"]).unlink(missing_ok=True)
-                except OSError:
-                    pass
-            conn.execute("DELETE FROM media WHERE id = ?", (c["id"],))
-        if remove_file:
+    """按来源处理子片，绝不按当前分类删除整个拆条目录。"""
+    files = []
+    with media_paths.writing(conn):
+        row = conn.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
+        if row is None:
+            return
+        _check_not_splitting(conn, row)
+        for item in [*_disposable_children(conn, media_id), row]:
+            mid = item["id"]
+            path = Path(item["abs_path"])
+            if remove_file and path.exists():
+                identity = media_paths.stored(conn, mid)
+                if (not identity or item["status"] != "ok" or not media_paths.matches(path, identity)
+                        or identity.get("sha256") and media_paths.fingerprint(path) != identity["sha256"]):
+                    raise ValueError("文件身份已变化，未删除。请先核对素材")
+                files.append((path, identity))
+            conn.execute("DELETE FROM media_tags WHERE media_id=?", (mid,))
+            conn.execute("DELETE FROM candidates WHERE media_id=?", (mid,))
+            conn.execute("DELETE FROM media WHERE id=?", (mid,))
+    for path, identity in files:
+        if media_paths.matches(path, identity):
             try:
-                Path(row["abs_path"]).unlink(missing_ok=True)
+                path.unlink()
             except OSError:
-                pass
-        clips_dir = db.CLIP_DIR / str(media_id)
-        if clips_dir.is_dir():
-            import shutil
-
-            shutil.rmtree(clips_dir, ignore_errors=True)
-    elif row["kind"] == "clip" and remove_file:
-        try:
-            Path(row["abs_path"]).unlink(missing_ok=True)
-        except OSError:
-            pass
-    conn.execute("DELETE FROM media_tags WHERE media_id = ?", (media_id,))
-    conn.execute("DELETE FROM media WHERE id = ?", (media_id,))
-    conn.commit()
+                raise ValueError("素材已移出，原文件未能删除，请检查使用状态") from None

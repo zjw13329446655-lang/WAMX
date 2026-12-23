@@ -178,6 +178,15 @@ def test_packaged_file(tmp: Path) -> None:
             info_env = build_mod.build_info()
         finally:
             os.environ.pop("WAMX_BUILD_MODEL", None)
+        preview_id = f"{CODE_VERSION}+{commit[:7]}-preview-20261223-081500-123"
+        preview = dict(payload, dirty=True, build_id=preview_id)
+        info_file = pkg_root / "BUILD-INFO.json"
+        info_file.write_text(json.dumps(preview), encoding="utf-8")
+        check("预览构建保留时间与进程号", build_mod.build_info()["build_id"] == preview_id)
+        info_file.write_text(json.dumps(dict(preview, version="0.0.0")), encoding="utf-8")
+        check("忽略其他版本的预览标识", build_mod.build_info()["build_id"] == payload["build_id"])
+        info_file.write_text(json.dumps(dict(preview, dirty=False)), encoding="utf-8")
+        check("干净构建继续采用标准标识", build_mod.build_info()["build_id"] == payload["build_id"])
     finally:
         if old_root is None:
             os.environ.pop("QCMIX_PROJECT_ROOT", None)

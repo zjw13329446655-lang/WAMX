@@ -1,5 +1,9 @@
 # work/audit · WAMX 验收脚本与回归套件
 
+0.9.11 将本轮素材库和剪映测试接入已有的 Windows 构建。新增 `verify_library_paths.py` 验证新旧库、改名、归并、换盘、重新关联、改类、重拆保护和历史剪辑来源。`verify_library_ui.py` 验证切回前台、预览取消和确认、菜单及规则拉取。更新入口的文件检查见 `verify_windows_update.py`，无参时只使用临时文件。
+
+沿用 `verify_otio_timeline.py` 检查时间线与配乐窗口，`verify_otioz.py` 检查流式归档与越界，`verify_jianying_queue.py` 检查选中 ID、预检和受限派发，`verify_jianying_ui.py` 用替身检查网页队列。`verify_selection_*.py` 覆盖命名、重跑和出片记录，迁移用例另见 `verify_p0_task_status.py`。上述脚本不替代剪映真机验收。参见[双端发布](../../docs/双端发布.md)。
+
 > 本目录是 WAMX 的**验收 / 回归测试集**：52 个 `verify_*.py`、1 个临时实例启动器
 > （`launch_c1_ui_server.py`）、3 个设计出图工具（`make_*`）、各轮交接报告（`*.md`）。
 >

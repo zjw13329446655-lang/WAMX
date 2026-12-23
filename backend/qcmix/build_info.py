@@ -308,9 +308,14 @@ def build_info() -> dict:
         if not commit:
             commit = git_commit(root)
 
-        # build_id：env > {version}+{commit[:12]} > 包旁 BUILD-INFO 里的旧值 > nogit
+        # 本地预览构建号还包含构建时间、进程号。只接受当前版本、同一基线的预览标识。
+        packaged_id = _str(file_data.get("build_id"))
         if env["build_id"]:
             build_id = env["build_id"]
+        elif (commit and not env["build_commit"] and not env["dirty"]
+              and file_data.get("version") == version and file_data.get("dirty") is True
+              and packaged_id.startswith(f"{version}+{commit[:7]}-")):
+            build_id = packaged_id
         elif commit:
             build_id = f"{version}+{commit[:12]}"
         else:

@@ -162,6 +162,8 @@ def render(client, conn, body):
 
 
 def verify(client, conn, name, item, media, packaged=False):
+    from qcmix import edit_record
+
     body = dict(name=name, items=[item])
     if packaged:
         body["subtitle"] = {"gen": {"en": True, "size": "l"}}
@@ -172,6 +174,26 @@ def verify(client, conn, name, item, media, packaged=False):
     cross = name == "cross"
     if packaged:
         assert "字幕（4 句）" in job["log"], job["log"]
+        # 仅在临时数据库回滚点内模拟水印删除、旧记录回退和主素材失效。
+        conn.execute("SAVEPOINT edit_recovery")
+        try:
+            conn.execute("DELETE FROM assets WHERE id=?", (item["watermark"]["asset_id"],))
+            partial = edit_record.load(conn, results[0])
+            assert partial["watermark"] is None and partial["warnings"] and partial["cues"]
+            conn.execute("DELETE FROM result_edits WHERE result_id=?", (results[0]["id"],))
+            legacy = edit_record.load(conn, results[0])
+            assert legacy["warnings"] and not legacy["cues"] and len(legacy["clips"]) == len(SIZES)
+            conn.execute("UPDATE media SET status='missing' WHERE id=?",
+                         (legacy["clips"][0]["source"]["media_id"],))
+            try:
+                edit_record.load(conn, results[0])
+            except ValueError as exc:
+                assert "主轨第 1 段" in str(exc)
+            else:
+                raise AssertionError("失效的历史源文件被错误接受")
+        finally:
+            conn.execute("ROLLBACK TO edit_recovery")
+            conn.execute("RELEASE edit_recovery")
     if not cross and not packaged:
         assert "流拷贝" in job["log"], job["log"]
     slots = [1] if cross else SIZES
@@ -180,6 +202,16 @@ def verify(client, conn, name, item, media, packaged=False):
     samples, paths, entries, combos = {}, {}, {}, set()
     for result in results:
         segments = json.loads(result["segments"])
+        edit = edit_record.load(conn, result)
+        assert not edit["warnings"], edit["warnings"]
+        assert (edit["width"], edit["height"]) == PORTRAIT and edit["duration"] == len(slots)
+        assert len(edit["clips"]) == len(segments)
+        assert not edit["music"]
+        if packaged:
+            assert len(edit["cues"]) == 4 and edit["subtitle_style"]["size"] == "l"
+            assert edit["watermark"]["source"]["asset_id"] == item["watermark"]["asset_id"]
+        else:
+            assert not edit["cues"] and edit["watermark"] is None
         seq = segments[0]["seq"]
         assert seq not in entries and 1 <= seq <= len(results)
         planned = picks[seq - 1]
@@ -190,6 +222,9 @@ def verify(client, conn, name, item, media, packaged=False):
             assert seg["letter"] == "a" and seg["cross_ratio"] == cross
             assert seg["candidate_id"] == pick["id"] and seg["media_id"] == pick["media_id"]
             assert seg["start"] == 0 and seg["end"] == 1, seg
+            clip = edit["clips"][i]
+            assert clip["source"]["path"] == pick["abs_path"] and clip["candidate_id"] == pick["id"]
+            assert (clip["trim_in"], clip["trim_out"], clip["start"], clip["end"]) == (0, 1, i, i + 1)
             if seq <= 5:
                 sample = row["preview"][seq - 1]
                 assert sample["seq"] == seq and sample["round"] == 1
@@ -197,6 +232,12 @@ def verify(client, conn, name, item, media, packaged=False):
                 for field in ("slot_id", "candidate_id", "media_id", "letter", "start", "end", "cross_ratio"):
                     assert shown[field] == seg[field], (field, shown, seg)
         path = Path(result["abs_path"])
+        if name == "cycle":
+            extra = "达人-" if segments[1]["media_name"] == "S2-A2" else ""
+            assert path.stem == result["name"] == f"轮换-{extra}{seq:03d}"
+            for sample in preview["name_samples"]:
+                if sample["seq"] == seq:
+                    assert sample["name"] == path.name
         frames, decoded, meta = read_video(path, len(slots), packaged=packaged)
         expected = [media[s["media_id"]] for s in segments]
         assert decoded == expected, (name, seq, decoded, expected)
@@ -240,7 +281,7 @@ def verify(client, conn, name, item, media, packaged=False):
 
 def verify_music(client, conn, fid, cross, media):
     """真实混音，分辨全局、批次、单条和片段四个频率。模拟已开跑后临时素材消失。"""
-    from qcmix import db, music, tasks, utils
+    from qcmix import db, edit_record, music, tasks, utils
 
     freqs = [1200, 1600, 2000, 2400]
     tracks = []
@@ -279,6 +320,13 @@ def verify_music(client, conn, fid, cross, media):
     files = []
     for result, ((idx, seq), tones) in zip(results, expected.items(), strict=True):
         segments = json.loads(result["segments"])
+        edit = edit_record.load(conn, result)
+        assert not edit["warnings"], edit["warnings"]
+        expected_music = {"main": tracks[freqs.index(tones[-1])]}
+        if idx == 1:
+            expected_music["clip"] = tracks[3]
+        assert {m["role"]: m["source"]["track_id"] for m in edit["music"]} == expected_music
+        assert edit["music_windows"] == ([[0, 1]] if idx else [])
         assert all((s["item_index"], s["ratio"], s["seq"]) == (idx, "9:16", seq) for s in segments)
         _, decoded, meta = read_video(result["abs_path"], len(tones))
         assert decoded == [p["media_name"] for p in plan.entries[2 if idx else 0].picks[seq - 1]]
@@ -338,7 +386,12 @@ def main(tmp):
             item = dict(framework_id=cross if name == "cross" else fid, count=n,
                         swap_mode=mode, group_scope="a", selection_seed="wamx-render",
                         ratios=["9:16"], allow_mixed_ratio=True, fill="black")
+            if name == "cycle":
+                cid = conn.execute("SELECT c.id FROM candidates c JOIN media m ON m.id=c.media_id "
+                                   "WHERE m.name='S2-A2'").fetchone()[0]
+                item.update(name_tpl="轮换-{序号}", name_rules=[dict(candidate_ids=[cid], text="达人")])
             if name == "packaged":
+                item["name_tpl"] = "第一组,[样片]'素材-{序号}"
                 item["watermark"] = dict(asset_id=mark, position=1, scale=20, opacity=100)
             if name == "repeat":
                 check = client.post("/api/tasks/preview", json={"items": [item]}).json()["data"]

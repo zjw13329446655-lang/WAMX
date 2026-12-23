@@ -1397,6 +1397,29 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
 .rename-preview { margin: var(--s-3) 0 0; font-size: var(--fs-12); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rename-preview b { color: var(--text-1); font-weight: 500; }
 .rename-err { margin: var(--s-2) 0 0; padding-left: var(--s-2); border-left: 2px solid var(--line-3); font-size: var(--fs-12); color: var(--text-1); }
+
+/* 剪映工程沿用成片预览、浮动批量条和应用内弹窗。 */
+.preview-side > .btn { flex:none; }
+.jy-box { width:min(660px,94vw); }
+.jy-box .modal-body { overflow-wrap:anywhere; }
+.jy-lead { margin:0 0 var(--s-2); font-size:var(--fs-13); line-height:1.65; }
+.jy-box .note { margin:0; }
+.jy-summary, .jy-batch > .jy-name {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between;
+  margin:var(--s-4) 0 var(--s-2); padding:var(--s-3) var(--s-4);
+  border-radius:var(--r-3); background:var(--bg-2);
+}
+.jy-summary { gap:4px 12px; font-size:var(--fs-13); }
+.jy-summary p { flex-basis:100%; color:var(--text-2); font-size:var(--fs-12); margin:0; }
+.jy-row { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding:var(--s-3) 0; }
+.jy-row + .jy-row { border-top:1px solid var(--line-1); }
+.jy-name { display:flex; gap:var(--s-3); align-items:baseline; justify-content:space-between; font-size:var(--fs-13); }
+.jy-name strong { min-width:0; font-weight:600; }
+.jy-name span { flex:none; font-size:var(--fs-12); font-variant-numeric:tabular-nums; }
+.jy-path { user-select:text; -webkit-user-select:text; }
+.jy-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+.jy-actions:empty { display:none; }
+.jy-box .btn-sm { height:34px; }
 @media (prefers-reduced-motion: reduce) { .r-check svg { transition: none !important; } }
 
 /* ============================================================
@@ -1489,6 +1512,42 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
 .pd-select { height: 30px; padding: 0 26px 0 10px; font-size: var(--fs-12); flex: none; max-width: 320px; }
 .pd-input { height: 30px; padding: 0 10px; font-size: var(--fs-12); flex: 1 1 0; min-width: 0; max-width: 320px; }
 .pd-input:disabled { color: var(--text-2); background: var(--bg-3); opacity: 1; cursor: default; }
+.name-field { align-items: start; }
+.name-field > .pd-label { padding-top: var(--s-2); }
+.name-col { min-width: 0; max-width: 560px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+.name-col .pd-input { width: 100%; max-width: none; }
+.name-buttons .btn { padding-inline: var(--s-3); gap: var(--s-1); }
+.name-buttons [aria-expanded="true"] svg { transform: rotate(180deg); }
+.name-rules {
+  border: 1px solid var(--line-1); border-radius: var(--r-2); padding: var(--s-3);
+  font-size: var(--fs-12); background: var(--bg-1); overflow-wrap: anywhere;
+}
+.name-rules > .btn { justify-self: start; }
+.name-row { padding-bottom: var(--s-2); border-bottom: 1px solid var(--line-1); }
+.name-row .input { flex: 1 1 9em; min-width: 0; }
+.name-source {
+  min-width: 0; flex: 2 1 13em; font: inherit; color: var(--text-1); text-align: left;
+  background: transparent; border: 1px solid transparent;
+  padding: var(--s-2) var(--s-1); border-radius: var(--r-1); overflow-wrap: anywhere;
+}
+.name-source.invalid { border: 1px dashed var(--line-3); }
+.name-source:hover, .name-option:hover { background: var(--bg-3); }
+.name-choices { max-height: 32vh; overflow-y: auto; padding: var(--s-1); }
+.name-group + .name-group { margin-top: var(--s-3); }
+.name-group b { display: block; padding: var(--s-1); }
+.name-option {
+  display: flex; align-items: center; gap: var(--s-2); cursor: pointer;
+  padding: var(--s-1); border-radius: var(--r-1);
+}
+.name-option > span:nth-child(3) { flex: 1; min-width: 0; }
+.name-option small { display: block; color: var(--text-2); font-size: var(--fs-11); }
+.name-option.unavailable, .name-option.unavailable .check { color: var(--text-2); cursor: not-allowed; }
+.name-tags .btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.name-history { overflow-wrap: anywhere; }
+.name-preview .pd-file {
+  display: block; width: fit-content; padding-block: var(--s-2); height: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
 .pd-file {
   display: inline-flex; align-items: center; height: 30px; padding: 0 10px;
   border: 1px dashed var(--line-2); border-radius: var(--r-2); background: var(--bg-1);

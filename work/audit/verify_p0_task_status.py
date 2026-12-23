@@ -71,6 +71,8 @@ from qcmix import db, library
 db.init_db()
 conn = db.connect()
 # 把新库退回 v4 形态：去掉 v5 三列，留一条旧任务（total=7，旧语义是实际产出）
+conn.execute("DROP TRIGGER IF EXISTS results_delete_edit")
+conn.execute("DROP TABLE IF EXISTS result_edits")
 for col in ("planned", "skipped", "failed"):
     try:
         conn.execute(f"ALTER TABLE tasks DROP COLUMN {col}")
@@ -83,11 +85,19 @@ conn.execute("PRAGMA user_version = 4")
 conn.commit()
 conn.close()
 library.migrate()
+library.migrate()
 db.set_schema_version()
 conn = db.connect()
 cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
 row = conn.execute("SELECT total, planned, skipped, failed FROM tasks WHERE name='旧任务'").fetchone()
-out = {"user_version": db.schema_version(conn), "cols": cols,
+rid = conn.execute("INSERT INTO results(task_id,index_num,name,abs_path) VALUES(1,0,'A','a.mp4')").lastrowid
+conn.execute("INSERT INTO result_edits(result_id,payload) VALUES(?, '{}')", (rid,))
+conn.execute("UPDATE results SET name='B' WHERE id=?", (rid,))
+kept = conn.execute("SELECT COUNT(*) FROM result_edits").fetchone()[0]
+conn.execute("DELETE FROM results WHERE id=?", (rid,))
+deleted = conn.execute("SELECT COUNT(*) FROM result_edits").fetchone()[0]
+out = {"user_version": db.schema_version(conn), "schema": db.SCHEMA_VERSION, "cols": cols,
+       "edits": [kept, deleted],
        "old": [row["total"], row["planned"], row["skipped"], row["failed"]]}
 conn.close()
 print("JSON:" + json.dumps(out, ensure_ascii=False))
@@ -95,7 +105,7 @@ print("JSON:" + json.dumps(out, ensure_ascii=False))
 
 
 def test_migration() -> None:
-    print("\n[1] DB 迁移 v4 → v5")
+    print("\n[1] DB 迁移 v4 → 当前版本")
     lib = CACHE / "lib_mig"
     shutil.rmtree(lib, ignore_errors=True)
     lib.mkdir(parents=True)
@@ -105,7 +115,8 @@ def test_migration() -> None:
         check(False, "迁移子进程成功", r.stderr[-800:])
         return
     out = json.loads([x for x in r.stdout.splitlines() if x.startswith("JSON:")][0][5:])
-    check(out["user_version"] == 5, "user_version 升到 5", out["user_version"])
+    check(out["user_version"] == out["schema"] >= 6, "user_version 升到当前版本", out["user_version"])
+    check(out["edits"] == [1, 0], "重命名保留剪辑记录，删除成片同步清理", out["edits"])
     for col in ("planned", "skipped", "failed"):
         check(col in out["cols"], f"tasks 有 {col} 列", out["cols"])
     check(out["old"][1] == 7 and out["old"][2] == 0 and out["old"][3] == 0,

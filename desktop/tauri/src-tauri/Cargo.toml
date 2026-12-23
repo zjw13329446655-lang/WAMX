@@ -1,6 +1,6 @@
 [package]
 name = "wamx-shell"
-version = "0.9.10"
+version = "0.9.11"
 description = "WAMX 桌面壳（Tauri v2）：托管本地 Python sidecar 并以原生窗口加载 127.0.0.1 界面"
 edition = "2021"
 rust-version = "1.92"
@@ -29,7 +29,10 @@ libc = "0.2"
 window-vibrancy = "0.8.1"
 # v0.9.5 W1：Windows 上把 sidecar 加入 Job Object（KILL_ON_JOB_CLOSE）——
 # 壳异常退出/崩溃时，Windows 会连带结束 sidecar 及其子进程（ffmpeg），避免孤儿进程占端口。
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security",
+    "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8.1"

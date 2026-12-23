@@ -32,6 +32,8 @@ TPL_VARS = {
 }
 
 MAX_STEM = 120
+MAX_RULE_TEXT = 60
+RULE_POSITIONS = ("before_seq", "after_seq", "start", "end")
 _ILLEGAL = set('<>:"/\\|?*')
 _RESERVED = (
     {"CON", "PRN", "AUX", "NUL"}
@@ -61,6 +63,68 @@ def sanitize_stem(raw: str, fallback: str = "成片") -> str:
     return stem
 
 
+def validate_rules(rules: list[dict], framework: dict) -> None:
+    """绑定的是此框架中仍然可用的候选。切换选片范围或比例时保留绑定。"""
+    if not rules:
+        return
+    available = {c["id"] for slot in framework["slots"] for c in slot["candidates"]
+                 if c["letter"] in ("a", "b", "c") and c["file_state"] is not None}
+    seen = set()
+    for number, rule in enumerate(rules, 1):
+        prefix = f"按素材加字第 {number} 条"
+        if rule["position"] not in RULE_POSITIONS:
+            raise ValueError(f"{prefix}位置无效")
+        if not rule["text"].strip() or len(rule["text"]) > MAX_RULE_TEXT:
+            raise ValueError(f"{prefix}请填写 1–{MAX_RULE_TEXT} 个字符，不能全为空白")
+        if not rule["candidate_ids"]:
+            raise ValueError(f"{prefix}未选择候选")
+        for cid in rule["candidate_ids"]:
+            if cid not in available:
+                raise ValueError(f"{prefix}的候选 {cid} 已失效或不属于当前框架，请重新选择或移除规则")
+            if cid in seen:
+                raise ValueError(f"{prefix}重复绑定了候选 {cid}")
+            seen.add(cid)
+
+
+def matched_words(rules: list[dict], picks: list[dict]) -> list[tuple[str, str]]:
+    """按实际槽位顺序取字，同名只用第一次命中的位置。"""
+    if not rules:
+        return []
+    by_id = {cid: rule for rule in rules for cid in rule["candidate_ids"]}
+    words = {}
+    for pick in picks:
+        rule = by_id.get(pick.get("id", pick.get("candidate_id")))
+        if rule:
+            words.setdefault(rule["text"], rule["position"])
+    return list(words.items())
+
+
+def _attach(base: str, words: list[str], *, front=False, next_to_seq=False) -> str:
+    if not words:
+        return base
+    edge = base[:1] if front else base[-1:]
+    reuse = edge in ("-", "_", " ", ".", "·", "—")
+    sep = edge if reuse else "-"
+    joiner = "" if not base or reuse else sep
+    extra = sep.join(words)
+    outer = sep if next_to_seq else ""
+    return outer + extra + joiner + base if front else base + joiner + extra + outer
+
+
+def _fit_sides(left: str, right: str, limit: int) -> tuple[str, str]:
+    """短的一侧尽量原样保留，长的一侧从中间缩短，保留两端的分隔符。"""
+    def shorten(part: str, size: int) -> str:
+        if len(part) <= size:
+            return part
+        if size < 2:
+            return ""
+        head = size // 2
+        return part[:head] + part[-(size - head):]
+
+    right_size = min(len(right), max(limit // 2, limit - len(left)))
+    return shorten(left, limit - right_size), shorten(right, right_size)
+
+
 def render_stem(
     tpl: str,
     *,
@@ -69,9 +133,13 @@ def render_stem(
     ratio: str = "",
     item: int = 1,
     ts: float | None = None,
+    words: list[tuple[str, str]] | None = None,
 ) -> str:
     """按模板渲染文件名 stem（不含扩展名）。非法/空模板退化为默认模板。"""
     template = (tpl or "").strip() or DEFAULT_TPL
+    if words and tpl and tpl.strip():
+        # 末尾追加时原有的空格仍是分隔符。整个文件名的首尾最后统一清洗。
+        template = tpl
     lt = time.localtime(ts) if ts else time.localtime()
     values = {
         "框架": framework or "成片",
@@ -81,10 +149,65 @@ def render_stem(
         "日期": time.strftime("%Y%m%d", lt),
         "时间": time.strftime("%H%M%S", lt),
     }
-    out = template
-    for key, val in values.items():
-        out = out.replace("{" + key + "}", val)
-    return sanitize_stem(out)
+
+    def expand(part: str) -> str:
+        for key, val in values.items():
+            part = part.replace("{" + key + "}", val)
+        return part
+
+    if not words and "{序号}" not in template:
+        return sanitize_stem(expand(template))
+
+    # 先展开模板，后拼接字面量，避免把「{日期}」这样的标签二次求值。
+    prefix, token, suffix = template.partition("{序号}")
+    prefix, suffix = expand(prefix), expand(suffix)
+    serial = values["序号"] if token else ""
+    words = words or []
+    leading = [w for w, p in words if p == "start"]
+
+    def decorate(left: str, right: str) -> tuple[str, str]:
+        if not token:
+            tail = [w for w, p in words if p != "start"]
+            return _attach(_attach(left, leading, front=True), tail), ""
+        left = _attach(left, [w for w, p in words if p == "before_seq"], next_to_seq=True)
+        right = _attach(right, [w for w, p in words if p == "after_seq"], front=True, next_to_seq=True)
+        left = _attach(left, leading, front=True) if left else _attach("", leading, next_to_seq=True)
+        tail = [w for w, p in words if p == "end"]
+        right = _attach(right, tail) if right else _attach("", tail, front=True, next_to_seq=True)
+        return left, right
+
+    left, right = decorate(prefix, suffix)
+    budget = MAX_STEM - len(serial)
+    overflow = len(left) + len(right) - budget
+    if overflow > 0:
+        # 先缩短模板，避免截掉已经命中的加字。没有命中时也要给序号留出空间。
+        room = max(0, len(prefix) + len(suffix) - overflow)
+        left, right = decorate(*_fit_sides(prefix, suffix, room))
+        if len(left) + len(right) > budget:
+            # 只有加字和序号本身就超长时才缩短加字。
+            left, right = _fit_sides(left, right, budget)
+    return sanitize_stem(left + serial + right)
+
+
+def preview_names(items: list[dict], entries: list) -> list[dict]:
+    """同一批最多 100 条，跨条目和比例各取一条命中、未命中样例。"""
+    samples = {}
+    taken: set[str] = set()
+    ts = time.time()
+    for entry in entries:
+        row = entry.summary
+        index = row["item_index"]
+        config = items[index]
+        for seq, picks in enumerate(entry.picks, 1):
+            words = matched_words(config.get("name_rules", []), picks)
+            stem = render_stem(config["name_tpl"], framework=row["framework_name"],
+                               seq=seq, ratio=row["ratio"], item=index + 1, ts=ts, words=words)
+            name = unique_stem(stem, taken=taken) + ".mp4"
+            samples.setdefault(bool(words), dict(name=name, matched=bool(words), seq=seq,
+                                                   ratio=row["ratio"], item=index + 1))
+            if len(samples) == 2:
+                return list(samples.values())
+    return list(samples.values())
 
 
 def unknown_vars(tpl: str) -> list[str]:

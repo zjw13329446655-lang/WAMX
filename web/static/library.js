@@ -11,10 +11,19 @@ const libraryWorkspace = {
       libSort: "recent", favorites: false, cursorId: null, anchorId: null,
       libMenu: "", libRequest: 0, searchTimer: null,
       inspector: true, reviewFailed: false, refreshOnClose: false,
+      pathChecking: false, relinkDlg: null, kindBusy: false,
       destination: null,
     };
   },
   computed: {
+    pathIssues() {
+      return [{ key:"missing", label:"已失效" }, { key:"review", label:"待核对" },
+        { key:"offline", label:"暂不可用" }].filter(x => this.stats[x.key] || this.status === x.key);
+    },
+    relinkCount() {
+      const d = this.relinkDlg;
+      return d?.preview ? d.preview.ready + (d.confirmLegacy ? d.preview.confirmable : 0) : 0;
+    },
     modKey() { return this.isMac ? "⌘" : "Ctrl+"; },
     gridStyle() {
       if (this.gridSize === 156 && this.gridRatio === "9/16") {
@@ -28,7 +37,7 @@ const libraryWorkspace = {
     libLabel() {
       return [this.unfiled ? "未分组" : this.folders.find(f => f.id === this.folder)?.name,
         this.tags.find(t => t.id === this.tag)?.name, this.favorites && "五星收藏",
-        this.kind && (this.kind === "clip" ? "片段" : "成片"), this.status && "已失效", this.q && "搜索结果",
+        this.kind && (this.kind === "clip" ? "片段" : "成片"), this.pathIssues.find(x => x.key === this.status)?.label, this.q && "搜索结果",
       ].filter(Boolean).join(" / ") || "全部素材";
     },
     detailIndex() { return this.detail ? this.items.findIndex(m => m.id === this.detail.id) : -1; },
@@ -48,7 +57,143 @@ const libraryWorkspace = {
     nav(p) { if (p !== "lib") { this.libMenu = ""; this.exitSelectMode(); } },
     dialogDepth(n) { if (n) this.libMenu = ""; },
   },
+  beforeUnmount() {
+    window.removeEventListener("focus", this.schedulePathCheck);
+    document.removeEventListener("visibilitychange", this.schedulePathCheck);
+    clearTimeout(this._pathTimer);
+  },
   methods: {
+    pathLabel(m) {
+      return { missing:"文件失效", review:"待核对", offline:"暂不可用" }[m.status] || "";
+    },
+    schedulePathCheck() {
+      if (!this._booted || document.hidden || this.license.gate || this.relinkDlg) return;
+      clearTimeout(this._pathTimer);
+      this._pathTimer = setTimeout(() => this.checkLibraryPaths(), 200);
+    },
+    async checkLibraryPaths(manual = false) {
+      if (this.pathChecking) { this.schedulePathCheck(); return; }
+      this.pathChecking = true;
+      try {
+        const d = await this.api("/api/library/check", { method:"POST" });
+        if (d.changed || (manual && !d.deferred)) await this.refreshLibraryPaths(d.merged);
+        if (d.deferred) {
+          if (manual) this.showToast("正在拆条、出片或发送，结束后自动复查", "info");
+          clearTimeout(this._pathTimer);
+          this._pathTimer = setTimeout(this.schedulePathCheck, 4000);
+          return;
+        }
+        if (manual || d.changed) {
+          const msg = [d.moved && "路径已更新 " + d.moved, d.recovered && "已恢复 " + d.recovered,
+            Object.keys(d.merged).length && "已合并 " + Object.keys(d.merged).length,
+            d.missing && "失效 " + d.missing, d.review && "待核对 " + d.review,
+            d.offline && "暂不可用 " + d.offline].filter(Boolean).join(" · ");
+          this.bcSetReceipt(msg || "检查完成，路径没有变化", "lib", d.review || d.offline || d.missing ? "info" : "ok");
+        }
+      } catch (e) {
+        this.showToast(this.errText(e, "素材路径检查失败，请稍后重试"), "err");
+      } finally { this.pathChecking = false; }
+    },
+    async refreshLibraryPaths(merged = {}) {
+      const idOf = id => merged[id] || id;
+      this.selectedIds = [...new Set(this.selectedIds.map(idOf))];
+      this.cursorId = idOf(this.cursorId);
+      this.anchorId = idOf(this.anchorId);
+      if (this.trimDlg.open && this.trimDlg.cand) {
+        this.trimDlg.cand.media_id = idOf(this.trimDlg.cand.media_id);
+      }
+      const loads = [this.loadMedia(false, true), this.loadStats(), this.loadTags(), this.loadFolders()];
+      if (this.scanDlg) loads.push(this.loadScanRoots());
+      if (this.fwCurrentId) loads.push(this.fwRefreshDetail());
+      if (this.picker.open) loads.push(this.pickerLoad());
+      this.refreshPlan();
+      await Promise.all(loads);
+      if (this.detail) {
+        const current = this.items.find(m => m.id === idOf(this.detail.id));
+        if (current) {
+          this.detail = current;
+          this.reviewFailed = false;
+        } else this.closeDetail();
+      }
+      if (this.trimDlg.open && this.trimDlg.err && this.$refs.trimVideo) {
+        this.trimDlg.err = "";
+        this.$refs.trimVideo.load();
+      }
+    },
+    reviewError() {
+      this.reviewFailed = true;
+      this.checkLibraryPaths();
+    },
+    async openRelink(mediaId) {
+      if (this.relinkDlg) return;
+      clearTimeout(this._pathTimer);
+      this.relinkDlg = { groups:[], directory:"", destination:"", busy:true, confirmLegacy:false,
+        preview:null, error:"", picking:false };
+      const d = this.relinkDlg;
+      try {
+        const groups = await this.api("/api/library/relink/groups");
+        if (!groups.length) {
+          this.relinkDlg = null;
+          this.showToast("没有待关联的文件。若仍不能预览，请检查视频编码。", "info");
+          return;
+        }
+        d.groups = groups;
+        const path = this.items.find(m => m.id === mediaId)?.abs_path || "";
+        d.directory = (groups.find(g => path.startsWith(g.directory + "/") ||
+          path.startsWith(g.directory + "\\")) || groups[0]).directory;
+        this.$nextTick(() => this.$refs.relinkInput?.focus());
+      } catch (e) { d.error = this.errText(e); }
+      finally { d.busy = false; }
+    },
+    resetRelink() {
+      const d = this.relinkDlg;
+      d.preview = null; d.confirmLegacy = false; d.error = "";
+    },
+    async pickRelinkDirectory() {
+      const d = this.relinkDlg;
+      d.picking = true;
+      try {
+        const dir = await window.__TAURI__.core.invoke("plugin:dialog|open", {
+          options:{ title:"选择素材现在所在的文件夹", directory:true, multiple:false, canCreateDirectories:false },
+        });
+        if (dir && this.relinkDlg === d) { d.destination = dir; this.resetRelink(); }
+      } catch {
+        d.error = "未能打开文件夹选择器，请直接粘贴完整路径。";
+      } finally { d.picking = false; }
+    },
+    closeRelink() {
+      if (this.relinkDlg?.busy || this.relinkDlg?.picking) return;
+      this.relinkDlg = null;
+    },
+    async previewRelink() {
+      const d = this.relinkDlg;
+      if (d.busy || !d.directory || !d.destination.trim()) return;
+      this.resetRelink();
+      d.busy = true;
+      try {
+        d.preview = await this.api("/api/library/relink/preview", { method:"POST",
+          body:{ directory:d.directory, destination:d.destination.trim() } });
+      } catch (e) { d.error = this.errText(e); }
+      finally { d.busy = false; }
+    },
+    async confirmRelink() {
+      const d = this.relinkDlg;
+      if (d.busy || !d.preview || !this.relinkCount) return;
+      d.busy = true;
+      try {
+        const result = await this.api("/api/library/relink/confirm", { method:"POST",
+          body:{ directory:d.directory, destination:d.destination.trim(), token:d.preview.token,
+            confirm_legacy:d.confirmLegacy } });
+        this.relinkDlg = null;
+        await this.refreshLibraryPaths(result.merged);
+        const n = Object.keys(result.merged).length;
+        this.showToast("已关联 " + result.linked + " 条" + (n ? " · 归并 " + n + " 条" : "") +
+          (result.kept ? " · 保留待处理 " + result.kept + " 条" : ""), "ok");
+      } catch (e) {
+        if (this.relinkDlg === d) { this.resetRelink(); d.error = this.errText(e); }
+        else this.showToast("已关联，请刷新查看最新状态", "info");
+      } finally { d.busy = false; }
+    },
     saveLibraryView() {
       try {
         localStorage.setItem("wamx-library-view", JSON.stringify({ view:this.libView, size:this.gridSize, ratio:this.gridRatio }));
@@ -84,6 +229,20 @@ const libraryWorkspace = {
       this.cursorId = this.anchorId = this.selectedIds[0] || null;
     },
     selectedItems() { return this.items.filter(m => this.selection.has(m.id)); },
+    async changeMediaKind(kind) {
+      if (this.kindBusy || !this.selectedIds.length) return;
+      const ids = [...this.selectedIds];
+      const label = kind === "video" ? "成片" : "片段";
+      this.kindBusy = true;
+      try {
+        const result = await this.api("/api/media/change-kind", { method:"POST", body:{ ids, kind } });
+        await this.refreshLibraryPaths();
+        const msg = "已改为" + label + " " + result.changed + " 条" +
+          (result.skipped ? " · 同类跳过 " + result.skipped + " 条" : "") + " · 可在「" + label + "」查看";
+        this.showToast(msg, "ok");
+      } catch (e) { this.showToast(this.errText(e), "err"); }
+      finally { this.kindBusy = false; }
+    },
     toggleMedia(m, e) {
       this.onCardClick(m, { ctrlKey:true, shiftKey:e.shiftKey });
     },

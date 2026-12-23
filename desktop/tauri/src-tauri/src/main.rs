@@ -37,6 +37,7 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, 
 mod licensing;
 // v0.9.5 启动失败诊断（错误页 / 日志尾部 / error-report.json）
 mod diagnostics;
+mod jianying;
 #[cfg(any(windows, test))]
 mod windows_update;
 
@@ -684,6 +685,30 @@ fn open_license_url(url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| format!("打开链接失败：{e}"))
 }
 
+/// 只接收本次服务签发的队列和成片标识，网页不能指定本地路径、协议或应用。
+#[tauri::command]
+async fn dispatch_jianying(
+    window: WebviewWindow,
+    job_id: String,
+    rid: u64,
+    retry: bool,
+) -> Result<(), String> {
+    let page = window.url().map_err(|_| "无法确认当前页面")?;
+    let port = resolve_port();
+    if window.label() != "main" || page.scheme() != "http"
+        || page.host_str() != Some("127.0.0.1") || page.port_or_known_default() != Some(port)
+        || page.path() != "/"
+    {
+        return Err("只能从当前 WAMX 窗口发送工程".into());
+    }
+    let data_root = shell_data_root(window.app_handle());
+    tauri::async_runtime::spawn_blocking(move || {
+        jianying::dispatch(port, &data_root, &job_id, rid, retry)
+    })
+    .await
+    .map_err(|_| "未收到派发结果，请先检查剪映任务列表".to_string())?
+}
+
 #[tauri::command]
 fn license_meta(app: tauri::AppHandle) -> Result<LicenseMetaDto, String> {
     let licensing = licensing_impl(&app)?;
@@ -868,6 +893,7 @@ fn main() {
             license_activate,
             license_meta,
             open_license_url,
+            dispatch_jianying,
             restart_app,
             restart_app_with_port,
             open_logs_dir,
@@ -1360,6 +1386,7 @@ fn build_sidecar_command(resource_root: &Path, data_root: &Path, port: u16) -> R
     };
 
     cmd.env("WAMX_SIDECAR", "1")
+        .env("WAMX_JY_SESSION", jianying::session().unwrap_or_default())
         .env("QCMIX_PORT", port.to_string())
         .env("QCMIX_PROJECT_ROOT", resource_root)
         .env("QCMIX_DATA_ROOT", data_root)

@@ -270,6 +270,18 @@ def _port_from_env() -> int:
     return int(os.environ.get("QCMIX_PORT", "8765"))
 
 
+def prepare_library():
+    """在端口检查通过后升级，备份或校验失败时保留旧库并中止启动。"""
+    existed = db.DB_PATH.is_file()
+    previous = db.schema_version() if existed else 0
+    backup = db.backup_if_due(force=previous < db.SCHEMA_VERSION) if existed else None
+    db.init_db()
+    library.migrate()
+    if previous < db.SCHEMA_VERSION:
+        db.set_schema_version()
+    return backup
+
+
 def main() -> None:
     _force_utf8_stdio()
     log_path = _setup_file_log()
@@ -307,20 +319,17 @@ def main() -> None:
             raise SystemExit(2)   # 壳据此弹「端口被占用」错误，而不是干等健康检查超时
         return
 
-    # 迁移前先留一份可回滚的库：旧库（user_version=0）首次升级、以及以后每次 schema 变更都会触发。
-    db_existed = db.DB_PATH.is_file()
-    migration_pending = db_existed and db.schema_version() < db.SCHEMA_VERSION
-    backup = db.backup_if_due(force=migration_pending) if db_existed else None
-
-    db.init_db()
-    library.migrate()
-    db.set_schema_version()
-
+    backup = prepare_library()
     if backup:
         print(f"资源库已备份：{backup}")
     # 上次关窗/断电时没跑完的任务：队列已随进程消失，必须落库标成「已中断」，
     # 否则任务行会永远停在「出片中」（已产出的成片记录保留，可重跑）。
     interrupted = tasks.recover_interrupted()
+    # 拆条同样仅在当前进程运行。旧进程退出后不让遗留标志阻塞路径恢复。
+    with db.connect() as conn:
+        conn.execute("UPDATE media SET split_status='error' WHERE split_status='processing'")
+    from . import media_paths
+    threading.Thread(target=media_paths.fill_fingerprints, daemon=True, name="wamx-source-hash").start()
     if interrupted:
         print(f"发现 {interrupted} 个上次未完成的任务，已标记为「已中断」（记录保留，可重跑）")
 

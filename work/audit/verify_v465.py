@@ -68,6 +68,7 @@ db.set_schema_version()
 conn = sqlite3.connect(root / "library.db"); conn.row_factory = sqlite3.Row
 out = {
     "user_version": conn.execute("PRAGMA user_version").fetchone()[0],
+    "schema": db.SCHEMA_VERSION,
     "tags": [dict(r) for r in conn.execute("SELECT id,name,scope,sort_order FROM tags ORDER BY scope,id")],
     "music_tags": [dict(r) for r in conn.execute("SELECT * FROM music_tags ORDER BY tag_id")],
     "media_tags": [dict(r) for r in conn.execute("SELECT * FROM media_tags ORDER BY tag_id")],
@@ -96,8 +97,7 @@ def test_migration() -> None:
     tags = {t["id"]: t for t in out["tags"]}
     music_ids = [t["tag_id"] for t in out["music_tags"]]
     media_ids = [t["tag_id"] for t in out["media_tags"]]
-    # v0.9.6 起 SCHEMA_VERSION=5（P0-A2 任务状态）；迁移目标跟当前值走
-    check(out["user_version"] == 5, "user_version 升到 5", out["user_version"])
+    check(out["user_version"] == out["schema"] >= 4, "user_version 升到当前版本", out["user_version"])
     check(tags[1]["scope"] == "media", "只被素材用的标签保持 media")
     check(tags[2]["scope"] == "music", "只被音乐用的标签转为 music（保 id 2）")
     check(tags[3]["scope"] == "media", "两边都用的标签：素材侧保留原行 media")
