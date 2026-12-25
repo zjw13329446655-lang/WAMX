@@ -339,7 +339,13 @@ class SelectionTest(unittest.TestCase):
         mid = self.plan().picks[0][0]["media_id"]
         self.add(slot, mid=mid)
         self.add(slot, "b", mid=mid, trim=(0, 2))
-        self.assertEqual(self.plan(group_scope="all").summary["capacity"], 36)
+        # v1 视 2.00 和真实末尾 2.043 相同，v2 只合并完全相同的有效区间。
+        self.assertEqual(self.plan(group_scope="all").summary["capacity"], 72)
+        self.add(slot, "b", mid=mid, trim=(0, 2.05))
+        self.assertEqual(self.plan(group_scope="all").summary["capacity"], 72)
+        rotation = self.plan(group_scope="all", swap_mode="cycle")
+        self.assertEqual(rotation.picks[1][0]["source_duration"], 2.043)
+        self.assertEqual({row[0]["trim_out"] for row in rotation.picks}, {None, 2, 2.043})
         for _ in range(2):
             self.add(slot, mid=mid, trim=(0.1, 1.8))
         self.assertEqual(self.plan().summary["capacity"], 72)
@@ -350,11 +356,34 @@ class SelectionTest(unittest.TestCase):
         self.add(slot, mid=9999999)
         gone = self.add(slot)
         Path(self.conn.execute("SELECT abs_path FROM media WHERE id=?", (gone,)).fetchone()[0]).unlink()
-        self.assertEqual(self.plan(group_scope="all").summary["capacity"], 108)
+        self.assertEqual(self.plan(group_scope="all").summary["capacity"], 144)
         self.assertEqual(self.plan().summary["capacity"], 72)
         cycle = self.plan(swap_mode="cycle")
         self.assertEqual(cycle.picks[0][0]["id"], self.plan(swap_mode="fixed").picks[0][0]["id"])
         self.assertNotEqual(cycle.picks[0][0]["id"], cycle.picks[1][0]["id"])
+
+    def test_source_centiseconds_and_version(self):
+        x = dict(source_id=13, media_id=14, clip_in=5.98, clip_out=9.9,
+                 source_duration=18.042344, duration=3.92)
+        same = dict(media_id=13, trim_in=5.98, trim_out=9.9, duration=18.042344)
+        self.assertEqual(selection.segment_key(x), selection.segment_key(same))
+        self.assertNotEqual(selection.segment_key(x), selection.segment_key(dict(x, clip_in=5.99)))
+        self.assertNotEqual(selection.segment_key(x), selection.segment_key(dict(x, clip_out=9.91)))
+        self.assertNotEqual(selection.segment_key(x), selection.segment_key(dict(x, source_id=99)))
+        fid, slots = self.framework([3, 4, 3, 2])
+        params = dict(self.item, framework_id=fid, count=72, group_scope="all")
+        before = self.plan(**params)
+        mid = before.picks[0][0]["media_id"]
+        for group in ("b", "c"):
+            self.add(slots[0], group, mid=mid)
+        after = self.plan(**params)
+        self.assertEqual(after.summary["capacity"], 72)
+        self.assertEqual(before.picks, after.picks)
+        self.assertEqual(len({tuple(map(selection.segment_key, r)) for r in after.picks}), 72)
+        old = self.request(params)["items"]
+        old[0]["selection_version"] = 1
+        with self.assertRaisesRegex(ValueError, selection.STALE):
+            tasks._checked_plan(self.conn, old)
 
     def test_gaps_ratios_and_large_space(self):
         for sizes in ([], [0], [0, 0]):

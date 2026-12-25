@@ -2,8 +2,9 @@
 
 - 扫描入库采用"引用式"：文件保持原位，库只记录路径与元数据；
 - 网页上传采用"复制式"：文件复制到 library/media 内；
-- 成片可一键拆条：拆出的片段物理存放在 library/clips/<成片id>/ 下，
+- 成片可一键拆条：拆出的片段物理存放在 library/.segments/<成片id>/ 下，
   并在库里登记为"片段"实体（kind=clip，带时间码与父成片关联）。
+- 手动裁剪保留独立卡片，存放物理源编号和范围，详情见 clips.py。
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ MEDIA_FIELDS = [
     "id", "folder_id", "name", "abs_path", "kind", "parent_id",
     "tc_start", "tc_end", "duration", "width", "height", "fps",
     "has_audio", "size_bytes", "ratio", "rating", "note", "thumb", "status",
-    "split_status", "created_at",
+    "split_status", "created_at", "source_id", "source_duration", "source_name", "clip_in", "clip_out",
 ]
 
 
@@ -53,7 +54,7 @@ def probe_media(path: Path) -> dict:
     except (ValueError, ZeroDivisionError):
         pass
     return {
-        "duration": round(float(info.get("format", {}).get("duration") or 0), 3),
+        "duration": round(float(info.get("format", {}).get("duration") or 0), 6),
         "width": int(v.get("width") or 0),
         "height": int(v.get("height") or 0),
         "fps": fps,
@@ -150,6 +151,9 @@ def persist_media(
             "thumb=COALESCE(NULLIF(:thumb,''),thumb), status='ok'"
         )
         values["id"] = existing["id"]
+        # 旧库物理时长仅精确到毫秒。再探测不得移动已保存引用的真实末尾。
+        if conn.execute("SELECT 1 FROM clips WHERE source_id=?", (existing["id"],)).fetchone():
+            values["duration"] = existing["duration"]
         conn.execute(f"UPDATE media SET {fields} WHERE id = :id", values)
         media_paths.remember(conn, existing["id"], {**json.loads(existing["snapshot"] or "{}"), **identity})
         return existing["id"]
@@ -209,8 +213,9 @@ def unique_media_path(dir_path: Path, filename: str, conn=None) -> Path:
         candidate = dir_path / (f"{stem}{suffix}" if n == 1 else f"{stem}_{n}{suffix}")
         if candidate.name.lower() not in existing and (conn is None or not conn.execute(
             "SELECT 1 FROM media WHERE abs_path=? COLLATE NOCASE UNION ALL "
-            "SELECT 1 FROM media_pending_paths WHERE target=? COLLATE NOCASE LIMIT 1",
-            (str(candidate.resolve()), str(candidate.resolve())),
+            "SELECT 1 FROM media_pending_paths WHERE target=? COLLATE NOCASE UNION ALL "
+            "SELECT 1 FROM results WHERE abs_path=? COLLATE NOCASE LIMIT 1",
+            (str(candidate.resolve()),) * 3,
         ).fetchone()):
             return candidate
         n += 1
@@ -366,15 +371,15 @@ def change_kind(conn: sqlite3.Connection, ids: list[int], kind: str) -> dict:
     changed = []
     with media_paths.writing(conn):
         for mid in ids:
-            row = conn.execute("SELECT * FROM media WHERE id=?", (mid,)).fetchone()
+            row = conn.execute("SELECT * FROM media_items WHERE id=?", (mid,)).fetchone()
             if not row:
                 raise ValueError("部分素材已被移出，请刷新后重试")
             if row["kind"] == kind:
                 continue
             _check_not_splitting(conn, row)
+            table = "clips" if row["clip_in"] is not None else "media"
+            conn.execute(f"UPDATE {table} SET kind=?,kind_manual=1 WHERE id=?", (kind, mid))
             changed.append(mid)
-        conn.executemany("UPDATE media SET kind=?,kind_manual=1 WHERE id=?",
-                         ((kind, mid) for mid in changed))
     return dict(kind=kind, changed=len(changed), skipped=len(ids)-len(changed))
 
 
@@ -387,6 +392,7 @@ def _disposable_children(conn, parent_id: int):
         "AND substr(m.name,length(p.name)+3) NOT GLOB '*[^0-9]*' "
         "AND length(m.name)>=length(p.name)+5 "
         "AND COALESCE(m.rating,0)=0 AND COALESCE(m.note,'')='' AND m.folder_id IS NULL "
+        "AND NOT EXISTS(SELECT 1 FROM clips WHERE source_id=m.id) "
         "AND NOT EXISTS(SELECT 1 FROM candidates c WHERE c.media_id=m.id) "
         "AND NOT EXISTS(SELECT 1 FROM media_tags t WHERE t.media_id=m.id) "
         "AND NOT EXISTS(SELECT 1 FROM media child WHERE child.parent_id=m.id)",
@@ -479,16 +485,14 @@ def split_to_clips(conn: sqlite3.Connection, media_id: int, *, claimed=False) ->
 
 # ---------- 迁移 ----------
 
-def migrate() -> None:
-    """旧版 library/clips 迁移到 .segments（方案B：隐藏目录），并修正数据库路径。"""
+def migrate(*, prepare=False) -> None:
+    """只迁移索引。保留旧版 clips 实体目录，避免数据库回滚后旧路径失效。"""
     old = db.LIBRARY_ROOT / "clips"
     new = db.CLIP_DIR
-    if old.is_dir() and not new.exists():
-        import shutil
-
-        shutil.move(str(old), str(new))
     with db.connect() as conn:
-        conn.executescript(db.MEDIA_IDENTITY)
+        # executescript 会先提交已有事务，故 BEGIN 放在脚本内。建表、旧库补列、
+        # 旧源校验和版本最后一次性提交。包括首次启动，异常由连接上下文回滚。
+        conn.executescript("BEGIN IMMEDIATE;\n" + db.SCHEMA)
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(media)").fetchall()]
         if "kind_manual" not in cols:
             conn.execute("ALTER TABLE media ADD COLUMN kind_manual INTEGER NOT NULL DEFAULT 0")
@@ -511,13 +515,15 @@ def migrate() -> None:
                 rows = conn.execute(f"SELECT id FROM {table} ORDER BY name, id").fetchall()
                 for i, r in enumerate(rows):
                     conn.execute(f"UPDATE {table} SET sort_order = ? WHERE id = ?", (i, r["id"]))
-        if new.is_dir():
+        if new.is_dir() and db.schema_version(conn) < 7:
             for m in conn.execute(
-                "SELECT id, abs_path FROM media WHERE kind = 'clip'"
+                "SELECT id, abs_path FROM media WHERE parent_id IS NOT NULL"
             ).fetchall():
                 path = Path(m["abs_path"])
                 if path.is_relative_to(old) and not path.exists():
                     rel = path.relative_to(old)
+                    if not (new / rel).is_file() or ".." in rel.parts:
+                        continue
                     conn.execute(
                         "UPDATE media SET abs_path = ? WHERE id = ?",
                         (str(new / rel), m["id"]),
@@ -624,6 +630,11 @@ def migrate() -> None:
         conn.execute(db.EDIT_TABLE)
         conn.execute(db.EDIT_DELETE)
         media_paths.seed_legacy(conn)
+        if prepare and db.schema_version(conn) < db.SCHEMA_VERSION:
+            conn.execute("SELECT * FROM media_items LIMIT 0")
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("升级校验失败，请从升级前备份恢复")
+            conn.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
         conn.commit()
 
 
@@ -657,8 +668,17 @@ def list_media(
     limit: int = 60,
     favorites: bool = False,
     sort: str = "recent",
+    origin: str = "",
+    usage=None,
+    added: str = "",
+    counts: dict | None = None,
 ) -> tuple[list[dict], int]:
     where, params = [], []
+    origins = {"manual": "m.clip_in IS NOT NULL",
+               "split": "m.clip_in IS NULL AND m.parent_id IS NOT NULL",
+               "file": "m.clip_in IS NULL AND m.parent_id IS NULL"}
+    if origin in origins:
+        where.append(origins[origin])
     if folder_id is not None:
         where.append("m.folder_id = ?")
         params.append(folder_id)
@@ -692,14 +712,27 @@ def list_media(
         "rating": "m.rating DESC",
     }.get(sort, "m.created_at DESC")
     w = ("WHERE " + " AND ".join(where)) if where else ""
-    total = conn.execute(f"SELECT COUNT(*) AS c FROM media m {w}", params).fetchone()["c"]
+    if usage is not None:
+        conn.create_function("slot_used", 1, usage.ids.__contains__)
+        full, used = conn.execute(
+            f"SELECT COUNT(*),COALESCE(SUM(slot_used(m.id)),0) FROM media_items m {w}", params
+        ).fetchone()
+        if counts is not None:
+            counts.update(all=full, added=used, fresh=full-used)
+        if added in ("added", "fresh"):
+            w += (" AND " if w else "WHERE ") + ("NOT " if added == "fresh" else "") + "slot_used(m.id)"
+        total = {"added": used, "fresh": full-used}.get(added, full)
+    else:
+        total = conn.execute(f"SELECT COUNT(*) FROM media_items m {w}", params).fetchone()[0]
     rows = conn.execute(
-        f"SELECT {', '.join('m.' + f for f in MEDIA_FIELDS)} FROM media m {w} "
+        f"SELECT {', '.join('m.' + f for f in MEDIA_FIELDS)} FROM media_items m {w} "
         f"ORDER BY {order}, m.id DESC LIMIT ? OFFSET ?",
         params + [limit, offset],
     ).fetchall()
     items = [dict(r) for r in rows]
     _attach_tags(conn, items)
+    if usage is not None:
+        usage.attach(conn, items)
     return items, total
 
 
@@ -722,7 +755,7 @@ def _attach_tags(conn: sqlite3.Connection, items: list[dict]) -> None:
 
 def get_media(conn: sqlite3.Connection, media_id: int) -> dict | None:
     row = conn.execute(
-        f"SELECT {', '.join(MEDIA_FIELDS)} FROM media WHERE id = ?", (media_id,)
+        f"SELECT {', '.join(MEDIA_FIELDS)} FROM media_items WHERE id = ?", (media_id,)
     ).fetchone()
     if row is None:
         return None
@@ -731,29 +764,82 @@ def get_media(conn: sqlite3.Connection, media_id: int) -> dict | None:
     return item
 
 
-def delete_media(conn: sqlite3.Connection, media_id: int, remove_file: bool = False) -> None:
-    """按来源处理子片，绝不按当前分类删除整个拆条目录。"""
+def _remove_record(conn, media_id, remove_file, files):
+    row = conn.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
+    if row is None:
+        if conn.execute("SELECT 1 FROM clips WHERE id=?", (media_id,)).fetchone():
+            if remove_file:
+                raise ValueError("引用片段只能移除记录，不能删除原文件")
+            conn.execute("DELETE FROM media_tags WHERE media_id=?", (media_id,))
+            conn.execute("DELETE FROM candidates WHERE media_id=?", (media_id,))
+            conn.execute("DELETE FROM clips WHERE id=?", (media_id,))
+        return
+    count = conn.execute("SELECT COUNT(*) FROM clips WHERE source_id=?", (media_id,)).fetchone()[0]
+    if count:
+        raise ValueError(f"原片仍有 {count} 个引用片段，请先导出或整理这些片段")
+    _check_not_splitting(conn, row)
+    path = Path(row["abs_path"])
+    if remove_file and path.exists():
+        identity = media_paths.stored(conn, media_id)
+        if (not identity or row["status"] != "ok" or not media_paths.matches(path, identity)
+                or identity.get("sha256") and media_paths.fingerprint(path) != identity["sha256"]):
+            raise ValueError("文件身份已变化，未删除。请先核对素材")
+        files.append((path, identity))
+    conn.execute("DELETE FROM media_tags WHERE media_id=?", (media_id,))
+    conn.execute("DELETE FROM candidates WHERE media_id=?", (media_id,))
+    conn.execute("DELETE FROM media WHERE id=?", (media_id,))
+
+
+def removal_preview(conn, ids):
+    """确认时再查一次。混选源和片段时不允许先删引用再绕过保护。"""
+    from .selection import digest
+    references, sources, dependents, bindings = 0, 0, 0, []
+    identity = []
+    selected = set(ids)
+    children = {}
+    for mid in dict.fromkeys(ids):
+        row = conn.execute("SELECT id,source_id,clip_in,clip_out,name,abs_path,status FROM media_items WHERE id=?",
+                           (mid,)).fetchone()
+        if not row:
+            raise ValueError("已有素材被移出，请刷新后再操作")
+        identity.append((tuple(row), media_paths.stored(conn, row["source_id"])))
+        if row["clip_in"] is not None:
+            references += 1
+        else:
+            sources += 1
+            dependents += conn.execute("SELECT count(*) FROM clips WHERE source_id=?", (mid,)).fetchone()[0]
+            for child in _disposable_children(conn, mid):
+                if child["id"] not in selected:
+                    children[child["id"]] = (child["abs_path"], child["name"], media_paths.stored(conn, child["id"]))
+        bindings.extend(dict(r) for r in conn.execute(
+            "SELECT c.id,c.media_id,c.letter,s.name AS slot,f.name AS framework FROM candidates c "
+            "JOIN slots s ON s.id=c.slot_id JOIN frameworks f ON f.id=s.framework_id "
+            "WHERE c.media_id=? ORDER BY c.id", (mid,)))
+    return dict(references=references, sources=sources, children=list(children), dependents=dependents,
+                bindings=bindings, token=digest([identity, dependents, bindings, children]))
+
+
+def remove_many(conn, ids, *, token=None, remove_file=False):
     files = []
     with media_paths.writing(conn):
-        row = conn.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-        if row is None:
-            return
-        _check_not_splitting(conn, row)
-        for item in [*_disposable_children(conn, media_id), row]:
-            mid = item["id"]
-            path = Path(item["abs_path"])
-            if remove_file and path.exists():
-                identity = media_paths.stored(conn, mid)
-                if (not identity or item["status"] != "ok" or not media_paths.matches(path, identity)
-                        or identity.get("sha256") and media_paths.fingerprint(path) != identity["sha256"]):
-                    raise ValueError("文件身份已变化，未删除。请先核对素材")
-                files.append((path, identity))
-            conn.execute("DELETE FROM media_tags WHERE media_id=?", (mid,))
-            conn.execute("DELETE FROM candidates WHERE media_id=?", (mid,))
-            conn.execute("DELETE FROM media WHERE id=?", (mid,))
+        if remove_file and media_paths.busy(conn):
+            raise ValueError("正在使用素材，请等待出片、拆条或导出完成后重试")
+        data = removal_preview(conn, ids)
+        if data["dependents"]:
+            raise ValueError(f"原片仍有 {data['dependents']} 个引用片段，请先单独导出或整理片段")
+        if token is not None and data["token"] != token:
+            raise ValueError("素材或候选已变化，请重新确认移除范围")
+        # 不能先移出引用，再把刚失去引用的子片判定为可清理。
+        for mid in dict.fromkeys([*data["children"], *ids]):
+            _remove_record(conn, mid, remove_file, files)
     for path, identity in files:
         if media_paths.matches(path, identity):
             try:
                 path.unlink()
             except OSError:
                 raise ValueError("素材已移出，原文件未能删除，请检查使用状态") from None
+
+
+def delete_media(conn: sqlite3.Connection, media_id: int, remove_file: bool = False) -> None:
+    """按来源处理子片，绝不按当前分类删除整个拆条目录。"""
+    remove_many(conn, [media_id], remove_file=remove_file)

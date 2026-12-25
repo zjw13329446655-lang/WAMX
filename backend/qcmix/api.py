@@ -11,15 +11,15 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StrictBool, StrictInt
+from pydantic import BaseModel, StrictBool, StrictInt, StrictFloat
 
 from . import assets as assets_mod
 from . import music as music_mod
 from . import update as update_mod
-from . import db, jianying, library, media_paths, naming, relink, results_ops, selection
+from . import clip_export, clips, db, edit_record, jianying, library, media_paths, naming, relink, results_ops, selection
 from .utils import DATA_ROOT, PROJECT_ROOT
 from .version import __version__
 
@@ -37,6 +37,7 @@ class UIStaticFiles(StaticFiles):
 
 app = FastAPI(title="qcmix 素材库", docs_url=None, redoc_url=None)
 app.include_router(jianying.router)
+app.include_router(clip_export.router)
 app.mount("/static", UIStaticFiles(directory=WEB_DIR / "static"), name="static")
 
 
@@ -138,13 +139,13 @@ def stats():
         c = lambda sql: conn.execute(sql).fetchone()[0]
         return ok(
             {
-                "media": c("SELECT COUNT(*) FROM media WHERE kind='video'"),
-                "clips": c("SELECT COUNT(*) FROM media WHERE kind='clip'"),
-                "favorites": c("SELECT COUNT(*) FROM media WHERE rating=5"),
-                "missing": c("SELECT COUNT(*) FROM media WHERE status='missing'"),
-                "review": c("SELECT COUNT(*) FROM media WHERE status='review'"),
-                "offline": c("SELECT COUNT(*) FROM media WHERE status='offline'"),
-                "unfiled": c("SELECT COUNT(*) FROM media WHERE folder_id IS NULL"),
+                "media": c("SELECT COUNT(*) FROM media_items WHERE kind='video'"),
+                "clips": c("SELECT COUNT(*) FROM media_items WHERE kind='clip'"),
+                "favorites": c("SELECT COUNT(*) FROM media_items WHERE rating=5"),
+                "missing": c("SELECT COUNT(*) FROM media_items WHERE status='missing'"),
+                "review": c("SELECT COUNT(*) FROM media_items WHERE status='review'"),
+                "offline": c("SELECT COUNT(*) FROM media_items WHERE status='offline'"),
+                "unfiled": c("SELECT COUNT(*) FROM media_items WHERE folder_id IS NULL"),
                 "folders": c("SELECT COUNT(*) FROM folders"),
                 "tags": c("SELECT COUNT(*) FROM tags WHERE scope='media'"),
             }
@@ -343,7 +344,7 @@ def music_preview(music_id: int):
 def folders():
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT f.*, (SELECT COUNT(*) FROM media m WHERE m.folder_id = f.id) AS count "
+            "SELECT f.*, (SELECT COUNT(*) FROM media_items m WHERE m.folder_id = f.id) AS count "
             "FROM folders f ORDER BY f.sort_order, f.name, f.id"
         ).fetchall()
         return ok([dict(r) for r in rows])
@@ -399,6 +400,7 @@ def rename_folder(folder_id: int, body: FolderIn):
 @app.delete("/api/folders/{folder_id}")
 def delete_folder(folder_id: int):
     with db.connect() as conn:
+        conn.execute("UPDATE clips SET folder_id = NULL WHERE folder_id = ?", (folder_id,))
         conn.execute("UPDATE media SET folder_id = NULL WHERE folder_id = ?", (folder_id,))
         conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
         conn.commit()
@@ -577,14 +579,23 @@ def media_list(
     limit: int = 60,
     favorites: bool = False,
     sort: str = "recent",
+    slot_id: int | None = None,
+    added: str = "all",
+    origin: str = "",
 ):
     with db.connect() as conn:
+        conn.execute("BEGIN")
+        counts = {}
+        try:
+            usage = clips.Usage(conn, slot_id) if slot_id is not None else None
+        except ValueError as exc:
+            raise err(str(exc), 409)
         items, total = library.list_media(
             conn, folder_id=folder, kind=kind, tag_id=tag, q=q, status=status,
             ratio=ratio, unfiled=unfiled, offset=offset, limit=limit,
-            favorites=favorites, sort=sort,
+            favorites=favorites, sort=sort, origin=origin, usage=usage, added=added, counts=counts,
         )
-        return ok({"items": items, "total": total})
+        return ok({"items": items, "total": total, "counts": counts})
 
 
 @app.get("/api/media/{media_id}")
@@ -607,6 +618,7 @@ class MediaPatch(BaseModel):
 @app.patch("/api/media/{media_id}")
 def media_update(media_id: int, body: MediaPatch):
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         item = library.get_media(conn, media_id)
         if item is None:
             raise err("素材不存在", 404)
@@ -620,11 +632,12 @@ def media_update(media_id: int, body: MediaPatch):
         if body.note is not None:
             fields.append("note = ?")
             params.append(body.note)
-        if "folder_id" in body.__fields_set__:
+        if "folder_id" in body.model_fields_set:
             fields.append("folder_id = ?")
             params.append(body.folder_id)
         if fields:
-            conn.execute(f"UPDATE media SET {', '.join(fields)} WHERE id = ?", params + [media_id])
+            table = "clips" if item["clip_in"] is not None else "media"
+            conn.execute(f"UPDATE {table} SET {', '.join(fields)} WHERE id = ?", params + [media_id])
         if body.tags is not None:
             names = [t.strip() for t in body.tags if t.strip()]
             conn.execute("DELETE FROM media_tags WHERE media_id = ?", (media_id,))
@@ -650,7 +663,7 @@ def media_update(media_id: int, body: MediaPatch):
 @app.post("/api/media/{media_id}/reveal")
 def media_reveal(media_id: int):
     with db.connect() as conn:
-        row = conn.execute("SELECT abs_path FROM media WHERE id = ?", (media_id,)).fetchone()
+        row = conn.execute("SELECT abs_path FROM media_items WHERE id = ?", (media_id,)).fetchone()
     if row is None:
         raise err("素材不存在", 404)
     p = Path(row["abs_path"])
@@ -666,6 +679,25 @@ def media_reveal(media_id: int):
     except Exception as e:
         raise err("无法打开文件夹：" + str(e), 500)
     return ok()
+
+
+class RemoveIn(BaseModel):
+    ids: list[StrictInt]
+    token: str = ""
+    remove_file: StrictBool = False
+
+
+@app.post("/api/media/removal")
+def media_removal(body: RemoveIn):
+    with db.connect() as conn:
+        try:
+            if not body.token:
+                conn.execute("BEGIN")
+                return ok(library.removal_preview(conn, body.ids))
+            library.remove_many(conn, body.ids, token=body.token, remove_file=body.remove_file)
+            return ok()
+        except ValueError as exc:
+            raise err(str(exc), 409)
 
 
 @app.delete("/api/media/{media_id}")
@@ -695,16 +727,38 @@ def change_media_kind(body: KindChange):
 @app.get("/api/media/{media_id}/file")
 def media_file(media_id: int):
     with db.connect() as conn:
-        row = conn.execute("SELECT abs_path,status FROM media WHERE id = ?", (media_id,)).fetchone()
-        if not row or not media_paths.readable(conn, media_id, Path(row["abs_path"]), row["status"]):
+        row = conn.execute("SELECT source_id,abs_path,status FROM media_items WHERE id = ?", (media_id,)).fetchone()
+        if not row or not media_paths.readable(conn, row["source_id"], Path(row["abs_path"]), row["status"]):
             raise err("原文件不可用，请重新检查或关联文件夹", 404)
         return FileResponse(row["abs_path"], headers={"Cache-Control": "no-store"})
 
 
-@app.get("/api/thumb/{media_id}")
-def thumb(media_id: int):
+def _thumbnail_info(media_id: int, candidate_id: int | None):
     with db.connect() as conn:
-        row = conn.execute("SELECT thumb FROM media WHERE id = ?", (media_id,)).fetchone()
+        if candidate_id is None:
+            return conn.execute("SELECT * FROM media_items WHERE id=?", (media_id,)).fetchone()
+        row = conn.execute(
+            "SELECT m.*,c.trim_in,c.trim_out FROM media_items m JOIN candidates c ON c.media_id=m.id "
+            "WHERE m.id=? AND c.id=?", (media_id, candidate_id)).fetchone()
+        if row and row["clip_in"] is None and row["trim_in"] is not None:
+            # v7 直接裁点也应预览所取区间，不改写旧候选。
+            item = dict(row)
+            try:
+                item["clip_in"], item["clip_out"], item["duration"] = selection.seg_trim(item)
+            except ValueError:
+                return None
+            return item
+        return row
+
+
+@app.get("/api/thumb/{media_id}")
+async def thumb(media_id: int, request: Request, candidate_id: int | None = None):
+    import asyncio
+    row = await asyncio.to_thread(_thumbnail_info, media_id, candidate_id)
+    if row and row["clip_in"] is not None:
+        path = await clips.thumbnail(dict(row), request)
+        if path:
+            return FileResponse(path, headers={"Cache-Control": "no-store"})
     if row and row["thumb"]:
         p = db.LIBRARY_ROOT / row["thumb"]
         if p.is_file():
@@ -925,18 +979,19 @@ def _fw_detail(conn: sqlite3.Connection, fid: int) -> dict | None:
         for c in conn.execute(
             "SELECT c.id, c.media_id, c.letter, c.position, c.trim_in, c.trim_out, "
             "m.name AS media_name, m.duration, m.width, m.height, m.ratio, m.thumb, m.abs_path, "
+            "m.source_id,m.source_duration,m.source_name,m.clip_in,m.clip_out,m.split_status, "
             "m.status AS media_status, m.tc_start, m.tc_end, m.kind AS media_kind "
-            "FROM candidates c JOIN media m ON m.id = c.media_id "
-            "WHERE c.slot_id = ? ORDER BY c.position, c.id",
-            (s["id"],),
+            "FROM candidates c CROSS JOIN media_items m ON m.id = c.media_id "
+            "WHERE c.slot_id=? AND m.id IN (SELECT media_id FROM candidates WHERE slot_id=?) "
+            "ORDER BY c.position, c.id", (s["id"], s["id"]),
         ).fetchall():
             cand = dict(c)
             path = Path(cand.pop("abs_path") or "")
-            mid = cand["media_id"]
+            mid = cand["source_id"]
             if mid not in available:
                 available[mid] = media_paths.readable(conn, mid, path, cand["media_status"])
             cand["available"] = available[mid]
-            cand["tags"] = labels.get(mid, [])
+            cand["tags"] = labels.get(cand["media_id"], [])
             cands.append(cand)
         s["candidates"] = cands
         slots.append(s)
@@ -1063,35 +1118,48 @@ def slots_reorder(fid: int, body: ReorderIn):
         return ok()
 
 
+class ClipIn(BaseModel):
+    media_id: StrictInt
+    start: StrictInt | StrictFloat | str
+    end: StrictInt | StrictFloat | str
+    to_end: StrictBool = False
+    relative: StrictBool = False
+    slot_id: StrictInt | None = None
+    candidate_id: StrictInt | None = None
+    expected: dict | None = None
+    letter: str = ""
+    allow_duplicate: StrictBool = False
+    request_id: str = ""
+
+
+def _write_selection(write, *args):
+    try:
+        with db.connect() as conn:
+            return ok(write(conn, *args))
+    except ValueError as exc:
+        raise err(str(exc), 409)
+    except (OSError, sqlite3.Error) as exc:
+        raise err(f"素材库写入失败，已保留本次设置。请检查 {db.LIBRARY_ROOT} 空间和权限后重试。{exc}", 507)
+
+
+@app.post("/api/clips")
+def save_clip(body: ClipIn):
+    if body.allow_duplicate and not body.request_id:
+        raise err("请确认是否保留重复候选")
+    return _write_selection(clips.save, body.model_dump())
+
+
 class CandidatesIn(BaseModel):
-    media_ids: list[int]
+    media_ids: list[StrictInt]
+    repeat_ids: list[StrictInt] = []
+    rule: StrictBool = False
+    preview: StrictBool = False
+    request_id: str = ""
 
 
 @app.post("/api/slots/{sid}/candidates")
 def candidates_add(sid: int, body: CandidatesIn):
-    """追加候选（v4.47）：默认 letter='' = 未分配；用户分到 a/b/c 后才参与固定组出片，
-    轮换/随机也只使用已分配的候选。"""
-    with db.connect() as conn:
-        s = conn.execute("SELECT id FROM slots WHERE id = ?", (sid,)).fetchone()
-        if s is None:
-            raise err("槽位不存在", 404)
-        row = conn.execute(
-            "SELECT COALESCE(MAX(position), -1) + 1 AS p FROM candidates WHERE slot_id = ?",
-            (sid,),
-        ).fetchone()
-        pos = row["p"]
-        added = 0
-        for mid in body.media_ids:
-            m = conn.execute("SELECT id FROM media WHERE id = ?", (mid,)).fetchone()
-            if m is None:
-                continue
-            conn.execute(
-                "INSERT INTO candidates (slot_id, media_id, letter, position) VALUES (?, ?, '', ?)",
-                (sid, mid, pos + added),
-            )
-            added += 1
-        conn.commit()
-        return ok({"added": added})
+    return _write_selection(clips.add, sid, body.model_dump())
 
 
 class CandidatePatch(BaseModel):
@@ -1101,17 +1169,14 @@ class CandidatePatch(BaseModel):
     trim_out: float | None = None
 
 
-TRIM_MIN_LEN = 0.5       # 裁剪后最短片段（秒）
-TRIM_PRECISION = 0.1     # 精度：0.1s
-
-
 @app.patch("/api/candidates/{cid}")
 def candidate_patch(cid: int, body: CandidatePatch):
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         c = conn.execute(
-            "SELECT c.id, c.trim_in, c.trim_out, m.duration AS media_duration "
-            "FROM candidates c JOIN media m ON m.id = c.media_id WHERE c.id = ?",
-            (cid,),
+            "SELECT c.id, c.trim_in, c.trim_out, m.duration AS media_duration,m.clip_in,m.source_id,m.source_duration "
+            "FROM candidates c CROSS JOIN media_items m ON m.id = c.media_id WHERE c.id=? "
+            "AND m.id=(SELECT media_id FROM candidates WHERE id=?)", (cid, cid),
         ).fetchone()
         if c is None:
             raise err("候选不存在", 404)
@@ -1120,26 +1185,20 @@ def candidate_patch(cid: int, body: CandidatePatch):
             if letter not in ("", "a", "b", "c"):
                 raise err("组字母只能是 a/b/c，或留空表示未分配")
             conn.execute("UPDATE candidates SET letter = ? WHERE id = ?", (letter, cid))
-        if "trim_in" in body.__fields_set__ or "trim_out" in body.__fields_set__:
-            ti = body.trim_in if "trim_in" in body.__fields_set__ else c["trim_in"]
-            to = body.trim_out if "trim_out" in body.__fields_set__ else c["trim_out"]
+        if "trim_in" in body.model_fields_set or "trim_out" in body.model_fields_set:
+            ti = body.trim_in if "trim_in" in body.model_fields_set else c["trim_in"]
+            to = body.trim_out if "trim_out" in body.model_fields_set else c["trim_out"]
             if (ti is None) != (to is None):
                 raise err("裁剪需同时设置入点和出点（或都留空表示整段）")
             if ti is None and to is None:
                 conn.execute("UPDATE candidates SET trim_in = NULL, trim_out = NULL WHERE id = ?", (cid,))
             else:
+                if c["clip_in"] is not None:
+                    raise err("请从候选剪刀重新取段，不可对引用片段叠加旧裁点")
                 try:
-                    ti = round(float(ti), 1)
-                    to = round(float(to), 1)
-                except (TypeError, ValueError):
-                    raise err("裁剪时间无效")
-                if ti < 0:
-                    raise err("入点不能小于 0")
-                dur = float(c["media_duration"] or 0)
-                if dur > 0 and to > dur + 0.05:
-                    raise err(f"出点不能超过素材时长（{dur:.1f}s）")
-                if to - ti < TRIM_MIN_LEN - 1e-6:
-                    raise err(f"裁剪片段至少 {TRIM_MIN_LEN:g} 秒")
+                    clips.interval(c, ti, to)
+                except ValueError as exc:
+                    raise err(str(exc))
                 conn.execute(
                     "UPDATE candidates SET trim_in = ?, trim_out = ? WHERE id = ?", (ti, to, cid)
                 )
@@ -1435,7 +1494,7 @@ def _norm_music(conn: sqlite3.Connection, spec, items: list[TaskItem]) -> dict:
         if media_id in seen_media:
             raise err("同一片段只能配置一条 BGM")
         seen_media.add(media_id)
-        if conn.execute("SELECT 1 FROM media WHERE id = ?", (media_id,)).fetchone() is None:
+        if conn.execute("SELECT 1 FROM media_items WHERE id = ?", (media_id,)).fetchone() is None:
             raise err(f"片段素材不存在: {media_id}")
         fields = _norm_music_fields(conn, entry)
         effective = tasks_mod.music_merge(cfg, fields)
@@ -1719,7 +1778,7 @@ def task_create(body: TaskIn):
             for k in ("intro", "outro"):
                 mid = vary.get(k)
                 if mid:
-                    m = conn.execute("SELECT id FROM media WHERE id = ?", (mid,)).fetchone()
+                    m = conn.execute("SELECT id FROM media_items WHERE id = ?", (mid,)).fetchone()
                     if m is None:
                         raise err(f"片头/片尾素材不存在: {mid}")
             # C2：水印 / 片尾 CTA（引用 assets 表，校验后归一写回 config）
@@ -1730,6 +1789,10 @@ def task_create(body: TaskIn):
         # S6/S7：任务级字幕（整任务一份；省略/关闭时也存默认值，前端直接回显）
         subtitle_cfg = _norm_subtitle(body.subtitle)
         if modern:
+            selectable = {c["media_id"] for f in plan.frameworks.values() for slot in f["slots"]
+                          for c in slot["candidates"] if c["letter"] and c.get("file_state") is not None}
+            if any(entry["media_id"] not in selectable for entry in music_cfg.get("clips", [])):
+                raise err("片段配乐目标已失效，请在配乐设置中重新选择素材")
             _check_packaging_files(conn, items, music_cfg)
             proofs = tasks_mod.queued_sources(conn, plan)
             if proofs:
@@ -1841,7 +1904,7 @@ def task_results(tid: int):
         out = []
         for r in rows:
             d = dict(r)
-            d["segments"] = _json.loads(d["segments"] or "[]")
+            d["segments"] = edit_record.result_segments(conn, d["id"], _json.loads(d["segments"] or "[]"))
             out.append(d)
         return ok(out)
 

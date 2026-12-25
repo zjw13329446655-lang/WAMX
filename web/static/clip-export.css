@@ -1,0 +1,11 @@
+.clip-export .modal-box { width:min(506px,94vw); color:var(--text-1); }
+.clip-export .modal-body { display:grid; gap:var(--s-3); overflow-wrap:anywhere; font-size:var(--fs-13); }
+.clip-export .export-summary { background:var(--bg-2); padding:var(--s-3); border-radius:var(--r-2); }
+.clip-export .export-summary strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.clip-export .export-summary p { margin-top:var(--s-1); font-variant-numeric:tabular-nums; }
+.clip-export .export-line { display:flex; gap:var(--s-2); align-items:center; }
+.clip-export .export-line label { width:5em; flex:none; }
+.clip-export .export-line input { min-width:0; flex:1; }
+.clip-export .export-path { user-select:text; -webkit-user-select:text; }
+.clip-export .export-meter { background:var(--bg-3); height:6px; border-radius:var(--r-pill); overflow:hidden; }
+.clip-export .export-meter div { background:var(--selection-progress); height:100%; }

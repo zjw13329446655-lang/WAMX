@@ -68,10 +68,12 @@ def save(conn: sqlite3.Connection, result_id: int, edit: dict, segs: list[dict],
     # 顺序沿用 _render 的 srcs，含实际采用的片头、片尾、CTA。
     roles = []
     if edit["intro_id"]:
-        roles.append(("intro", dict(media_id=edit["intro_id"])))
+        roles.append(("intro", dict(media_id=edit["intro_id"],
+                                    source_id=(edit.get("intro_media") or {}).get("source_id"))))
     roles.extend(("main", seg) for seg in selection.segments_info(segs))
     if edit["outro_id"]:
-        roles.append(("outro", dict(media_id=edit["outro_id"])))
+        roles.append(("outro", dict(media_id=edit["outro_id"],
+                                    source_id=(edit.get("outro_media") or {}).get("source_id"))))
     if edit["cta_id"]:
         roles.append(("cta", dict(asset_id=edit["cta_id"])))
     cursor = 0.0
@@ -81,14 +83,16 @@ def save(conn: sqlite3.Connection, result_id: int, edit: dict, segs: list[dict],
         if still:
             source = _image_source(file, info["asset_id"], w, h, span)
         else:
-            duration = span
+            duration = (edit.get(f"{role}_media") or {}).get("source_duration") or span
             if role == "main":
                 seg = segs[i - int(bool(edit["intro_id"]))]
-                duration = seg["duration"]
+                duration = seg.get("source_duration") or seg["duration"]
                 if (file["size"], file["mtime_ns"]) != seg["file_state"]:
                     # 预检后原片发生变化时不可继续按新文件打包。
                     file = dict(file, size=0)
-            source = _video_source(conn, info["media_id"], file, w, h, duration, audio)
+            # 时间线片段保留逻辑素材 ID，完整文件及其校验证据只归实际来源。
+            source = _video_source(conn, info.get("source_id") or info["media_id"],
+                                   file, w, h, duration, audio)
         start = cursor / speed
         cursor += span
         end = cursor / speed
@@ -113,6 +117,31 @@ def save(conn: sqlite3.Connection, result_id: int, edit: dict, segs: list[dict],
     )
 
 
+def result_segments(conn: sqlite3.Connection, result_id: int, segments: list[dict]) -> list[dict]:
+    """回看时只附加已保存的成片时间，不向前端发送路径、指纹或工程私有字段。"""
+    result = [dict(seg, timeline_start=None, timeline_end=None) for seg in segments]
+    row = conn.execute("SELECT payload FROM result_edits WHERE result_id=?", (result_id,)).fetchone()
+    if not row:
+        return result
+    try:
+        record = json.loads(row[0])
+        if record["version"] != VERSION:
+            return result
+        main = [clip for clip in record["clips"] if clip["role"] == "main"]
+        previous = 0.0
+        for clip, seg in zip(main, result, strict=True):
+            start, end = clip["start"], clip["end"]
+            if (not (math.isfinite(end) and previous <= start < end)
+                    or clip.get("candidate_id") != seg.get("candidate_id")
+                    or clip.get("media_id") != seg.get("media_id")):
+                return result
+            previous = end
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        return result
+    return [dict(seg, timeline_start=clip["start"], timeline_end=clip["end"])
+            for clip, seg in zip(main, segments)]
+
+
 def _legacy(conn, result: dict) -> dict:
     """旧结果只认当时的素材 ID、顺序与源时间，绝不查询现在的候选或根据名字找文件。"""
     segments = result["segments"]
@@ -124,7 +153,7 @@ def _legacy(conn, result: dict) -> dict:
     cursor = 0.0
     for index, seg in enumerate(segments, 1):
         label = f"历史成片第 {index} 段"
-        mid = seg.get("media_id")
+        mid = seg.get("source_id") or seg.get("media_id")
         row = conn.execute("SELECT * FROM media WHERE id=?", (mid,)).fetchone()
         if not row:
             raise ValueError(f"{label}的原素材已删除或重新拆条")

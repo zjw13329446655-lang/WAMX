@@ -71,6 +71,18 @@ def rename_preview(conn, ids: list[int], prefix: str, find: str, replace: str) -
     }
 
 
+def _protect_sources(conn, rows):
+    # 已回传素材库的成片也可能成为手动裁剪的来源。
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    for row in rows:
+        count = conn.execute(
+            "SELECT count(*) FROM media m JOIN clips c ON c.source_id=m.id WHERE m.abs_path=?",
+            (str(Path(row["abs_path"]).resolve()),)).fetchone()[0]
+        if count:
+            raise ValueError(f"「{row['name']}」仍有 {count} 个引用片段，请先整理片段或保留原文件")
+
+
 def batch_rename(conn, ids: list[int], prefix: str, find: str, replace: str) -> dict:
     rows = _fetch(conn, ids)
     if not rows:
@@ -78,6 +90,7 @@ def batch_rename(conn, ids: list[int], prefix: str, find: str, replace: str) -> 
     prefix, find, replace = _rule_text(prefix), _rule_text(find), _rule_text(replace)
     if not (prefix or find):
         raise ValueError("至少填写「加前缀」或「查找」其中一项")
+    _protect_sources(conn, rows)
     # 按目录分组，目录内「已占用文件名」先扣掉本批自身的当前文件名，避免自己挡自己
     by_dir: dict[Path, list] = {}
     for r in rows:
@@ -124,6 +137,8 @@ def batch_delete(conn, ids: list[int], remove_file: bool = False) -> dict:
     rows = _fetch(conn, ids)
     if not rows:
         raise ValueError("请先选择要删除的成片")
+    if remove_file:
+        _protect_sources(conn, rows)
     deleted, files_removed, errors = 0, 0, []
     for r in rows:
         if remove_file:

@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import asr, db, edit_record, media_paths, naming, selection, utils
+from . import asr, cut, db, edit_record, library, media_paths, naming, selection, utils
 from .selection import seg_trim as _seg_trim
 
 OUTPUT_ROOT = Path(os.environ.get("QCMIX_OUTPUT_DIR", str(utils.DATA_ROOT / "output")))
@@ -936,11 +936,12 @@ def _output_subtitle_segments(segs: list[dict], intro_dur: float, outro_dur: flo
         segments.append({"media_path": "", "trim_in": None, "trim_out": None,
                          "duration": round(float(intro_dur), 3), "still": True})
     for seg in segs:
+        ti, to, _ = _seg_trim(seg)
         segments.append({
             "media_path": seg.get("abs_path"),
-            "trim_in": seg.get("trim_in"),
-            "trim_out": seg.get("trim_out"),
-            "duration": seg.get("duration"),
+            "trim_in": ti,
+            "trim_out": to,
+            "duration": seg.get("source_duration") or seg.get("duration"),
             "still": False,
         })
     if outro_dur > 0:
@@ -1006,13 +1007,27 @@ def _build_vary(vary: dict, seed: int, w: int, h: int, *,
 
 
 
-def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
+def _packaging_media(conn: sqlite3.Connection, mid: int | None) -> dict | None:
+    """兼容片头／片尾引用。引用独立片段时也只能取该片段的范围。"""
     if not mid:
         return None
-    row = conn.execute("SELECT abs_path, status FROM media WHERE id = ?", (mid,)).fetchone()
-    if row and media_paths.readable(conn, mid, Path(row["abs_path"]), row["status"]):
-        return Path(row["abs_path"])
+    row = conn.execute(
+        "SELECT id AS media_id, source_id, source_duration, abs_path, status, clip_in, clip_out, "
+        "split_status, parent_id "
+        "FROM media_items WHERE id=?", (mid,),
+    ).fetchone()
+    if row and media_paths.readable(conn, row["source_id"], Path(row["abs_path"]), row["status"]):
+        try:
+            library._check_not_splitting(conn, row)
+        except ValueError:
+            return None
+        return dict(row)
     return None
+
+
+def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
+    row = _packaging_media(conn, mid)
+    return Path(row["abs_path"]) if row else None
 
 
 def enqueue(task_id: int) -> None:
@@ -1087,16 +1102,31 @@ def _load_framework(conn: sqlite3.Connection, fid: int) -> dict:
         # kind 只用于素材筛选。整理分类不改变已入槽的内容，也不参与排队校验。
         for c in conn.execute(
             "SELECT c.id, c.position, c.letter, c.media_id, c.trim_in, c.trim_out, m.abs_path, m.duration, "
-            "m.ratio, m.has_audio, "
-            "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name "
-            "FROM candidates c JOIN media m ON m.id = c.media_id "
-            "WHERE c.slot_id = ? ORDER BY c.position, c.id",
-            (s["id"],),
+            "m.ratio, m.has_audio, m.source_id, m.source_duration, m.clip_in, m.clip_out, "
+            "m.width, m.height, m.fps, m.status AS media_status, m.name AS media_name, "
+            "m.split_status, m.parent_id "
+            "FROM candidates c JOIN media_items m ON m.id = c.media_id "
+            # 将 id 限制下推到 UNION ALL 的两个分支，避免每个槽位均扫描完整素材库。
+            "WHERE c.slot_id = ? AND m.id IN (SELECT media_id FROM candidates WHERE slot_id=?) "
+            "ORDER BY c.position, c.id",
+            (s["id"], s["id"]),
         ).fetchall():
             cands.append(dict(c))
         slots.append({"id": s["id"], "name": s["name"], "position": s["position"],
                       "candidates": cands})
     return {"id": fid, "name": fw["name"], "slots": slots}
+
+
+def _source_state(conn, row):
+    """预检与渲染前共用文件检查。旧库后台补全内容摘要不应使已排队任务失效。"""
+    path = Path(row["abs_path"])
+    proof = media_paths.stored(conn, row["source_id"])
+    try:
+        library._check_not_splitting(conn, row)
+        readable = row["media_status"] == "ok" and media_paths.matches(path, proof)
+    except ValueError:
+        readable = False
+    return file_state(path) if readable else None, proof.get("file_id")
 
 
 def _selection_plan(conn: sqlite3.Connection, items: list[dict]) -> selection.Plan:
@@ -1112,12 +1142,13 @@ def _selection_plan(conn: sqlite3.Connection, items: list[dict]) -> selection.Pl
         fw = frameworks[fid] = _load_framework(conn, fid)
         for slot in fw["slots"]:
             for c in slot["candidates"]:
-                mid = c["media_id"]
+                mid = c["source_id"]
                 if mid not in states:
-                    path = Path(c["abs_path"])
-                    states[mid] = (file_state(path)
-                                   if media_paths.readable(conn, mid, path, c["media_status"]) else None)
-                c["file_state"] = states[mid]
+                    states[mid] = _source_state(conn, c)
+                # 同源各片段共享一次可读性检查。只把影响选片的证据写进快照。
+                c["file_state"], c["source_file_id"] = states[mid]
+                c.pop("split_status")
+                c.pop("parent_id")
     return selection.build(config, frameworks)
 
 
@@ -1135,9 +1166,9 @@ def queued_sources(conn, plan: selection.Plan) -> dict:
     """提交端记录有内容摘要的原件。只存一次短摘要，旧任务保持原有严格校验。"""
     proofs = {}
     for c in _candidates(plan.frameworks):
-        key = str(c["media_id"])
+        key = str(c["source_id"])
         if c["file_state"] and key not in proofs:
-            saved = media_paths.stored(conn, c["media_id"])
+            saved = media_paths.stored(conn, c["source_id"])
             if saved.get("sha256"):
                 proofs[key] = _source_token(c["abs_path"], saved, saved["sha256"])
     return proofs
@@ -1151,7 +1182,7 @@ def _only_relocated(conn, config, plan) -> bool:
     before = copy.deepcopy(plan.frameworks)
     checked = {}
     for c in _candidates(before):
-        mid = c["media_id"]
+        mid = c["source_id"]
         proof = proofs.get(str(mid))
         if not proof or not c["file_state"]:
             continue
@@ -1172,7 +1203,8 @@ def _only_relocated(conn, config, plan) -> bool:
                 return False
             checked[mid] = old
         if old := checked[mid]:
-            c.update(abs_path=old["path"], file_state=(old["size"], old["mtime_ns"]))
+            c.update(abs_path=old["path"], file_state=(old["size"], old["mtime_ns"]),
+                     source_file_id=old["file_id"])
     if not any(checked.values()):
         return False
     original = selection.build(config, before)
@@ -1193,6 +1225,30 @@ def _checked_plan(conn: sqlite3.Connection, config: list[dict]) -> selection.Pla
     if any(e.summary["blocked"] for e in plan.entries):
         raise ValueError("申请条数超过可用组合数，请重新检查")
     return plan
+
+
+def _changed_inputs(conn: sqlite3.Connection, segs: list[dict]) -> list[str]:
+    """开工后不换片。识别、等待上一条渲染期间有修改时，阻止受影响的输出。"""
+    checked = {}
+    missing = []
+    for seg in segs:
+        mid = seg["source_id"]
+        if mid not in checked:
+            row = conn.execute("SELECT id AS source_id, abs_path, status AS media_status, "
+                               "split_status, parent_id FROM media WHERE id=?", (mid,)).fetchone()
+            checked[mid] = bool(row and row["abs_path"] == seg["abs_path"]
+                                and _source_state(conn, row) == (seg["file_state"], seg["source_file_id"]))
+        current = conn.execute(
+            "SELECT c.slot_id, c.position, c.letter, c.media_id, c.trim_in, c.trim_out, "
+            "m.source_id, m.source_duration, m.clip_in, m.clip_out "
+            "FROM candidates c JOIN media_items m ON m.id=c.media_id WHERE c.id=? AND m.id=?",
+            (seg["id"], seg["media_id"]),
+        ).fetchone()
+        if (not checked[mid] or not current
+                or any(current[key] != seg[key] for key in ("slot_id", "position", "letter", "media_id"))
+                or selection.segment_key(dict(current)) != selection.segment_key(seg)):
+            missing.append(f"槽位「{seg['slot']}」素材或候选已变化，请重新检查：{seg['media_name']}")
+    return missing
 
 
 def _vary_label(vary: dict) -> str:
@@ -1232,6 +1288,15 @@ def _verify_output(path: Path, *, expected_dur: float, width: int, height: int,
         raise RuntimeError(
             f"成片自检失败：时长 {actual:.2f}s 与预期 {expected_dur:.2f}s 相差超过 {tol:.2f}s"
         )
+    # 已补齐的音轨会撑满封装时长，不能据此推断快速定位后的画面也完整。
+    try:
+        video_duration = float(v.get("duration") or 0)
+    except (TypeError, ValueError):
+        video_duration = 0.0
+    if video_duration > 0 and expected_dur > 0 and abs(video_duration - expected_dur) > tol:
+        raise RuntimeError(
+            f"成片自检失败：视频流时长 {video_duration:.2f}s 与预期 {expected_dur:.2f}s 不一致"
+        )
     if a is not None:
         try:
             adur = float(a.get("duration") or 0)
@@ -1242,6 +1307,17 @@ def _verify_output(path: Path, *, expected_dur: float, width: int, height: int,
             raise RuntimeError(
                 f"成片自检失败：音轨时长 {adur:.2f}s 与成片预期 {expected_dur:.2f}s 不一致"
             )
+
+
+def _check_render_sources(segs, identities):
+    """配乐预处理和编码期间可能有外部换片。不能用新文件完成旧计划。"""
+    for seg in segs:
+        if not seg.get("file_state"):
+            continue
+        file = identities[Path(seg["abs_path"])]
+        if ((file["size"], file["mtime_ns"]) != seg["file_state"]
+                or seg.get("source_file_id") and file["file_id"] != seg["source_file_id"]):
+            raise ValueError("渲染期间原片已变化，请重新检查素材")
 
 
 def _render(
@@ -1266,6 +1342,7 @@ def _render(
     subtitle_block: dict | None = None,
     speed: float = 1.0,
     edit: dict | None = None,
+    fast_seek: bool = True,
 ) -> str:
     """拼接成片（v4.55 渲染地基；C1 增画面填充 + 音量归一）。
 
@@ -1309,7 +1386,9 @@ def _render(
     srcs: list[tuple[Path, bool, float, int, int, bool, float | None, float | None]] = []
     if intro:
         iw, ih = _media_dims(intro)
-        srcs.append((intro, bool(intro_has_audio), float(intro_dur or 0), iw, ih, False, None, None))
+        info = (edit or {}).get("intro_media") or {}
+        srcs.append((intro, bool(intro_has_audio), float(intro_dur or 0), iw, ih, False,
+                     info.get("clip_in"), info.get("clip_out")))
     for c in segs:
         ti, to, eff = _seg_trim(c)
         srcs.append((
@@ -1318,7 +1397,9 @@ def _render(
         ))
     if outro:
         ow, oh = _media_dims(outro)
-        srcs.append((outro, bool(outro_has_audio), float(outro_dur or 0), ow, oh, False, None, None))
+        info = (edit or {}).get("outro_media") or {}
+        srcs.append((outro, bool(outro_has_audio), float(outro_dur or 0), ow, oh, False,
+                     info.get("clip_in"), info.get("clip_out")))
     if cta:
         cw, ch = _media_dims(cta["path"])
         srcs.append((Path(cta["path"]), False, float(cta["seconds"]), cw, ch, True, None, None))
@@ -1363,6 +1444,7 @@ def _render(
             music_clips=clip_seg, music_windows=bgm_windows, watermark=None,
             subtitle_block=subtitle_block, subtitle_style=dict(subtitle_style or {}) if subtitle_srt else None,
         )
+        _check_render_sources(segs, edit["identities"])
 
     # 快路径：无差异化、无片头片尾，且所有片段尺寸/帧率一致
     uniform = True
@@ -1373,7 +1455,8 @@ def _render(
         if c.get("fps") and abs(float(c["fps"]) - fps) > 0.01:
             uniform = False
             break
-    trimmed_any = any(_seg_trim(c)[0] is not None for c in segs)
+    trimmed_any = any(src[6] is not None for src in srcs)
+    align_cuts = trimmed_any and len(srcs) > 1
     if (not (vf_chain or af_chain or audio_norm or intro or outro or watermark or cta
              or trimmed_any or has_bgm or subtitle_srt or subtitle_block)
             and uniform and _fast_audio_ok(segs)):
@@ -1382,12 +1465,18 @@ def _render(
 
     # 重编码路径：每个输入先归一（尺寸/帧率/SAR/像素格式 + 音轨补齐），再 concat，最后套全局差异化滤镜
     inputs: list[str] = []
+    offsets = []
     for p, _has, _dur, _iw, _ih, still, _ti, _to in srcs:
         if still:
             # C2：片尾 CTA 图片 → 按秒数循环成视频片段
             inputs += ["-loop", "1", "-t", f"{max(0.1, _dur):.3f}", "-i", str(p)]
+            offsets.append(0)
         else:
-            inputs += ["-i", str(p)]
+            args, offset = cut.seek_input(p, _ti, fast=fast_seek)
+            inputs += args
+            offsets.append(offset)
+    if edit is not None:
+        edit["used_seek"] = any(offsets)
     chains: list[str] = []
     labels: list[str] = []
     # S5 BGM 输入：全局 BGM + 各片段 BGM（loop 时 -stream_loop -1；片段级参数各自独立）
@@ -1409,8 +1498,7 @@ def _render(
     null_i = len(srcs) + (1 if bgm_main_idx is not None else 0) + len(bgm_clip_idx)
     for i, (p, has_audio, dur, iw, ih, _still, ti, to) in enumerate(srcs):
         # C3：候选裁剪 → 先 trim 到有效片段并把时间戳归零，再进归一/填充
-        vpre = (f"trim=start={ti:.3f}:end={to:.3f},setpts=PTS-STARTPTS,"
-                if ti is not None and to is not None else "")
+        vpre, apre = cut.trim_filters(ti, to, offsets[i])
         vhead = f"[{i}:v:0]"
         src_w, src_h = iw, ih
         # S6：原片字幕遮挡（trim 之后、scale/填充之前，按源画面百分比换算像素）
@@ -1420,6 +1508,13 @@ def _render(
             )
             vpre = ""
         pad = _same_ratio(src_w, src_h, w, h) or fill == "black"
+        normalize = f"setsar=1,fps={fps:g},format=yuv420p"
+        if align_cuts and ti is not None:
+            # concat 取音画较长者作下一段起点。25 fps 的 0.70 秒可能有 18 帧，
+            # 直接拼接会每段多 20 ms。第 N 帧（从 0 起）推算的总长为 PTS*(N+1)/N，
+            # 故只在末端超长时限制时间戳，精确的音频跨度负责推进拼接时钟。
+            normalize += (f",settb=AVTB,trim=duration={dur:.6f},"
+                          f"setpts='min(PTS,{round(dur*1_000_000)}*N/(N+1))'")
         if edit is not None:
             edit["fills"].append("black" if pad else fill)
         if pad:
@@ -1427,14 +1522,14 @@ def _render(
             chains.append(
                 f"{vhead}{vpre}scale={w}:{h}:force_original_aspect_ratio=decrease,"
                 f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
-                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+                f"{normalize}[v{i}]"
             )
         elif fill == "crop":
             # 「裁切填满」：放大到铺满画布，再居中裁掉溢出部分（不露黑边）
             chains.append(
                 f"{vhead}{vpre}scale={w}:{h}:force_original_aspect_ratio=increase,"
                 f"crop={w}:{h},"
-                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+                f"{normalize}[v{i}]"
             )
         else:
             # 「模糊背景」（默认）：背景铺满+模糊，前景等比缩小居中叠加（主体不变形）
@@ -1448,15 +1543,13 @@ def _render(
             )
             chains.append(
                 f"[bb{i}][ff{i}]overlay=(W-w)/2:(H-h)/2,"
-                f"setsar=1,fps={fps:g},format=yuv420p[v{i}]"
+                f"{normalize}[v{i}]"
             )
         afmt = "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"
         clip = clip_seg.get(i)
         a_src = f"[sa{i}]" if clip else f"[a{i}]"
         if has_audio:
             # C3：音频同步裁剪（与视频同一入/出点，时间戳归零）
-            apre = (f"atrim=start={ti:.3f}:end={to:.3f},asetpts=PTS-STARTPTS,"
-                    if ti is not None and to is not None else "")
             chains.append(f"[{i}:a:0]{apre}{afmt}{a_src}")
         else:
             d = dur if dur > 0 else (utils.duration(p) if p.is_file() else 1.0)
@@ -1480,7 +1573,12 @@ def _render(
             )
         labels.append(f"[v{i}][a{i}]")
     n = len(srcs)
-    chains.append("".join(labels) + f"concat=n={n}:v=1:a=1[vv][aa]")
+    # 每帧只在整条成片的时间轴上取整一次，避免分段舍入误差累积。
+    concat = "".join(labels) + f"concat=n={n}:v=1:a=1"
+    if align_cuts:
+        chains.append(concat + f"[vc][aa];[vc]fps={fps:g}:eof_action=pass[vv]")
+    else:
+        chains.append(concat + "[vv][aa]")
     vmap, amap = "[vv]", "[aa]"
     if vf_chain:
         chains.append(f"[vv]{vf_chain}[vo]")
@@ -1576,6 +1674,25 @@ def _render(
     ]
     utils.run(cmd)
     return "reencode"
+
+
+def _render_verified(segs: list[dict], path: Path, *, verify: dict, **options) -> str:
+    """索引损坏或定位后音画时长异常时，从头解码重试一次。"""
+    for fast in (True, False):
+        try:
+            mode = _render(segs, path, fast_seek=fast, **options)
+            _verify_output(path, **verify)
+            _check_render_sources(segs, {p: edit_record.identity(p)
+                                         for p in {Path(s["abs_path"]) for s in segs}})
+            return mode
+        except Exception as exc:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if (not fast or not options["edit"].get("used_seek") or not isinstance(exc, RuntimeError)
+                    or "No space left" in str(exc) or "Permission denied" in str(exc)):
+                raise
 
 
 def _pick_slot_candidate(slot: dict, ratio: str, swap: str, group: str,
@@ -1746,16 +1863,18 @@ def run_task(task_id: int) -> None:
         with db.connect() as conn:
             fw = plan.frameworks[fid]
             vary = item.get("vary") or {}
-            intro = _resolve_media(conn, vary.get("intro"))
-            outro = _resolve_media(conn, vary.get("outro"))
+            intro_media = _packaging_media(conn, vary.get("intro"))
+            outro_media = _packaging_media(conn, vary.get("outro"))
+            intro = Path(intro_media["abs_path"]) if intro_media else None
+            outro = Path(outro_media["abs_path"]) if outro_media else None
             # C2：水印 / 片尾 CTA（引用 assets；文件缺失时降级跳过并记日志）
             wm, wm_note = _resolve_watermark(conn, item.get("watermark"))
             cta, cta_note = _resolve_cta(conn, item.get("cta"))
         # 片头/片尾的音频与时长只探测一次（每个输出复用），无音轨时渲染补静音
         intro_has_audio = bool(intro and utils.has_audio(intro))
         outro_has_audio = bool(outro and utils.has_audio(outro))
-        intro_dur = utils.duration(intro) if intro else 0.0
-        outro_dur = utils.duration(outro) if outro else 0.0
+        intro_dur = (_seg_trim(intro_media)[2] or utils.duration(intro)) if intro else 0.0
+        outro_dur = (_seg_trim(outro_media)[2] or utils.duration(outro)) if outro else 0.0
         vary_label = _vary_label({**vary, "intro": bool(intro), "outro": bool(outro)})
         opts = _item_options(item)
         notes = [note for note in (wm_note, cta_note) if note]
@@ -1791,11 +1910,7 @@ def run_task(task_id: int) -> None:
                         return
                     segs = entry.picks[k] if entry.picks else []
                     missing = list(entry.summary["gaps"])
-                    for seg in segs:
-                        if (file_state(Path(seg["abs_path"])) != seg["file_state"]
-                                or not media_paths.readable(conn, seg["media_id"], Path(seg["abs_path"]),
-                                                            seg["media_status"])):
-                            missing.append(f"槽位「{seg['slot']}」素材已变化或不可用：{seg['media_name']}")
+                    missing.extend(_changed_inputs(conn, segs))
                 cross_used = any(c["cross_ratio"] for c in segs)
                 base_stem = naming.render_stem(
                     opts["name_tpl"], framework=fw["name"], seq=seq,
@@ -1835,6 +1950,7 @@ def run_task(task_id: int) -> None:
                         # 放在 try 内：空槽位框架等异常保持「每条失败继续下一条」的旧行为。
                         w, h = _target_canvas(segs, fw, ratio, cross_used)
                         edit = dict(framework_id=fid, ratio=ratio, seq=seq, item_index=item_i,
+                                    intro_media=intro_media, outro_media=outro_media,
                                     round=round_no, intro_id=vary.get("intro") if intro else None,
                                     outro_id=vary.get("outro") if outro else None,
                                     cta_id=cta["asset_id"] if cta else None)
@@ -1879,8 +1995,15 @@ def run_task(task_id: int) -> None:
                                 with db.connect() as conn:
                                     _log(conn, task_id, f"[字幕] {name}: 字幕生成失败，已跳过：{e}")
                                     conn.commit()
-                        render_mode = _render(
+                        expected_dur = (
+                            sum(float(s.get("eff_duration") or 0) for s in segs)
+                            + float(intro_dur or 0) + float(outro_dur or 0)
+                            + (float(cta["seconds"]) if cta else 0.0)
+                        ) / (speed if speed > 0 else 1.0)
+                        render_mode = _render_verified(
                             segs, out_path, vf_chain=vf_chain, af_chain=af_chain,
+                            verify=dict(expected_dur=expected_dur, width=int(w or 0), height=int(h or 0),
+                                        fps=float(target[2]), expect_audio=bool(audio_any or bgm)),
                             intro=intro, outro=outro,
                             intro_has_audio=intro_has_audio, outro_has_audio=outro_has_audio,
                             intro_dur=intro_dur, outro_dur=outro_dur,
@@ -1889,25 +2012,6 @@ def run_task(task_id: int) -> None:
                             subtitle_srt=subtitle_srt, subtitle_style=subtitle_style_used,
                             subtitle_block=subtitle_block, speed=speed, edit=edit,
                         )
-                        # P0-A3 落库前媒体自检：画幅/时长（±1 帧级别）/应有音轨，坏片不落库
-                        expected_dur = (
-                            sum(float(s.get("eff_duration") or 0) for s in segs)
-                            + float(intro_dur or 0) + float(outro_dur or 0)
-                            + (float(cta["seconds"]) if cta else 0.0)
-                        ) / (speed if speed > 0 else 1.0)
-                        try:
-                            _verify_output(
-                                out_path, expected_dur=expected_dur,
-                                width=int(w or 0), height=int(h or 0),
-                                fps=float(target[2]), expect_audio=bool(audio_any or bgm),
-                            )
-                        except Exception:
-                            # 坏片不留在成片目录、不落 results；计入 failed 后继续下一条
-                            try:
-                                out_path.unlink(missing_ok=True)
-                            except OSError:
-                                pass
-                            raise
                         dur = utils.duration(out_path)
                         opt_label = _option_label(
                             opts, fill_applied=fill_used, audio_applied=audio_norm_used,
@@ -1955,7 +2059,7 @@ def run_task(task_id: int) -> None:
                                                           path_label,
                                                           "裁剪" if trim_used else "",
                                                           sub_label) if x)
-                            _log(conn, task_id, f"[完成] {name} ({dur:.1f}s)" + (f" · {bits}" if bits else ""))
+                            _log(conn, task_id, f"[完成] {name} ({dur:.2f}s)" + (f" · {bits}" if bits else ""))
                             if cover_note:
                                 _log(conn, task_id, f"[封面] {name}: {cover_note}")
                             if opts["audio_norm"] and not audio_any:

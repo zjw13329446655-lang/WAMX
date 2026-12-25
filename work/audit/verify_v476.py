@@ -61,8 +61,19 @@ root = os.environ["QCMIX_LIBRARY_DIR"]
 sys.path.insert(0, os.environ["QCMIX_BACKEND"])
 from qcmix import db, library
 db.init_db(); library.migrate(); db.set_schema_version()
-conn = sqlite3.connect(os.path.join(root, "library.db"))
+import shutil
+from pathlib import Path
+conn = db.connect()
 for i in range(1, 13):
+    if i in (1, 2, 4):
+        # 3 个真实竖屏候选使默认 3 条去重计划可提交，身份校验也走真实导入流程。
+        tag = {1:"A", 2:"B", 4:"C"}[i]
+        source = Path(os.environ["QCMIX_BACKEND"]).parent / "samples" / f"s{tag}.mp4"
+        mock = Path(root).resolve() / source.name
+        shutil.copyfile(source, mock)
+        mid = library.import_file(conn, mock, kind="video", name="验收素材 %02d" % i)
+        assert mid == i
+        continue
     ratio, w, h = ("9:16", 720, 1280) if i % 3 else ("16:9", 1280, 720)
     conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) "
                  "VALUES (?, 'video', ?, ?, ?, ?, ?, 6, 'ok')",
@@ -74,11 +85,6 @@ conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,6,'槽A
 for i in range(1, 9):
     conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (?,1,?,?,?)",
                  (i, i, 'a', i))
-# 3 个可用竖屏候选使默认 3 条去重计划可以提交。
-for mid in (1, 2, 4):
-    mock = os.path.join(root, f"mock-{mid}.mp4")
-    open(mock, 'wb').close()
-    conn.execute("UPDATE media SET abs_path=? WHERE id=?", (mock, mid))
 conn.execute("INSERT INTO folders(id,name,sort_order) VALUES (1,'验收文件夹',1)")
 conn.execute("INSERT INTO tags(id,name,scope,sort_order) VALUES (1,'验收标签','media',1)")
 conn.execute("INSERT INTO tasks(id,name,config,status,total,done,progress) VALUES "
@@ -154,11 +160,12 @@ def open_task_page(pg) -> None:
 
 
 def select_framework(pg) -> None:
-    pg.locator(".config-col .fw-row").first.click()
-    pg.wait_for_timeout(200)
-    for _ in range(2):
-        pg.locator(".config-col .fw-row .stepper button").nth(1).click()
-    pg.wait_for_timeout(250)
+    row = pg.locator(".config-col .fw-row", has_text="验收框架 06")
+    row.locator(".fw-pick").click()
+    with pg.expect_response("**/api/tasks/preview") as preview:
+        row.locator(".stepper input").fill("3")
+    plan = preview.value.json()["data"]
+    assert not plan["blocked"] and plan["total"] - plan["skipped"] == 3, plan
 
 
 def open_drawer(pg) -> None:

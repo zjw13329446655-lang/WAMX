@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import shutil
 import time
 import uuid
 from pathlib import Path
+from contextlib import closing
 
 from .utils import DATA_ROOT
 
@@ -31,7 +33,8 @@ BACKUP_KEEP = 5
 #      total 语义 = 计划数；实际产出看 results 行数 / 收尾计数
 # v6 = 按 result_id 保存实际出片时的剪辑记录，按需读取
 # v7 = 素材文件身份、重定位记录、归并存档及人工改类保护
-SCHEMA_VERSION = 7
+# v8 = 独立引用片段与选材写入回执，物理源的路径唯一约束不变
+SCHEMA_VERSION = 8
 
 # 仅删除库内记录，不涉及已保存的工程包或外部客户端的草稿。
 # 现有连接没有全局开启 foreign_keys，用触发器保证所有删除入口一致。
@@ -73,6 +76,62 @@ CREATE TABLE IF NOT EXISTS media_archive(
   payload TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+"""
+
+# media 的 AUTOINCREMENT 序列是两类素材共用的 ID 分配器。
+# 不用 m.*，旧库 ALTER 增加列的顺序与新建库不同。
+CLIPS = """
+CREATE TABLE IF NOT EXISTS clips(
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL REFERENCES media(id) ON DELETE RESTRICT,
+  start_us INTEGER NOT NULL CHECK(start_us>=0),
+  end_us INTEGER NOT NULL CHECK(end_us-start_us>=500000),
+  folder_id INTEGER,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'clip',
+  kind_manual INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(source_id,start_us,end_us)
+);
+CREATE TRIGGER IF NOT EXISTS check_clip_source BEFORE INSERT ON clips
+WHEN NOT EXISTS (SELECT 1 FROM media WHERE id=NEW.source_id)
+     OR EXISTS (SELECT 1 FROM media WHERE id=NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, '片段来源或素材编号无效');
+END;
+CREATE TABLE IF NOT EXISTS clip_numbers(
+  source_id INTEGER PRIMARY KEY, last_number INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS clip_recent ON clips(created_at DESC,id DESC);
+CREATE TRIGGER IF NOT EXISTS keep_clip_source BEFORE DELETE ON media
+WHEN EXISTS (SELECT 1 FROM clips WHERE source_id=OLD.id)
+BEGIN
+  SELECT RAISE(ABORT, '原片仍有引用片段');
+END;
+CREATE TRIGGER IF NOT EXISTS prevent_clip_collision AFTER INSERT ON media
+WHEN EXISTS (SELECT 1 FROM clips WHERE id=NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, '素材编号冲突');
+END;
+CREATE INDEX IF NOT EXISTS candidate_slot ON candidates(slot_id, position, id);
+CREATE INDEX IF NOT EXISTS candidate_media ON candidates(media_id);
+CREATE TABLE IF NOT EXISTS selection_receipts(
+  token TEXT PRIMARY KEY, digest TEXT NOT NULL, reply TEXT NOT NULL
+);
+CREATE VIEW IF NOT EXISTS media_items AS
+ SELECT m.id,m.folder_id,m.name,m.abs_path,m.kind,m.kind_manual,m.parent_id,m.tc_start,m.tc_end,
+        m.duration,m.width,m.height,m.fps,m.has_audio,m.size_bytes,m.ratio,m.rating,m.note,m.thumb,
+        m.status,m.split_status,m.created_at,m.id AS source_id,m.duration AS source_duration,
+        NULL AS clip_in,NULL AS clip_out,m.name AS source_name
+ FROM media m
+ UNION ALL
+ SELECT c.id,c.folder_id,c.name,m.abs_path,c.kind,c.kind_manual,m.parent_id,m.tc_start,m.tc_end,
+        (c.end_us-c.start_us)/1000000.0,m.width,m.height,m.fps,m.has_audio,m.size_bytes,m.ratio,
+        c.rating,c.note,NULL,m.status,m.split_status,c.created_at,m.id,m.duration,
+        c.start_us/1000000.0,c.end_us/1000000.0,m.name
+ FROM clips c JOIN media m ON m.id=c.source_id;
 """
 
 SCHEMA = """
@@ -212,7 +271,7 @@ CREATE TABLE IF NOT EXISTS music_tags(
 CREATE TABLE IF NOT EXISTS music_favorites(
   music_id INTEGER PRIMARY KEY
 );
-""" + EDIT_TABLE + EDIT_DELETE + MEDIA_IDENTITY
+""" + EDIT_TABLE + EDIT_DELETE + MEDIA_IDENTITY + CLIPS
 
 
 def connect() -> sqlite3.Connection:
@@ -252,34 +311,50 @@ def set_schema_version(version: int = SCHEMA_VERSION) -> None:
         conn.commit()
 
 
-def backup_if_due(force: bool = False) -> Path | None:
-    """把 library.db 热备份到 library/backups/，一天最多一份，保留最近 5 份。
+def check_space(folder: Path, required: int, label: str) -> int:
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError as exc:
+        raise OSError(f"无法读取{label}所在磁盘 {folder}，请检查连接和读写权限后重试") from exc
+    if free < required or not os.access(folder, os.W_OK):
+        raise OSError(f"{label}所在磁盘 {folder} 仅余 {free // 1048576} MB 或不可写，"
+                      "请检查写入权限或释放空间后重试")
+    return free
 
-    用 SQLite 的 backup API（不是文件复制）：WAL 模式下也能拿到一致快照。
-    force=True 用于“这次启动要跑迁移”，保证迁移前一定有一份可回滚的库。
-    """
+
+def backup_if_due(force: bool = False) -> Path | None:
+    """日常热备份滚动保留 5 份。迁移前的快照单独保存，不参与日常轮换。"""
     if not DB_PATH.is_file():
         return None
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     today = time.strftime("%Y%m%d")
-    if not force and any(BACKUP_DIR.glob(f"library-{today}-*.db")):
+    if not force and (any(BACKUP_DIR.glob(f"library-{today}-*.db")) or
+                      any(BACKUP_DIR.glob(f"before-upgrade-{today}-*.db"))):
         return None
-    dest = BACKUP_DIR / f"library-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
-    src = sqlite3.connect(DB_PATH)
-    dst = sqlite3.connect(dest)
+    size = DB_PATH.stat().st_size
+    wal = DB_PATH.with_name(DB_PATH.name + "-wal")
+    size += wal.stat().st_size if wal.exists() else 0
+    if force:
+        check_space(LIBRARY_ROOT, 2 * size + (16 << 20), "素材库升级")
+    check_space(BACKUP_DIR, size + (8 << 20), "升级备份" if force else "日常备份")
+    prefix = "before-upgrade" if force else "library"
+    dest = BACKUP_DIR / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex}.db"
+    tmp = dest.with_suffix(".partial")
     try:
-        with dst:
+        with closing(sqlite3.connect(DB_PATH)) as src, closing(sqlite3.connect(tmp)) as dst:
             src.backup(dst)
-            if force and dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                raise ValueError("迁移前备份校验失败，已保留原素材库")
+            if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("素材库备份校验失败，已保留原库")
+        tmp.replace(dest)
     finally:
-        dst.close()
-        src.close()
-    for old in sorted(BACKUP_DIR.glob("library-*.db"))[:-BACKUP_KEEP]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
+        tmp.unlink(missing_ok=True)
+    if not force:
+        others = sorted((p for p in BACKUP_DIR.glob("library-*.db") if p != dest), reverse=True)
+        for old in others[BACKUP_KEEP-1:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
     return dest
 
 
@@ -291,7 +366,6 @@ def backup_before_merge(conn: sqlite3.Connection) -> Path:
     folder = Path(source).parent / "backups"
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / f"before-merge-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex}.db"
-    from contextlib import closing
     with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(dest)) as dst:
         src.backup(dst)
         if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":

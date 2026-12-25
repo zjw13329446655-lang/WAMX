@@ -93,7 +93,9 @@ def exercise(p, url, lib):
     expect(p.locator('#detail-title')).to_have_text("A")
     p.locator('.review-actions .btn-primary').click()
     expect(p.locator('.lib-dest select').last).to_have_value('1')
-    p.locator('.lib-dest + .modal-foot .btn-primary').click()
+    expect(p.locator('.lib-dest')).to_contain_text('已有 1 条将跳过')
+    expect(p.locator('.lib-dest + .modal-foot .btn-primary')).to_be_disabled()
+    p.get_by_role('button', name='再加一份').click()
     expect(p.locator('.lib-dest')).to_have_count(0)
     with sqlite3.connect(lib / 'library.db') as db:
         assert db.execute('SELECT media_id,letter FROM candidates ORDER BY id DESC LIMIT 1').fetchone() == (1, '')
@@ -247,7 +249,7 @@ def exercise_paths(p, url, root):
         return p.request.get(fw).json()["data"]["slots"][0]["candidates"]
 
     def run_rule():
-        with p.expect_response(lambda r: "kind=clip&status=ok" in r.url):
+        with p.expect_response(lambda r: r.url.endswith(f"/slots/{sid}/candidates") and r.request.post_data_json.get("rule")):
             pull.click()
         expect(pull).to_be_enabled()
 

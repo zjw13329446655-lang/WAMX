@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import sys
 import threading
 import time
@@ -274,11 +275,19 @@ def prepare_library():
     """在端口检查通过后升级，备份或校验失败时保留旧库并中止启动。"""
     existed = db.DB_PATH.is_file()
     previous = db.schema_version() if existed else 0
-    backup = db.backup_if_due(force=previous < db.SCHEMA_VERSION) if existed else None
-    db.init_db()
-    library.migrate()
-    if previous < db.SCHEMA_VERSION:
-        db.set_schema_version()
+    if previous > db.SCHEMA_VERSION:
+        raise ValueError("素材库来自更新的版本，请升级 WAMX 后再打开")
+    backup = None
+    if existed and previous < db.SCHEMA_VERSION:
+        backup = db.backup_if_due(force=True)
+        if not backup:
+            raise OSError(f"升级前备份失败，请检查 {db.BACKUP_DIR} 后重试")
+    elif existed:
+        try:
+            backup = db.backup_if_due()
+        except (OSError, sqlite3.Error) as exc:
+            logging.warning("未能完成日常备份，请检查 %s 后重试。%s", db.BACKUP_DIR, exc)
+    library.migrate(prepare=True)
     return backup
 
 
@@ -319,7 +328,13 @@ def main() -> None:
             raise SystemExit(2)   # 壳据此弹「端口被占用」错误，而不是干等健康检查超时
         return
 
-    backup = prepare_library()
+    try:
+        backup = prepare_library()
+    except Exception as exc:
+        message = f"素材库未能打开 {db.LIBRARY_ROOT}。请检查空间与写入权限后重试。{exc}"
+        print(message)
+        _alert("素材库启动失败", message)
+        raise SystemExit(2) from exc
     if backup:
         print(f"资源库已备份：{backup}")
     # 上次关窗/断电时没跑完的任务：队列已随进程消失，必须落库标成「已中断」，

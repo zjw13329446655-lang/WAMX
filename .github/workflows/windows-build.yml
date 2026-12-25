@@ -14,6 +14,7 @@ on:
       - 'vendor/**'
       - 'web/**'
       - 'work/audit/verify_*.py'
+      - 'work/audit/fixtures/legacy_media.sql'
       - 'WAMX.spec'
       - 'run_wamx.py'
       - 'pyproject.toml'
@@ -40,6 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # verify_clip_recovery reads the published 0.9.11 commit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
@@ -52,11 +54,25 @@ jobs:
         run: |
           python -m venv .venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m pip install -e . pyinstaller requests httpx
+          ./.venv/Scripts/python.exe -m pip install -e . pyinstaller requests httpx numpy 'Pillow>=10.1' playwright
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default stable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tools/fetch_ffmpeg_win.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ff = './tools/ffmpeg/win-amd64/ffmpeg.exe'
+          foreach ($test in @(
+            @{ option = '-protocols'; pattern = '(?m)^\s*fd\s*$' }
+            @{ option = '-encoders'; pattern = '\blibx264\b' }
+            @{ option = '-encoders'; pattern = '\baac\b' }
+            @{ option = '-filters'; pattern = '\bsubtitles\b' }
+          )) {
+            $list = & $ff -hide_banner $test.option
+            if ($LASTEXITCODE -or ($list -join "`n") -notmatch $test.pattern) { throw "FFmpeg 缺少 $($test.pattern)" }
+            Write-Host "FFmpeg OK $($test.pattern)"
+          }
       - name: 后端回归和发布演练
         run: |
           $env:QCMIX_FFMPEG_DIR = Join-Path $PWD 'tools/ffmpeg/win-amd64'
@@ -65,11 +81,18 @@ jobs:
             'verify_update_core', 'verify_build_info', 'verify_p0_import', 'verify_p0_av'
             'verify_library_paths', 'verify_selection_plan', 'verify_otio_timeline', 'verify_otioz'
             'verify_jianying_queue', 'verify_release_pipeline', 'verify_windows_update'
+            'verify_clips', 'verify_clip_render', 'verify_clip_seek', 'verify_clip_export'
+            'verify_clip_journey', 'verify_clip_recovery'
+            'verify_picker_clips_ui', 'verify_clips_ui', 'verify_clip_export_ui'
           )
+          $failed = @()
           foreach ($suite in $suites) {
+            Write-Host "::group::$suite"
             & './.venv/Scripts/python.exe' "work/audit/$suite.py"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) { $failed += $suite }
+            Write-Host "::endgroup::"
           }
+          if ($failed.Count) { throw "失败套件 $($failed -join ', ')" }
       - name: 缓存模型和 Rust 依赖
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -94,7 +117,7 @@ jobs:
           git status --short
           git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
-      - name: 覆盖 0.9.7 安装，验证 0.9.7 和 0.9.10 的程序替换、重启及数据保留
+      - name: 覆盖 0.9.7 安装，验证 0.9.7、0.9.10、0.9.11 程序替换、重启及数据保留
         timeout-minutes: 20
         run: |
           $out = "dist-release/$env:GITHUB_SHA/windows"

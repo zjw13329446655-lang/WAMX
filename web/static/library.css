@@ -186,3 +186,29 @@ html[data-transparency="solid"] :is(.lib-switch,.review-head .btn-icon) { backgr
 @media(prefers-reduced-transparency:reduce) {
   .lib-switch,.review-head .btn-icon { background:var(--bg-1); -webkit-backdrop-filter:none; backdrop-filter:none; }
 }
+
+/* 当前槽位的占用和本轮选择分别表达。 */
+.lib-origin select { font-size:var(--fs-12); height:30px; padding-block:0; }
+[aria-labelledby="picker-title"] .modal-box { max-height:92vh; display:flex; flex-direction:column; }
+#picker-title, [aria-labelledby="picker-title"] .modal-foot .left {
+  min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.picker-filters { max-height:17vh; flex-shrink:0; overflow:auto; }
+.picker-status,.picker-inspect,.picker-tray {
+  display:flex; align-items:center; gap:var(--s-3); padding:10px var(--s-4);
+  border-bottom:1px solid var(--line-1); font-size:var(--fs-12); flex-shrink:0;
+}
+.picker-tray { max-height:11vh; overflow:auto; flex-wrap:wrap; }
+.picker-tray button { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.picker-inspect { border-top:1px solid var(--line-1); }
+.picker-inspect > div { flex:1; max-height:10vh; overflow:auto; line-height:1.65; overflow-wrap:anywhere; }
+.picker-grid { grid-template-columns:repeat(auto-fill,minmax(236px,1fr)); min-height:96px; }
+.picker-next { grid-column:1/-1; min-height:36px; }
+.pick-item.inspecting { border-color:var(--text-2); }
+.pick-item .p-main { padding-right:18px; }
+.pick-item .p-thumb { width:80px; height:60px; }
+.pick-item .p-added {
+  position:absolute; top:3px; left:3px; padding:2px 5px; border-radius:var(--r-1);
+  font-size:var(--fs-11); font-weight:600; color:white; background:rgba(0,0,0,.8);
+}
+.pick-item.sel .p-check { background:var(--selection-control); border-color:transparent; }

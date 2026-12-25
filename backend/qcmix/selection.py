@@ -5,9 +5,11 @@ import hashlib
 import json
 import random
 from dataclasses import dataclass
-from math import gcd, lcm, prod
+from math import gcd, isfinite, lcm, prod
 
-VERSION = 1
+VERSION = 2
+# 只有候选等价关系改变。保持相同种子下无关任务的轮换、随机抽取顺序。
+RANDOM_VERSION = 1
 GROUPS = ("a", "b", "c")
 MODES = ("unique", "cycle", "random", "fixed")
 REPEAT = "repeat_after_exhaustion"
@@ -27,32 +29,42 @@ def scope_of(item: dict) -> str:
 
 
 def seg_trim(seg: dict) -> tuple[float | None, float | None, float]:
-    """C3：候选级裁剪 → (入点, 出点, 有效时长)；未裁剪返回 (None, None, 原时长)。"""
-    dur = float(seg.get("duration") or 0)
+    """转成实际文件的绝对范围。重复调用也不叠加片段偏移或拆条母片时间。"""
+    dur = float(seg.get("source_duration") or seg.get("duration") or 0)
+    if seg.get("clip_in") is not None:
+        ti, to = float(seg["clip_in"]), float(seg["clip_out"])
+        if not 0 <= ti < to <= dur:
+            raise ValueError("裁剪片段与原片时长不符，请核对来源")
+        return ti, to, round(to - ti, 6)
     ti, to = seg.get("trim_in"), seg.get("trim_out")
     try:
         ti = float(ti) if ti is not None else None
         to = float(to) if to is not None else None
     except (TypeError, ValueError):
         return None, None, dur
-    if ti is None or to is None or to <= ti:
+    if ti is None or to is None or not (isfinite(ti) and isfinite(to) and 0 <= ti < to):
         return None, None, dur
-    return ti, to, float(to) - float(ti)
+    # 旧版允许出点略超片尾。只有越界时才收回，片尾前的显式出点保持不变。
+    if dur > 0:
+        to = min(to, dur)
+        if ti >= to:
+            raise ValueError("历史裁剪入点已越过源文件末尾，请重新裁剪")
+    return ti, to, round(to - ti, 6)
 
 
 def segment_key(cand: dict) -> tuple[int, int, int]:
-    """仅在比较时换成 0.1 秒刻度，实际渲染保持原始时间。"""
-    start, end, _ = seg_trim(cand)
-    duration = float(cand.get("duration") or 0)
-    if end is None or abs(end - duration) <= 0.05 + 1e-9:
-        end = duration
-    return cand["media_id"], round((start or 0) * 10), round(end * 10)
+    """预检、选材、实际出片共用物理来源和微秒范围，保留真实片尾余量。"""
+    start, end, duration = seg_trim(cand)
+    source = cand.get("source_id") or cand.get("media_id") or cand["id"]
+    return source, round((start or 0) * 1_000_000), round((end or duration) * 1_000_000)
 
 
 def segments_info(picks: list[dict]) -> list[dict]:
     return [
         dict(slot_id=c["slot_id"], slot_name=c["slot"], candidate_id=c["id"],
              media_id=c["media_id"], media_name=c["media_name"], letter=c["letter"],
+             source_id=c.get("source_id") or c["media_id"],
+             source_duration=c.get("source_duration") or c["duration"],
              trim_in=c["trim_in"], trim_out=c["trim_out"], start=c["trim_in"] or 0,
              end=c["trim_out"] if c["trim_out"] is not None else c["duration"],
              cross_ratio=c["cross_ratio"])
@@ -125,7 +137,7 @@ class Plan:
 
 def _entry(fw: dict, params: dict, ratio: str) -> Entry:
     scope, mode, count = params["group_scope"], params["swap_mode"], params["count"]
-    rng = random.Random(digest([VERSION, params["selection_seed"], params["item_index"], ratio]))
+    rng = random.Random(digest([RANDOM_VERSION, params["selection_seed"], params["item_index"], ratio]))
     gaps, pools, slots = [], [], []
     if not fw["slots"]:
         gaps.append("框架没有槽位")

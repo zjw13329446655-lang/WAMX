@@ -8,7 +8,7 @@ const libraryWorkspace = {
       libView: prefs.view === "list" ? "list" : "grid",
       gridRatio: ["9/16", "16/9", "1/1"].includes(prefs.ratio) ? prefs.ratio : "9/16",
       gridSize: Math.min(244, Math.max(108, Number(prefs.size) || 156)),
-      libSort: "recent", favorites: false, cursorId: null, anchorId: null,
+      libOrigin:"", libSort: "recent", favorites: false, cursorId: null, anchorId: null,
       libMenu: "", libRequest: 0, searchTimer: null,
       inspector: true, reviewFailed: false, refreshOnClose: false,
       pathChecking: false, relinkDlg: null, kindBusy: false,
@@ -33,7 +33,10 @@ const libraryWorkspace = {
       return { "--tile-min": (wide ? this.gridSize * 1.4 : this.gridSize) + "px", "--tile-ratio": this.gridRatio };
     },
     selection() { return new Set(this.selectedIds); },
-    selectedBytes() { return this.selectedItems().reduce((sum, m) => sum + (m.size_bytes || 0), 0); },
+    selectedBytes() {
+      return this.selectedItems().reduce((sum, m) => sum + (m.clip_in == null ? m.size_bytes || 0 : 0), 0);
+    },
+    selectedReferences() { return this.selectedItems().filter(m => m.clip_in != null).length; },
     libLabel() {
       return [this.unfiled ? "未分组" : this.folders.find(f => f.id === this.folder)?.name,
         this.tags.find(t => t.id === this.tag)?.name, this.favorites && "五星收藏",
@@ -99,9 +102,6 @@ const libraryWorkspace = {
       this.selectedIds = [...new Set(this.selectedIds.map(idOf))];
       this.cursorId = idOf(this.cursorId);
       this.anchorId = idOf(this.anchorId);
-      if (this.trimDlg.open && this.trimDlg.cand) {
-        this.trimDlg.cand.media_id = idOf(this.trimDlg.cand.media_id);
-      }
       const loads = [this.loadMedia(false, true), this.loadStats(), this.loadTags(), this.loadFolders()];
       if (this.scanDlg) loads.push(this.loadScanRoots());
       if (this.fwCurrentId) loads.push(this.fwRefreshDetail());
@@ -115,9 +115,14 @@ const libraryWorkspace = {
           this.reviewFailed = false;
         } else this.closeDetail();
       }
-      if (this.trimDlg.open && this.trimDlg.err && this.$refs.trimVideo) {
-        this.trimDlg.err = "";
-        this.$refs.trimVideo.load();
+      // 编辑期路径变化也保留草稿和候选快照，保存时由服务端检测并发变更。
+      if (this.trimDlg.open) {
+        const d = this.trimDlg;
+        const m = await this.api("/api/media/" + idOf(d.media.id));
+        if (this.trimDlg === d) {
+          d.media = m;
+          this.reviewFailed = false;
+        }
       }
     },
     reviewError() {
@@ -199,7 +204,7 @@ const libraryWorkspace = {
         localStorage.setItem("wamx-library-view", JSON.stringify({ view:this.libView, size:this.gridSize, ratio:this.gridRatio }));
       } catch {}
     },
-    mediaCategory(m) { return m.tags?.[0]?.name || (m.kind === "clip" ? "片段" : "成片"); },
+    mediaCategory(m) { return m.clip_in != null ? "引用原片" : m.tags?.[0]?.name || (m.kind === "clip" ? "片段" : "成片"); },
     changeView(view) {
       this.libView = view;
       this.$nextTick(() => {
@@ -297,7 +302,7 @@ const libraryWorkspace = {
       }
     },
     libraryKey(e, editable) {
-      if (this.libMenu || this.moreOpen || this.settingsOpen || this.rowMenu.open || editable) return false;
+      if (this.trimDlg.open || this.libMenu || this.moreOpen || this.settingsOpen || this.rowMenu.open || editable) return false;
       const cmd = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (!this.dialogDepth && cmd && key === ",") { this.openSettings(); return true; }
@@ -355,7 +360,7 @@ const libraryWorkspace = {
       this.openDetail(this.items.find(m => m.id === id) || this.items[0]);
     },
     openDetail(m) {
-      if (!m || this.loading || this.detail?.id === m.id) return;
+      if (!m || this.loading || this.trimDlg.open || this.detail?.id === m.id) return;
       this.stopPoll();
       this.libMenu = "";
       this.cursorId = m.id;
@@ -367,7 +372,6 @@ const libraryWorkspace = {
       this.detail = m;
       this.detailRename = this.reviewFailed = false;
       this.$nextTick(() => {
-        this.playDetailVideo();
         this.$refs.film?.querySelector('[aria-current="true"]')?.scrollIntoView({ block:"nearest", inline:"center" });
       });
       if (m.split_status === "processing") this.startPoll(m.id);
@@ -380,6 +384,7 @@ const libraryWorkspace = {
       if (this.detail === current) this.openDetail(this.items[index]);
     },
     closeDetail() {
+      if (this.trimDlg.open) return;
       if (!this.detail) return;
       this.stopPoll();
       const id = this.detail.id;
@@ -404,7 +409,7 @@ const libraryWorkspace = {
       this.destination = { type:"folder", ids:[...this.selectedIds], folder:null, busy:false };
     },
     async batchAddToSlot(media) {
-      const ids = media ? [media.id] : [...this.selectedIds];
+      const ids = Array.isArray(media) ? [...new Set(media.map(m => m.id))] : media ? [media.id] : [...this.selectedIds];
       if (!ids.length) return;
       this.destination = { type:"slot", ids, frames:[], slots:[], busy:false, loading:true };
       const dest = this.destination;
@@ -419,16 +424,27 @@ const libraryWorkspace = {
       const dest = this.destination;
       dest.loading = true;
       dest.frame = id;
-      dest.slots = []; dest.slot = null;
+      dest.slots = []; dest.slot = null; dest.check = null; dest.error = "";
       try {
         const slots = id ? (await this.api("/api/frameworks/" + id)).slots : [];
         if (dest.frame !== id) return;
         dest.slots = slots;
         dest.slot = slots[0]?.id;
+        if (dest.slot) await this.checkDestination();
       } catch (e) { this.showToast(this.errText(e), "err"); }
       finally { if (dest.frame === id) dest.loading = false; }
     },
-    async submitDestination() {
+    async checkDestination() {
+      const dest = this.destination, sid = dest.slot;
+      dest.check = null; dest.error = "";
+      dest.token = newSelectionSeed();
+      try {
+        const d = await this.api("/api/slots/" + sid + "/candidates",
+          {method:"POST",body:{media_ids:dest.ids,preview:true}});
+        if (dest.slot === sid) dest.check = d;
+      } catch (e) { if (dest.slot === sid) dest.error = this.errText(e); }
+    },
+    async submitDestination(repeat = false) {
       const dest = this.destination;
       if (!dest || dest.busy) return;
       dest.busy = true;
@@ -438,8 +454,12 @@ const libraryWorkspace = {
           this.loadMedia(); this.loadFolders(); this.loadStats();
           this.showToast("已移动 " + dest.ids.length + " 项", "ok");
         } else {
-          const result = await this.api("/api/slots/" + dest.slot + "/candidates", { method:"POST", body:{media_ids:dest.ids} });
-          this.showToast("已加入 " + result.added + " 条候选，请在框架库中分组", "ok");
+          if (!dest.check || (!dest.check.added && repeat !== true)) return;
+          const result = await this.api("/api/slots/" + dest.slot + "/candidates", {
+            method:"POST", body:{media_ids:dest.ids, repeat_ids:repeat === true ? dest.ids : [], request_id:dest.token},
+          });
+          this.showToast("已加入 " + result.added + " 条候选到未分配" + this.additionSummary(result), "ok");
+          if (this.fwCurrentId === dest.frame) await this.fwRefreshDetail();
         }
         this.destination = null;
       } catch (e) { this.showToast(this.errText(e), "err"); }

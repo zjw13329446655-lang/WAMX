@@ -53,11 +53,15 @@ root = os.environ["QCMIX_LIBRARY_DIR"]
 sys.path.insert(0, os.environ["QCMIX_BACKEND"])
 from qcmix import db, library
 db.init_db(); library.migrate(); db.set_schema_version()
-conn = sqlite3.connect(os.path.join(root, "library.db"))
-for mid, name in ((1, "素材A"), (2, "素材B")):
-    conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) "
-                 "VALUES (?, 'clip', ?, ?, '9:16', 720, 1280, 6, 'ok')",
-                 (mid, name, "/tmp/wamx_v468_%d.mp4" % mid))
+# 用实际可读文件走路径校验和任务预检。空文件和虚构路径不能代表可出片候选。
+import shutil
+from pathlib import Path
+conn = db.connect()
+for tag in "AB":
+    sample = Path(os.environ["QCMIX_BACKEND"]).parent / "samples" / f"s{tag}.mp4"
+    target = Path(root) / sample.name
+    shutil.copyfile(sample, target)
+    library.import_file(conn, target, kind="clip", name="素材" + tag)
 conn.execute("INSERT INTO frameworks(id,name) VALUES (1,'验收框架')")
 conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,1,'槽A',0)")
 conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
@@ -104,7 +108,7 @@ def goto_task(pg) -> None:
 
 def pick_fw(pg) -> None:
     row = pg.locator(".config-col .fw-row").first
-    row.click()
+    row.locator(".fw-pick").click()
     pg.wait_for_timeout(300)
     if row.locator(".stepper button").count() >= 2:
         row.locator(".stepper button").nth(1).click()
@@ -148,6 +152,12 @@ def run_ui(browser) -> None:
     check("输出规格：变量说明行已删除", "变量：" not in body)
     check("输出规格：变量信息仍在模板输入 title",
           "变量：{框架} {序号} {比例} {日期} {时间}" in attr(sec.locator(".pd-input").first))
+    preset = sec.get_by_label("命名预设")
+    preset.select_option("custom")
+    sec.get_by_role("button", name="更多变量").click()
+    check("自定义命名可插入框架、比例、条目、日期、时间和序号",
+          all(v in sec.inner_text() for v in ["{框架}", "{比例}", "{条目}", "{日期}", "{时间}", "＋ 序号"]))
+    preset.select_option("default")
     check("输出规格：整批重编码提示已删除", "开启后整批重新编码" not in body)
     check("输出规格：出片变慢信息改统一响度 title",
           "开启后整批重新编码，出片变慢" in attr(sec.locator(".switch").first))

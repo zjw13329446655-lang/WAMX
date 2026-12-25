@@ -1,10 +1,19 @@
 # work/audit · WAMX 验收脚本与回归套件
 
+0.9.12 的选材和裁剪专项另列，原有 33 套默认集合保持不变。使用临时数据根、库和输出目录，确认当前 Python 从本树的 `backend` 导入，指定 FFmpeg 所在目录，清空 `WAMX_BASE_URL` 和 `WAMX_TAGS`，确保回环请求不走代理。运行环境和各项证据见[本轮验收](../../docs/验收-2026-12-25-WAMX-0.9.12-选材与精细裁剪.md)。
+
+```sh
+WAMX_SUITES="verify_library_paths verify_clips verify_picker_clips_ui verify_clips_ui verify_clip_render verify_clip_seek verify_clip_export verify_clip_export_ui verify_clip_journey verify_clip_volume" \
+  bash work/audit/run_regression_v095.sh
+```
+
+用 `verify_clip_recovery` 验证旧版重开和成对恢复，需要本地 Git 中的 0.9.11 固定提交。在 macOS 另跑 `verify_clip_webkit`，需要本机 Swift 和 WebKit。设置 `WAMX_CLIP_BENCH=1` 记录浏览器连续保存，`WAMX_CLIP_RENDER_PAIRS=1` 在万条库上交替测五组成片任务。导出、渲染和长片测试实际调用 FFmpeg。测试脚本使用临时库或本工作副本的测试缓存，不应指向日常目录。
+
 0.9.11 将本轮素材库和剪映测试接入已有的 Windows 构建。新增 `verify_library_paths.py` 验证新旧库、改名、归并、换盘、重新关联、改类、重拆保护和历史剪辑来源。`verify_library_ui.py` 验证切回前台、预览取消和确认、菜单及规则拉取。更新入口的文件检查见 `verify_windows_update.py`，无参时只使用临时文件。
 
 沿用 `verify_otio_timeline.py` 检查时间线与配乐窗口，`verify_otioz.py` 检查流式归档与越界，`verify_jianying_queue.py` 检查选中 ID、预检和受限派发，`verify_jianying_ui.py` 用替身检查网页队列。`verify_selection_*.py` 覆盖命名、重跑和出片记录，迁移用例另见 `verify_p0_task_status.py`。上述脚本不替代剪映真机验收。参见[双端发布](../../docs/双端发布.md)。
 
-> 本目录是 WAMX 的**验收 / 回归测试集**：52 个 `verify_*.py`、1 个临时实例启动器
+> 本目录是 WAMX 的**验收 / 回归测试集**，包括 `verify_*.py`、1 个临时实例启动器
 > （`launch_c1_ui_server.py`）、3 个设计出图工具（`make_*`）、各轮交接报告（`*.md`）。
 >
 > - 一键标准档回归：`bash work/audit/run_regression_v095.sh`（默认 **33 套**；失败或**缺套件**都非 0 退出）。

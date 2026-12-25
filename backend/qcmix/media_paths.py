@@ -15,7 +15,7 @@ from . import db
 
 # 持锁范围仅限提交与任务接手，不在锁内渲染或打包。SQLite 写锁串行化拆条和出片状态。
 SOURCE_LOCK = threading.RLock()
-BUSY = "正在拆条、出片或发送剪映，请稍后重试"
+BUSY = "正在拆条、出片、导出片段或发送剪映，请稍后重试"
 ROWS = ("SELECT m.*, i.snapshot FROM media m "
         "LEFT JOIN media_identity i ON i.media_id=m.id ")
 FILE_FIELDS = ("file_id", "size", "mtime_ns")
@@ -130,10 +130,10 @@ def readable(conn, mid: int, path: Path, status: str) -> bool:
 
 
 def busy(conn) -> bool:
-    from . import jianying
+    from . import clip_export, jianying
     return bool(conn.execute("SELECT 1 FROM tasks WHERE status IN ('running','cancelling') LIMIT 1").fetchone()
                 or conn.execute("SELECT 1 FROM media WHERE split_status='processing' LIMIT 1").fetchone()
-                or jianying.using_sources())
+                or jianying.using_sources() or clip_export.using_sources())
 
 
 @contextmanager
@@ -283,7 +283,7 @@ def history_ids(conn) -> set[int] | None:
             for key, value in obj.items():
                 if key == "_queued_sources" and isinstance(value, dict):
                     ids.update(int(k) for k in value)
-                elif key in {"media_id", "parent_id", "intro", "outro"} and value:
+                elif key in {"media_id", "source_id", "parent_id", "intro", "outro"} and value:
                     ids.add(int(value))
                 else:
                     collect(value)
@@ -300,6 +300,8 @@ def history_ids(conn) -> set[int] | None:
 
 
 def merge_conflict(conn, original, other, *, history_cache=None) -> str:
+    if conn.execute("SELECT 1 FROM clips WHERE source_id=?", (other["id"],)).fetchone():
+        return "目标有独立引用片段，请先整理后重试"
     if other["status"] != "ok":
         return "目标卡也待核对，暂不归并"
     if original["id"] >= other["id"]:

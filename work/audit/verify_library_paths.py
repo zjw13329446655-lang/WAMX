@@ -91,23 +91,21 @@ class LibraryTest(unittest.TestCase):
 
     def test_upgrade_old_libraries_and_restart(self):
         from qcmix import serve
-        for version in (5, 6, None):
+        for version in (5, 6, 7, None):
             with self.subTest(version=version):
                 root = self.root / ("v" + str(version))
                 with patch.multiple(db, LIBRARY_ROOT=root, DB_PATH=root / "library.db",
                                     BACKUP_DIR=root / "backups", CLIP_DIR=root / ".segments"):
                     if version:
-                        base = db.SCHEMA.removesuffix(db.MEDIA_IDENTITY)
-                        base = base.replace("  kind_manual INTEGER NOT NULL DEFAULT 0,\n", "")
-                        if version == 5:
-                            base = base.removesuffix(db.EDIT_TABLE + db.EDIT_DELETE)
+                        base = (ROOT / "work/audit/fixtures/legacy_media.sql").read_text(encoding="utf-8")
+                        base = base.split(f"-- v{version + 1}")[0]
                         with db.connect() as c:
                             c.executescript(base)
                             c.execute("INSERT INTO media(id,name,abs_path,kind,rating,size_bytes) "
                                       "VALUES(1,'保留名称',?,'clip',5,?)",
                                       (str(self.path), self.path.stat().st_size))
                             c.execute("INSERT INTO tasks(name,config,status) VALUES('老任务','[]','done')")
-                            if version == 6:
+                            if version in (6, 7):
                                 c.execute("INSERT INTO result_edits VALUES(100,'旧记录')")
                             c.execute(f"PRAGMA user_version={version}")
                         c.close()
@@ -120,9 +118,10 @@ class LibraryTest(unittest.TestCase):
                         with sqlite3.connect(backup) as before:
                             self.assertEqual(db.schema_version(before), version)
                             tables = {r[0] for r in before.execute("SELECT name FROM sqlite_master")}
-                            self.assertEqual("result_edits" in tables, version == 6)
-                            self.assertNotIn("media_identity", tables)
-                            self.assertNotIn("kind_manual", [r[1] for r in before.execute("PRAGMA table_info(media)")])
+                            self.assertEqual("result_edits" in tables, version in (6, 7))
+                            self.assertEqual("media_identity" in tables, version == 7)
+                            self.assertNotIn("clips", tables)
+                            self.assertEqual("kind_manual" in [r[1] for r in before.execute("PRAGMA table_info(media)")], version == 7)
                             self.assertEqual(before.execute("PRAGMA quick_check").fetchone()[0], "ok")
                         before.close()
                         media_paths.fill_fingerprints()
@@ -132,10 +131,10 @@ class LibraryTest(unittest.TestCase):
                         serve.prepare_library()
                     self.assertIsNone(serve.prepare_library())
                     with db.connect() as c:
-                        self.assertEqual(db.schema_version(c), 7)
+                        self.assertEqual(db.schema_version(c), 8)
                         self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                         self.assertEqual(c.execute("SELECT count(*) FROM result_edits").fetchone()[0],
-                                         int(version == 6))
+                                         int(version in (6, 7)))
                         if version:
                             row = c.execute("SELECT name,rating,kind,kind_manual FROM media").fetchone()
                             self.assertEqual(tuple(row), ("保留名称", 5, "clip", 0))

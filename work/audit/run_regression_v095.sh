@@ -80,6 +80,13 @@ DEFAULT_SUITES="
 # ---------------------------------------------------------------------------
 tags_of() {
   case "$1" in
+    verify_library_paths | verify_clips | verify_clip_render | verify_clip_seek | verify_clip_export | \
+      verify_clip_journey | verify_clip_volume | verify_clip_recovery)
+      echo "backend" ;;
+    verify_clip_webkit)
+      echo "mac" ;;
+    verify_picker_clips_ui | verify_clips_ui | verify_clip_export_ui)
+      echo "ui" ;;
     verify_update_core | verify_c1 | verify_c2 | verify_c3 | verify_b | verify_music | \
       verify_bgm | verify_asr | verify_sub | verify_ratio | verify_build_info | \
       verify_p0_import | verify_p0_av | verify_selection_plan | verify_selection_render)

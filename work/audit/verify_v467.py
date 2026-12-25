@@ -56,10 +56,15 @@ root = os.environ["QCMIX_LIBRARY_DIR"]
 sys.path.insert(0, os.environ["QCMIX_BACKEND"])
 from qcmix import db, library
 db.init_db(); library.migrate(); db.set_schema_version()
-conn = sqlite3.connect(os.path.join(root, "library.db"))
-conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) "
-             "VALUES (1,'clip','素材A',?,'9:16',720,1280,6,'ok')", (os.path.join(root,'mock.mp4'),))
-open(os.path.join(root, 'mock.mp4'), 'wb').close()
+# 用实际可读文件走路径校验和任务预检。空文件和虚构路径不能代表可出片候选。
+import shutil
+from pathlib import Path
+conn = db.connect()
+for tag in "A":
+    sample = Path(os.environ["QCMIX_BACKEND"]).parent / "samples" / f"s{tag}.mp4"
+    target = Path(root) / sample.name
+    shutil.copyfile(sample, target)
+    library.import_file(conn, target, kind="clip", name="素材" + tag)
 conn.execute("INSERT INTO frameworks(id,name) VALUES (1,'验收框架')")
 conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,1,'槽A',0)")
 conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
@@ -123,7 +128,10 @@ with sync_playwright() as p:
     ck("第一步无「开始出片」按钮", head.locator(".task-start").count() == 0)
     # 2) 选 1 条框架 → 预计产出
     row = pg.locator(".config-col .fw-row", has_text="验收框架").first
-    row.click(); pg.wait_for_timeout(250)
+    with pg.expect_response("**/api/tasks/preview") as preview:
+        row.locator(".fw-pick").click()
+    plan = preview.value.json()["data"]
+    ck("出片前检查有 1 条可用且未被阻止", not plan["blocked"] and plan["total"] - plan["skipped"] == 1, plan)
     ck("预计产出 1 条", "1" in pg.locator(".check-plan").inner_text(), pg.locator(".check-plan").inner_text())
     # 3) 下一步打开抽屉；摘要只在卡片
     pg.locator(".task-next").click(); pg.wait_for_timeout(600)

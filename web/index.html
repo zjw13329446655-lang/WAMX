@@ -36,8 +36,10 @@
   <link rel="stylesheet" href="/static/style.css"/>
   <link rel="stylesheet" href="/static/workbench.css"/>
   <link rel="stylesheet" href="/static/library.css"/>
+  <link rel="stylesheet" href="/static/video.css"/>
   <link rel="stylesheet" href="/static/music.css"/>
   <link rel="stylesheet" href="/static/production.css"/>
+  <link rel="stylesheet" href="/static/clip-export.css"/>
   <link rel="stylesheet" href="/static/access.css"/>
 </head>
 <body>
@@ -256,7 +258,7 @@
                    @activated="onLicenseActivated" @close="closeLicenseOverlay" @busy="onLicenseBusy"></license-panel>
   </div>
 
-  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || upd.open || onboard.open || !!detail" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
+  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || upd.open || onboard.open || !!reviewMedia" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
 
     <!-- ==================== 图标轨（主导航） ==================== -->
     <nav class="rail" ref="railEl" aria-label="主导航">
@@ -683,6 +685,12 @@
             <span class="flex1"></span>
             <button v-if="status" type="button" :disabled="pathChecking" @click="checkLibraryPaths(true)">{{pathChecking ? '检查中…' : '重新检查'}}</button>
             <button v-if="status" type="button" :disabled="pathChecking || !stats[status]" @click="openRelink()">重新关联文件夹</button>
+            <label class="lib-origin" title="按素材来源筛选">
+              <select class="select" aria-label="素材来源" v-model="libOrigin" @change="resetAndLoad">
+                <option value="">全部来源</option><option value="manual">手动裁剪</option>
+                <option value="split">自动拆条</option><option value="file">普通导入</option>
+              </select>
+            </label>
             <label class="lib-sort" title="素材排序">
               <svg viewBox="0 0 24 24"><path d="M6 4v16m-4-4 4 4 4-4m1-11h10m-10 5h7m-7 5h4"/></svg>
               <select v-model="libSort" aria-label="素材排序" @change="resetAndLoad">
@@ -738,7 +746,7 @@
                   <template v-if="libView==='list'">
                     <span>{{pathLabel(m) || mediaCategory(m)}}</span>
                     <span>{{m.width && m.height ? m.width + ' × ' + m.height : '—'}}</span>
-                    <span>{{fmtDur(m.duration)}}</span><span>{{fmtSize(m.size_bytes)}}</span>
+                    <span>{{fmtDur(m.duration)}}</span><span>{{m.clip_in != null ? '引用原片' : fmtSize(m.size_bytes)}}</span>
                     <button class="lib-star" :aria-pressed="m.rating===5" :title="m.rating===5 ? '取消五星收藏' : '设为五星收藏'" @click.stop="setRating(m,m.rating===5 ? 0 : 5)" @dblclick.stop>{{m.rating===5 ? '★' : '☆'}}</button>
                   </template>
                   <button v-else class="card-rename" tabindex="-1" title="更多操作" aria-label="更多操作" @click.stop="openLibMenu('selection',$event,m)" @dblclick.stop>
@@ -751,11 +759,12 @@
             </template>
           </div>
           <footer class="lib-footer">
-            <span role="status">{{selectedIds.length ? '已选 ' + selectedIds.length + ' 项 · ' + fmtSize(selectedBytes) : '共 ' + total + ' 项'}}</span>
+            <span role="status">{{selectedIds.length ? '已选 ' + selectedIds.length + ' 项 · ' + (selectedReferences ? '引用 ' + selectedReferences + ' 项' + (selectedBytes ? ' · ' + fmtSize(selectedBytes) : '') : fmtSize(selectedBytes)) : '共 ' + total + ' 项'}}</span>
             <button v-if="selectMode" @click="selectAllVisible()">{{selectedIds.length===items.length && items.length ? '取消全选' : '全选'}}</button>
             <span class="flex1"></span>
             <template v-if="selectedIds.length">
               <button v-if="selectedIds.length===1" @click="reviewSelection"><svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0z"/><circle cx="12" cy="12" r="3"/></svg>快速查看<kbd>空格键</kbd></button>
+              <button v-if="selectedIds.length===1" @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
               <button v-else @click="batchPatch(()=>({rating:5}),'已将 {n} 项设为五星')">☆ 设为五星</button>
               <button v-if="selectMode || selectedIds.length>1" @click="batchAddToSlot()">＋ 加入框架</button>
               <button title="所选素材操作" aria-label="所选素材操作" @click="openLibMenu('selection',$event)">•••</button>
@@ -781,7 +790,10 @@
         </template>
         <template v-else>
           <button @click="reviewSelection">快速查看 <span>空格键</span></button>
+          <button v-if="selectedIds.length===1" @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
           <button @click="selectedIds.length===1 ? startRename(selectedItems()[0]) : openBatchRename()">{{selectedIds.length===1 ? '重命名' : '批量重命名'}}</button>
+          <button v-if="selectedIds.length===1 && (selectedItems()[0]?.clip_in!=null || selectedItems()[0]?.kind==='clip')"
+                  :disabled="selectedItems()[0]?.status!=='ok'" @click="openClipExport(selectedItems()[0])">导出片段为 MP4</button>
           <button @click="openBatchRate">评分</button>
           <button @click="openBatchTag">添加标签</button>
           <button @click="openBatchMove">移动到文件夹</button>
@@ -858,7 +870,7 @@
                             :title="cell.count+' 个候选 · '+cell.usable+' 个可用'"
                             :aria-pressed="fwSlotId===row.slot.id && fwTab===cell.key" @click="fwSelectCell(row.slot.id,cell.key)">
                             <span v-if="cell.usable" class="fw-stack">
-                              <img v-for="c in cell.thumbs" :key="c.id" :src="'/api/thumb/'+c.media_id" alt="" loading="lazy" @error="onImgError"/>
+                              <img v-for="c in cell.thumbs" :key="c.id" :src="candidateThumb(c)" alt="" loading="lazy" @error="onImgError"/>
                             </span>
                             {{cell.usable || (cell.count ? '已失效' : cell.key ? '待补' : '—')}}
                           </button>
@@ -886,11 +898,11 @@
               </div>
               <div v-if="fwNeedsGroup && fwSlot.candidates.length" ref="fwSuggestion" class="fw-suggestion">
                 <template v-if="fwSuggestion">
-                  <img :src="'/api/thumb/'+fwSuggestion.media_id" alt="" @error="onImgError"/>
+                  <img :src="candidateThumb(fwSuggestion)" alt="" @error="onImgError"/>
                   <div>
                     <small>来自未分配 · {{fwSuggestions.length}} 条可选</small>
                     <strong>{{fwSuggestion.media_name}}</strong>
-                    <small>{{fmtDur(candEffDur(fwSuggestion))}} · {{fwSuggestion.ratio}} · {{fwSuggestion.width}} × {{fwSuggestion.height}}</small>
+                    <small>{{videoClock(candEffDur(fwSuggestion))}} · {{fwSuggestion.ratio}} · {{fwSuggestion.width}} × {{fwSuggestion.height}}</small>
                     <div class="row">
                       <button type="button" class="btn btn-sm btn-primary" :disabled="fwAssigning" @click="fwAssignSuggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>移至 {{fwTab}} 组</button>
                       <button v-if="fwSuggestions.length>1" type="button" class="btn btn-sm btn-ghost" @click="fwSuggestionIndex++">换一个</button>
@@ -920,8 +932,8 @@
                          @click="fwCandClick(c)">
                       <div class="cv">
                         <span class="cand-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-                        <img :src="'/api/thumb/'+c.media_id" alt="" @error="onImgError"/>
-                        <span class="cdur" :class="{trimmed: hasTrim(c)}" :title="hasTrim(c) ? '裁剪后 ' + fmtTrimT(candEffDur(c)) + '（原片 ' + fmtDur(c.duration) + '）' : ''">{{fmtDur(candEffDur(c))}}</span>
+                        <img :src="candidateThumb(c)" loading="lazy" alt="" @error="onImgError"/>
+                        <span class="cdur" :class="{trimmed: hasTrim(c)}" :title="hasTrim(c) ? '裁剪后 ' + videoClock(candEffDur(c)) + '（原片 ' + videoClock(c.source_duration ?? c.duration) + '）' : ''">{{videoClock(candEffDur(c))}}</span>
                         <button type="button" class="ctrim" :class="{on: hasTrim(c)}"
                                 :aria-label="'裁剪片段：' + c.media_name"
                                 :title="hasTrim(c) ? candTrimText(c) : '裁剪片段'"
@@ -1377,6 +1389,19 @@
                 <div>{{invalidMusic.map(invalidMusicLabel).join('、')}}</div>
                 <div>可恢复原条数或框架，或<button type="button" class="link-btn" @click="removeInvalidMusic">移除这些配乐</button>。</div>
               </div>
+              <div class="plan-warning clip-music-repair" v-if="clipMusicIssue" role="alert">
+                <b>{{invalidClipMusic.length ? '片段配乐目标已失效' : clipMusicIssue}}</b>
+                <button type="button" v-if="!invalidClipMusic.length" class="link-btn" @click="refreshPlan">重新检查</button>
+                <div v-for="m in invalidClipMusic" :key="m.media_id">
+                  素材 #{{m.media_id}}
+                  <select class="select" :aria-label="'为素材 #'+m.media_id+' 的配乐重新选择片段'"
+                          :disabled="!clipMusicChoices.length" @change="repairClipMusic(m.media_id, Number($event.target.value))">
+                    <option disabled selected>{{clipMusicChoices.length ? '重新选择片段' : '没有可选片段'}}</option>
+                    <option v-for="c in clipMusicChoices" :key="c.media_id" :value="c.media_id">#{{c.media_id}} {{c.media_name}} · {{candTrimText(c)}}</option>
+                  </select>
+                  <button type="button" class="link-btn" @click="repairClipMusic(m.media_id)">移除这项配乐</button>
+                </div>
+              </div>
               <section class="plan-row" v-for="row in taskCheck.rows" :key="row.key">
                 <div class="plan-title">
                   <b>{{taskCheck.rows.length>1 ? (row.item_index+1)+' · ' : ''}}{{row.framework_name}}</b>
@@ -1437,7 +1462,7 @@
                     </div>
                     <div class="plan-filmstrip" role="group" :aria-label="'第 '+row.sample.seq+' 条搭配的素材封面'">
                       <figure class="shot-cell" v-for="seg in row.sample.segments" :key="seg.slot_id" :title="seg.slot_name+' · '+seg.media_name">
-                        <img :key="seg.media_id" :src="'/api/thumb/'+seg.media_id" loading="lazy" :alt="seg.media_name" @error="onImgError"/>
+                        <img :key="seg.media_id" :src="candidateThumb(seg)" loading="lazy" :alt="seg.media_name" @error="onImgError"/>
                         <figcaption><b>{{seg.slot_name}}</b><span>{{seg.media_name}}</span></figcaption>
                       </figure>
                     </div>
@@ -1458,7 +1483,7 @@
                       <b>第 {{sample.seq}} 条<span v-if="row.overflow"> · 第 {{sample.round}} 轮</span></b>
                       <div class="plan-segment" v-for="seg in sample.segments" :key="seg.slot_id">
                         <span>{{seg.slot_name}}</span>
-                        <div>{{seg.media_name}}<small>#{{seg.media_id}} · {{selectionScopes[seg.letter]}} · {{Number(seg.start).toFixed(1)}}–{{Number(seg.end).toFixed(1)}} 秒{{seg.cross_ratio ? ' · 跨比例' : ''}}</small></div>
+                        <div>{{seg.media_name}}<small>#{{seg.media_id}} · {{selectionScopes[seg.letter]}} · {{Number(seg.start).toFixed(2)}}–{{Number(seg.end).toFixed(2)}} 秒{{seg.cross_ratio ? ' · 跨比例' : ''}}</small></div>
                       </div>
                     </div>
                   </div>
@@ -1698,10 +1723,10 @@
                 <div class="pd-field name-field">
                   <span class="pd-label">模板</span>
                   <div class="name-col">
-                    <input v-if="taskNamePreset!=='custom'" class="input pd-input" disabled :value="taskNameTplResolved" aria-label="命名模板"/>
+                    <input v-if="taskNamePreset!=='custom'" class="input pd-input" disabled :value="taskNameTplResolved" aria-label="命名模板" title="变量：{框架} {序号} {比例} {日期} {时间} {条目}"/>
                     <template v-else>
                       <input class="input pd-input" ref="nameTemplate" maxlength="120" v-model="taskNameTpl"
-                             placeholder="{框架}_{序号}_{比例}" title="最多 120 个字符，非法字符会替换为短横线"
+                             placeholder="{框架}_{序号}_{比例}" title="变量：{框架} {序号} {比例} {日期} {时间} {条目}。最多 120 个字符，非法字符会替换为短横线"
                              aria-label="命名模板" @input="refreshNamePreview"/>
                       <div class="pd-ctl name-buttons" role="group" aria-label="命名快捷操作">
                         <button type="button" class="btn btn-sm btn-ghost" @mousedown.prevent @click="insertNameToken('today')" title="插入今天的固定日期，如 2026.12.21">＋ 日期</button>
@@ -1745,8 +1770,8 @@
                           <b>{{group.label}}</b>
                           <label class="name-option" v-for="c in group.candidates" :key="c.id" :class="{unavailable:!c.available || nameUsedIds.has(c.id)}">
                             <span class="check"><input type="checkbox" v-model="namePicker.ids" :value="c.id" :disabled="!c.available || nameUsedIds.has(c.id)"/><span class="box"></span></span>
-                            <img class="fw-cover" :src="'/api/thumb/'+c.media_id" alt="" loading="lazy" @error="onImgError"/>
-                            <span>{{c.media_name}}<small>{{c.ratio}} · {{candTrimText(c)}} · {{fmtTrimT(c.duration)}}</small></span>
+                            <img class="fw-cover" :src="candidateThumb(c)" alt="" loading="lazy" @error="onImgError"/>
+                            <span>{{c.media_name}}<small>{{c.ratio}} · {{candTrimText(c)}} · {{videoClock(candEffDur(c))}}</small></span>
                             <span v-if="!c.available">已失效</span><span v-else-if="nameUsedIds.has(c.id)">已绑定</span>
                           </label>
                         </div>
@@ -2010,7 +2035,7 @@
                       <tbody>
                         <tr v-for="r in musicClipRows" :key="'mc'+r.media_id">
                           <td><b :title="r.name">{{r.name}}</b><div class="sub">{{r.sub}}</div></td>
-                          <td class="mono">{{fmtDur(r.duration)}}</td>
+                          <td class="mono">{{videoClock(r.duration)}}</td>
                           <td>{{r.current}}</td>
                           <td class="right">
                             <button type="button" class="btn btn-sm btn-ghost" :disabled="!taskMusic.track_ids.length" @click="openMusicPick('clip', {media_id: r.media_id})">单独配乐…</button>
@@ -2082,7 +2107,7 @@
                   <div class="pd-ref-wrap" title="遮挡框按百分比作用到本批所有片段">
                     <div class="pd-ref" ref="subRef">
                       <div class="pd-ref-img">
-                        <img v-if="subRef" :src="'/api/thumb/'+subRef.media_id" alt="参考帧" draggable="false" @error="onImgError"/>
+                        <img v-if="subRef" :src="subRef.thumb" alt="参考帧" draggable="false" @error="onImgError"/>
                         <div class="pd-ref-empty" v-else>
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M10 9.5l4.5 2.5-4.5 2.5z"/></svg>
                           <span>{{subRefLoading ? '正在读取候选片段…' : '本任务还没有候选片段'}}</span>
@@ -2186,7 +2211,7 @@
                     </div>
                   </div>
                   <div class="pd-sub-preview">
-                    <img v-if="subRef" :src="'/api/thumb/'+subRef.media_id" alt="字幕样式预览" draggable="false" @error="onImgError"/>
+                    <img v-if="subRef" :src="subRef.thumb" alt="字幕样式预览" draggable="false" @error="onImgError"/>
                     <div class="pd-sub-caption" :class="subCaptionClass">{{subtitleSample}}</div>
                   </div>
                 </div>
@@ -2353,113 +2378,6 @@
     </div>
   </div>
 
-  <!-- ==================== 素材详情弹窗 ==================== -->
-  <div class="modal review" v-if="detail" :inert.prop="license.overlay || upd.open" role="dialog" aria-modal="true" aria-label="快速查看">
-    <div class="modal-box review-box">
-      <header class="review-head">
-        <button class="btn btn-icon" aria-label="返回素材库" title="返回素材库（空格）" @click="closeDetail">
-          <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
-        </button>
-        <span class="detail-title-wrap">
-          <input v-if="detailRename" class="input detail-rename" ref="reviewName" v-model="detailRenameValue" aria-label="重命名" @keydown.enter.prevent.stop="commitDetailRename" @keydown.esc.prevent.stop="detailRename=false" @blur="commitDetailRename"/>
-          <template v-else>
-            <h2 id="detail-title" :title="detail.name">{{detail.name}}</h2>
-            <button type="button" class="detail-rename-btn" title="重命名（仅软件内）" aria-label="重命名" @click="beginDetailRename">
-              <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-            </button>
-            <span>快速查看</span>
-          </template>
-        </span>
-        <button class="btn btn-icon" :title="detail.rating===5 ? '取消五星收藏' : '设为五星收藏'" :aria-pressed="detail.rating===5" @click="setRating(detail,detail.rating===5 ? 0 : 5)">
-          <svg viewBox="0 0 24 24"><path :fill="detail.rating===5 ? 'currentColor' : 'none'" d="m12 3 2.9 5.8 6.4.9-4.7 4.6 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.6 6.4-.9z"/></svg>
-        </button>
-        <button class="btn btn-icon" :aria-pressed="inspector" title="显示或隐藏素材信息" aria-label="素材信息" @click="inspector=!inspector">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
-        </button>
-        <button class="btn btn-icon" aria-label="关闭" title="关闭（Esc）" @click="closeDetail"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      </header>
-      <div class="review-body">
-        <div class="review-stage" tabindex="-1" data-autofocus>
-          <img class="review-ambient" :src="'/api/thumb/'+detail.id" alt="" @error="onImgError"/>
-          <video v-if="detail.status==='ok' && !reviewFailed" :key="detail.abs_path" ref="detailVideo"
-                 :src="'/api/media/'+detail.id+'/file'" :poster="'/api/thumb/'+detail.id" muted controls playsinline
-                 aria-label="素材预览" @error="reviewError"></video>
-          <div v-else role="status" class="review-unavailable">
-            <div>{{detail.status!=='ok' ? pathLabel(detail)+'，无法预览' : '此视频无法播放，请检查文件或编码格式'}}
-              <button class="btn btn-primary btn-sm" :disabled="pathChecking" @click="openRelink(detail.id)">重新关联文件夹</button>
-            </div>
-          </div>
-          <span class="review-index">{{detailIndex+1}} / {{total}}</span>
-          <button class="review-prev" :disabled="detailIndex<=0" @click="moveReview(-1)" title="上一条（←）" aria-label="上一条"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-          <button class="review-next" :disabled="detailIndex+1>=total" @click="moveReview(1)" title="下一条（→）" aria-label="下一条"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-        </div>
-        <aside class="review-inspector" v-if="inspector">
-          <h3>{{detail.kind==='clip' ? '片段' : '成片'}}信息</h3>
-          <div class="review-fields">
-            <b>{{detail.name}}</b>
-            <div class="stars-edit" role="group" :aria-label="'评分 ' + (detail.rating || 0) + ' 星，共 5 星'">
-              <button v-for="n in 5" :key="n" class="star" :class="{on:n<=detail.rating}" :aria-label="'设为 '+n+' 星'" :aria-pressed="n<=detail.rating" @click="setRating(detail,n,$event)">★</button>
-            </div>
-            <div class="review-tags">
-              <button type="button" v-for="t in tags" :key="t.id" :aria-pressed="hasTag(detail,t.id)" @click="toggleTag(detail,t)">{{t.name}}</button>
-              <input :key="detail.id" class="input" placeholder="＋ 新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="addTagAndSet(detail,$event)"/>
-            </div>
-            <dl>
-              <dt>画面</dt><dd>{{detail.width && detail.height ? detail.width+' × '+detail.height : '—'}}</dd>
-              <dt>比例</dt><dd>{{detail.ratio || '—'}}</dd>
-              <dt>时长</dt><dd>{{fmtDur(detail.duration)}}</dd>
-              <template v-if="detail.fps"><dt>帧率</dt><dd>{{detail.fps}} fps</dd></template>
-              <dt>文件大小</dt><dd>{{fmtSize(detail.size_bytes) || '—'}}</dd>
-              <dt>音轨</dt><dd>{{detail.has_audio ? '有' : '无'}}</dd>
-              <template v-if="detail.tc_start!=null"><dt>时间码</dt><dd>{{fmtDur(detail.tc_start)}} – {{fmtDur(detail.tc_end)}}</dd></template>
-              <template v-if="detail.parent_id"><dt>来源</dt><dd>成片 #{{detail.parent_id}}</dd></template>
-            </dl>
-            <label>文件夹<select class="select" :value="detail.folder_id || ''" aria-label="移动到文件夹" @change="updateReviewed(detail,{folder_id:Number($event.target.value)||null})">
-              <option value="">未分组</option>
-              <option v-for="f in folders" :key="f.id" :value="f.id">{{f.name}}</option>
-            </select></label>
-            <div class="review-path" :title="detail.abs_path">{{detail.abs_path}}</div>
-          </div>
-          <div class="review-actions">
-            <span v-if="detail.split_status==='error'" class="note" role="alert">拆条失败，请检查素材文件后重试。</span>
-            <button class="btn btn-primary" :disabled="detail.status!=='ok'" @click="batchAddToSlot(detail)">＋ 加入框架</button>
-            <div>
-              <button v-if="detail.kind==='video' && !detail.parent_id" class="btn btn-ghost btn-sm" :disabled="detail.split_status==='processing' || detail.status!=='ok'" @click="split(detail)">
-                {{ detail.split_status==='processing' ? '拆条中…' : (detail.split_status==='done' ? '重新拆条' : '拆条入库') }}
-              </button>
-              <button class="btn btn-danger btn-sm" @click="remove(detail)">移出资源库</button>
-            </div>
-          </div>
-        </aside>
-      </div>
-      <div class="review-film" ref="film" role="group" aria-label="连续审片">
-        <button v-for="m in filmItems" :key="m.id" :aria-current="detail.id===m.id" :title="m.name" :aria-label="m.name" @click="openDetail(m)">
-          <img :src="'/api/thumb/'+m.id" alt="" @error="onImgError"/>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal" v-if="destination" role="dialog" aria-modal="true" aria-labelledby="dest-title" @click.self="!destination.busy && (destination=null)">
-    <div class="modal-box small">
-      <div class="modal-head"><h2 id="dest-title">{{destination.type==='folder' ? '移动到文件夹' : '加入框架'}} · {{destination.ids.length}} 项</h2></div>
-      <div class="modal-body lib-dest">
-        <label v-if="destination.type==='folder'">文件夹
-          <select class="select" v-model="destination.folder" :disabled="destination.busy"><option :value="null">未分组</option><option v-for="f in folders" :value="f.id" :key="f.id">{{f.name}}</option></select>
-        </label>
-        <template v-else>
-          <label>框架<select class="select" :value="destination.frame" @change="chooseFrame(Number($event.target.value))" :disabled="destination.busy || !destination.frames.length"><option v-for="f in destination.frames" :key="f.id" :value="f.id">{{f.name}}</option></select></label>
-          <label>槽位<select class="select" v-model="destination.slot" :disabled="destination.busy || !destination.slots.length"><option v-for="slot in destination.slots" :key="slot.id" :value="slot.id">{{slot.name}}</option></select></label>
-          <p class="note">{{destination.loading ? '正在读取框架…' : !destination.frames.length ? '请先到框架库创建框架和槽位。' : !destination.slot ? '此框架还没有槽位，请到框架库添加。' : '候选将加入「未分配」，分组后才能参与出片。'}}</p>
-        </template>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" :disabled="destination.busy" @click="destination=null">取消</button>
-        <button class="btn btn-primary" :disabled="destination.busy || (destination.type==='slot' && !destination.slot)" @click="submitDestination">{{destination.type==='folder' ? '移动' : '加入'}}</button>
-      </div>
-    </div>
-  </div>
-
   <!-- ==================== 扫描弹窗 ==================== -->
   <div class="modal" v-if="scanDlg" role="dialog" aria-modal="true" aria-labelledby="scan-title" @click.self="scanJob.running ? null : scanDlg=false">
     <div class="modal-box small">
@@ -2554,10 +2472,10 @@
   </div>
 
   <!-- ==================== 选材弹窗 ==================== -->
-  <div class="modal" v-if="picker.open" role="dialog" aria-modal="true" aria-labelledby="picker-title" @click.self="closePicker">
+  <div class="modal" v-if="picker.open" v-show="!trimDlg.open" role="dialog" aria-modal="true" aria-labelledby="picker-title" @click.self="closePicker">
     <div class="modal-box large">
       <div class="modal-head">
-        <h2 id="picker-title">从资源库添加候选</h2>
+        <h2 id="picker-title">添加候选 · {{fwDetail?.name}} / {{fwSlot?.name}}</h2>
         <button class="btn btn-icon" aria-label="关闭" @click="closePicker">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
@@ -2581,21 +2499,54 @@
         <span class="chip chip-filter" v-clickable :aria-pressed="picker.tag===null" :class="{on: picker.tag===null}" @click="picker.tag=null; pickerLoad()">全部标签</span>
         <span class="chip chip-filter" v-for="t in tags" :key="'pt'+t.id" v-clickable :aria-pressed="picker.tag===t.id" :class="{on: picker.tag===t.id}" @click="picker.tag=t.id; pickerLoad()">{{t.name}}</span>
       </div>
+      <div class="picker-status">
+        <span class="seg" role="group" aria-label="当前槽位添加状态">
+          <button v-for="(label,k) in {all:'全部',fresh:'未添加',added:'已添加'}" :key="k" :class="{on:picker.filter===k}"
+                  :aria-pressed="picker.filter===k" @click="picker.filter=k;pickerLoad()">{{label}} {{picker.counts[k]}}</button>
+        </span>
+        <span class="note" role="status">{{picker.busy ? '正在加载…' : picker.items.length+' / '+picker.total}}</span>
+        <button class="link-btn" v-if="picker.selected.length" @click="picker.tray=!picker.tray">{{picker.tray ? '收起已选' : '查看已选'}} ({{picker.selected.length}})</button>
+      </div>
+      <div v-if="picker.tray" class="picker-tray">
+        <button v-for="id in picker.selected" :key="id" class="chip chip-filter" @click="pickerRemove(id)" :aria-label="'移除本次选择 '+picker.names[id]">{{picker.names[id]}} ×</button>
+      </div>
       <div class="picker-grid" v-if="picker.items.length">
         <div class="pick-item" v-for="m in picker.items" :key="m.id" v-clickable :aria-pressed="picker.selected.includes(m.id)"
-             :class="{sel: picker.selected.includes(m.id), missing: m.status!=='ok'}"
+             :class="{sel:picker.selected.includes(m.id), missing:!m.available, inspecting:picker.focus?.id===m.id}"
+             :aria-label="[m.name,m.added?'已添加 '+m.groups.length+' 份 '+m.groups.map(groupText).join('、'):'未添加',m.ranges.length?'已裁入 '+m.ranges.length+' 段':'',m.available?'':pathLabel(m)||'不可用'].filter(Boolean).join('，')"
              @click="pickerToggle(m)">
-          <div class="p-thumb"><img :src="'/api/thumb/'+m.id" alt="" @error="onImgError"/><span class="p-dur">{{fmtDur(m.duration)}}</span></div>
+          <div class="p-thumb"><img :src="'/api/thumb/'+m.id" loading="lazy" alt="" @error="onImgError"/>
+            <span class="p-added" v-if="m.added">已添加</span>
+            <span class="p-dur">{{fmtDur(m.duration)}}</span>
+          </div>
           <div class="p-main">
             <div class="p-name" :title="m.name">{{m.name}}</div>
-            <div class="p-meta">{{m.width}}×{{m.height}} · {{m.ratio}} · {{m.kind==='clip'?'片段':'成片'}}</div>
+            <div class="p-meta">{{m.ratio}} · {{mediaCategory(m)}}</div>
+            <div class="p-meta" v-if="!m.available">{{pathLabel(m) || (m.split_status==='processing'?'正在拆条':'原片不可用')}}</div>
+            <div class="p-meta" v-else-if="m.added">{{m.groups.length}} 份 · {{groupText(m.groups[0])}}</div>
+            <div class="p-meta" v-else-if="m.ranges.length">已裁入 {{m.ranges.length}} 段</div>
           </div>
           <span class="p-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
         </div>
+        <button v-if="picker.items.length<picker.total && !picker.error" class="link-btn picker-next" :disabled="picker.busy" @click="pickerLoad(true)">加载更多</button>
       </div>
-      <div class="empty" v-else><div class="d">没有符合条件的素材。试试切换比例/类型，或去掉搜索词。</div></div>
+      <div v-else-if="!picker.busy && !picker.error" class="empty"><div class="d">没有符合条件的素材。试试切换比例、类型或去掉搜索词。</div></div>
+      <div v-if="picker.error" class="picker-status" role="alert">{{picker.error}}<button class="link-btn" @click="pickerLoad(!!picker.items.length)">重试</button></div>
+      <div class="picker-inspect" v-if="picker.focus">
+        <div role="status">
+          <b>{{picker.focus.name}}</b>
+          <span v-if="picker.focus.clip_in!=null"> · 引用原片 {{videoClock(picker.focus.clip_in)}}–{{videoClock(picker.focus.clip_out)}}</span>
+          <span v-if="picker.focus.added"> · 已添加 {{picker.focus.groups.length}} 份，{{picker.focus.groups.map(groupText).join('、')}}</span>
+          <div v-for="r in picker.focus.ranges" :key="r.start+'-'+r.end">{{videoClock(r.start)}}–{{videoClock(r.end)}} · {{r.groups.map(groupText).join('、')}}</div>
+        </div>
+        <template v-if="picker.focus.available">
+          <button v-if="picker.focus.added" class="btn btn-sm btn-ghost" @click="pickerToggle(picker.focus,true)">{{picker.selected.includes(picker.focus.id) ? '撤销再加' : '再加一份'}}</button>
+          <button class="btn btn-sm btn-ghost" @click="openAppendTrim(picker.focus)">再裁一段</button>
+        </template>
+        <button v-else-if="picker.focus.split_status!=='processing'" class="btn btn-sm btn-ghost" @click="openRelink(picker.focus.id)">重新关联文件夹</button>
+      </div>
       <div class="modal-foot">
-        <div class="left">已选 <b class="num">{{picker.selected.length}}</b> 条 · 添加后按 <b>a → b → c</b> 自动编组</div>
+        <div class="left">本次已选 <b class="num">{{picker.selected.length}}</b> 条，含主动再加 {{picker.repeats.length}} 条 · 加入「{{fwSlot?.name}}」未分配</div>
         <button class="btn btn-ghost" @click="closePicker">取消</button>
         <button class="btn btn-primary" :disabled="!picker.selected.length || pickerBusy" :aria-busy="pickerBusy" @click="pickerConfirm">
           <span v-if="pickerBusy" class="spinner"></span>{{ pickerBusy ? '添加中…' : '添加为候选' }}
@@ -2640,57 +2591,219 @@
     </div>
   </div>
 
-  <!-- ==================== v4.61 候选裁剪弹窗 ==================== -->
-  <div class="modal" v-if="trimDlg.open" role="dialog" aria-modal="true" aria-labelledby="trim-title" @click.self="closeTrimDlg">
-    <div class="modal-box" style="width:min(var(--modal-w-md),94vw)">
-      <div class="modal-head">
-        <h2 id="trim-title" :title="trimCandName">裁剪片段 · {{trimCandName}}</h2>
-        <button class="btn btn-icon" aria-label="关闭" @click="closeTrimDlg">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  <!-- ==================== 素材详情弹窗 ==================== -->
+  <div class="modal review" v-if="reviewMedia" :inert.prop="license.overlay || upd.open || !!destination || !!relinkDlg || confirmDlg.open || !!clipExport"
+       role="dialog" aria-modal="true" :aria-label="trimDlg.open ? '裁剪片段' : '快速查看'">
+    <div class="modal-box review-box">
+      <header class="review-head" v-if="trimDlg.open">
+        <button class="btn btn-ghost btn-sm" @click="closeTrimDlg" :disabled="trimDlg.busy">{{detail ? '返回快速查看' : picker.open ? '返回选材' : trimDlg.slot ? '返回框架库' : '返回素材库'}}</button>
+        <span class="detail-title-wrap">
+          <h2 id="trim-title" :title="reviewMedia.source_name || reviewMedia.name">裁剪片段 · {{reviewMedia.source_name || reviewMedia.name}}</h2>
+          <span>原片 {{videoClock(trimDur)}}</span>
+        </span>
+        <button class="btn btn-ghost btn-sm" v-if="trimDlg.saved.length && !trimDlg.finished" :disabled="trimDlg.busy" @click="closeTrimDlg">完成裁剪</button>
+        <button class="btn btn-icon" aria-label="关闭" title="关闭（Esc）" @click="closeTrimDlg" :disabled="trimDlg.busy"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <header class="review-head" v-else>
+        <button class="btn btn-icon" aria-label="返回素材库" title="返回素材库（空格）" @click="closeDetail">
+          <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+        </button>
+        <span class="detail-title-wrap">
+          <input v-if="detailRename" class="input detail-rename" ref="reviewName" v-model="detailRenameValue" aria-label="重命名" @keydown.enter.prevent.stop="commitDetailRename" @keydown.esc.prevent.stop="detailRename=false" @blur="commitDetailRename"/>
+          <template v-else>
+            <h2 id="detail-title" :title="detail.name">{{detail.name}}</h2>
+            <button type="button" class="detail-rename-btn" title="重命名（仅软件内）" aria-label="重命名" @click="beginDetailRename">
+              <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            </button>
+            <span>快速查看</span>
+          </template>
+        </span>
+        <button v-if="detail.clip_in!=null || detail.kind==='clip'" class="btn btn-sm btn-ghost" @click="$refs.detailVideo?.pause();openClipExport(detail)" :disabled="detail.status!=='ok'">导出 MP4</button>
+        <button class="btn btn-sm btn-ghost" @click="beginTrim(detail)" :title="trimReason(detail) || '保留播放位置，原地裁剪'">裁剪</button>
+        <button class="btn btn-icon" :title="detail.rating===5 ? '取消五星收藏' : '设为五星收藏'" :aria-pressed="detail.rating===5" @click="setRating(detail,detail.rating===5 ? 0 : 5)">
+          <svg viewBox="0 0 24 24"><path :fill="detail.rating===5 ? 'currentColor' : 'none'" d="m12 3 2.9 5.8 6.4.9-4.7 4.6 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.6 6.4-.9z"/></svg>
+        </button>
+        <button class="btn btn-icon" :aria-pressed="inspector" title="显示或隐藏素材信息" aria-label="素材信息" @click="inspector=!inspector">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        </button>
+        <button class="btn btn-icon" aria-label="关闭" title="关闭（Esc）" @click="closeDetail"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="review-body">
+        <div class="review-screen">
+          <div class="review-stage" tabindex="-1" ref="reviewStage" data-autofocus>
+            <img class="review-ambient" :src="'/api/thumb/'+reviewMedia.id" alt="" @error="onImgError"/>
+            <video-player v-if="reviewMedia.status==='ok' && !reviewFailed" :key="reviewMedia.id" ref="detailVideo"
+                          :url="'/api/media/'+reviewMedia.id+'/file'" :poster="'/api/thumb/'+reviewMedia.id"
+                          :label="trimDlg.open ? '裁剪预览' : '素材预览'" :autoplay="!trimDlg.open" silent
+                          :start="trimDlg.open ? 0 : reviewMedia.clip_in || 0" :end="trimDlg.open ? trimDur : reviewMedia.clip_out ?? undefined"
+                          :initial="trimDlg.initial" @failed="reviewError"></video-player>
+            <div v-else role="status" class="review-unavailable">
+              <div>{{reviewMedia.status!=='ok' ? pathLabel(reviewMedia)+'，无法预览' : '此视频无法播放，请检查文件或编码格式'}}
+                <button class="btn btn-primary btn-sm" :disabled="pathChecking" @click="openRelink(reviewMedia.id)">重新关联文件夹</button>
+              </div>
+            </div>
+            <template v-if="!trimDlg.open">
+              <span class="review-index">{{detailIndex+1}} / {{total}}</span>
+              <button class="review-prev" :disabled="detailIndex<=0" @click="moveReview(-1)" title="上一条（←）" aria-label="上一条"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+              <button class="review-next" :disabled="detailIndex+1>=total" @click="moveReview(1)" title="下一条（→）" aria-label="下一条"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+            </template>
+          </div>
+          <fieldset class="clip-range" v-if="trimDlg.open" :disabled="trimDlg.busy || trimDlg.finished" aria-label="精细裁剪">
+            <div class="clip-summary">
+              <strong>选段 {{trimRange ? videoClock(trimRange.end-trimRange.start) : '—'}}</strong>
+              <span v-if="trimRange">{{videoClock(trimRange.start)}} 至 {{videoClock(trimRange.end)}}</span>
+              <span v-else role="alert">请输入有效范围，至少 0.50 秒，最多两位小数</span>
+              <span class="flex1"></span>
+              <button class="btn btn-sm btn-ghost" @click="trimWhole">恢复整段</button>
+              <button class="btn btn-sm btn-ghost" @click="previewTrim(trimRange)" :disabled="!trimRange || reviewFailed">预览选段</button>
+            </div>
+            <div class="clip-endpoint" v-for="p in [{key:'inVal',name:'入点',hotkey:'I'},{key:'outVal',name:'出点',hotkey:'O'}]" :key="p.key">
+              <span>{{p.name}}</span>
+              <input type="range" class="trim-range" :aria-label="p.name+'滑杆'" :aria-valuetext="videoClock(trimDlg[p.key])"
+                     min="0" :max="(videoCs(trimDur)/100).toFixed(2)" step="0.01" :value="trimDlg[p.key]"
+                     @input="setTrimCs(p.key,videoCs($event.target.value))"/>
+              <div class="clip-step">
+                <template v-for="n in [-1,1]" :key="n">
+                  <input v-if="n===1" class="input" type="text" inputmode="decimal" :aria-label="p.name+'（秒）'"
+                         :value="trimDlg[p.key]" @input="setTrim(p.key,$event.target.value,false)" @change="trimInput(p.key)"
+                         @keydown="trimFieldKey($event,p.key)"/>
+                  <button class="btn btn-ghost btn-sm" :aria-label="p.name+(n===1 ? '增加' : '减少')+'0.01秒'"
+                          @pointerdown="holdTrimStep($event,p.key,n)" @lostpointercapture="stopTrimStep"
+                          @pointerup="stopTrimStep" @pointercancel="stopTrimStep" @click="!$event.detail && stepTrim(p.key,n)">
+                    {{n===1 ? '+' : '−'}}0.01
+                  </button>
+                </template>
+              </div>
+              <button class="btn btn-sm btn-ghost" @click="trimPoint(p.key)" :aria-keyshortcuts="p.hotkey">设为{{p.name}} <kbd>{{p.hotkey}}</kbd></button>
+            </div>
+            <div class="clip-tip">
+              <span>空格 播放 / 暂停　·　↑ ↓ 微调 0.01 秒　·　Shift + ↑ ↓ 调整 0.10 秒</span>
+              <button class="link-btn" @click="setTrimCs('outVal',videoCs(trimDur))">{{trimDlg.toEnd ? '✓ 已取到片尾' : '取到片尾'}}</button>
+            </div>
+          </fieldset>
+        </div>
+        <aside class="clip-inspector" v-if="trimDlg.open">
+          <div class="clip-destination">
+            <h3>本次已保存 <span>{{trimDlg.saved.length}}</span></h3>
+            <p>新片段引用原片。请保留原文件，需独立文件时再导出 MP4。</p>
+          </div>
+          <div class="clip-saved" ref="trimList">
+            <p v-if="!trimDlg.saved.length">{{trimDlg.slot ? '保存后可在这里回看每个片段。' : '保存后可在这里回看，或勾选片段加入框架。'}}</p>
+            <div class="clip-entry" v-for="(s,i) in trimDlg.saved" :key="i">
+              <input type="checkbox" v-if="!trimDlg.slot" v-model="s.checked" :aria-label="'选择第 '+(i+1)+' 段'"/>
+              <button class="clip-replay" :title="s.media.name" @click="previewTrim(s)" :aria-label="'回看第 '+(i+1)+' 段'">
+                <b>{{i+1}}　{{s.media.name}}</b>
+                <small>{{videoClock(s.start)}} – {{videoClock(s.end)}}</small>
+                <small>{{s.status}}</small>
+              </button>
+              <button class="link-btn" :aria-label="'导出第 '+(i+1)+' 段为 MP4'" @click="$refs.detailVideo?.pause();openClipExport(s.media)">导出</button>
+            </div>
+          </div>
+          <div class="clip-actions">
+            <button v-if="!trimDlg.slot && trimDlg.saved.length" class="btn btn-ghost btn-sm" :disabled="!trimSelection.length || trimDlg.busy"
+                    @click="$refs.detailVideo?.pause();batchAddToSlot(trimSelection)">将已选 {{trimSelection.length}} 段加入框架</button>
+            <p v-if="trimDlg.err" class="clip-error" role="alert">
+              {{trimDlg.err}}
+              <button class="link-btn" v-if="/空间|磁盘|写入/.test(trimDlg.err)" @click="openLibrary">查看存储位置</button>
+              <button class="link-btn" v-if="/原片|源文件|关联|路径/.test(trimDlg.err)" @click="openRelink(reviewMedia.id)">重新关联文件夹</button>
+            </p>
+            <p v-else-if="trimDlg.conflict" role="alert">
+              相同片段已在{{trimDlg.conflict.groups}}，当前候选保持不变。可调整范围或
+              <button class="link-btn" @click="saveTrim(trimDlg.conflict.more,true)">{{trimReplacing ? '替换并保留重复份' : '再加一份'}}</button>
+            </p>
+            <p v-else-if="trimDlg.message" role="status">{{trimDlg.message}}</p>
+            <template v-if="!trimDlg.finished">
+              <div v-if="trimDlg.slot" class="clip-group">
+                <b :title="fwDetail?.name+' / '+trimDlg.slot.name">{{fwDetail?.name}} / {{trimDlg.slot.name}}</b>
+                <span v-if="trimReplacing">首段接替当前候选，保留{{groupText(trimDlg.cand.letter)}}和顺序</span>
+                <label v-else>加入当前槽位
+                  <select class="select" v-model="trimDlg.letter" :disabled="trimDlg.busy" @change="trimDlg.conflict=null">
+                    <option v-for="l in ['','a','b','c']" :key="l" :value="l">{{groupText(l)}}</option>
+                  </select>
+                </label>
+              </div>
+              <p v-else>保存至素材库</p>
+              <button class="btn btn-primary" :disabled="!trimRange || trimDlg.busy || reviewFailed || !!trimReason(reviewMedia)"
+                      :aria-busy="trimDlg.busy" @click="saveTrim(false)">{{trimDlg.busy ? '保存中…' : '保存为新片段'}}</button>
+              <button class="btn btn-ghost" :disabled="!trimRange || trimDlg.busy || reviewFailed || !!trimReason(reviewMedia)"
+                      @click="$event.detail<=1 && saveTrim(true)">保存并继续裁剪</button>
+            </template>
+            <template v-else>
+              <button class="btn btn-primary" @click="closeTrimDlg">完成</button>
+              <button class="btn btn-ghost" @click="continueTrim">继续裁剪</button>
+            </template>
+          </div>
+        </aside>
+        <aside class="review-inspector" v-else-if="inspector">
+          <h3>{{detail.kind==='clip' ? '片段' : '成片'}}信息</h3>
+          <div class="review-fields">
+            <b>{{detail.name}}</b>
+            <div class="stars-edit" role="group" :aria-label="'评分 ' + (detail.rating || 0) + ' 星，共 5 星'">
+              <button v-for="n in 5" :key="n" class="star" :class="{on:n<=detail.rating}" :aria-label="'设为 '+n+' 星'" :aria-pressed="n<=detail.rating" @click="setRating(detail,n,$event)">★</button>
+            </div>
+            <div class="review-tags">
+              <button type="button" v-for="t in tags" :key="t.id" :aria-pressed="hasTag(detail,t.id)" @click="toggleTag(detail,t)">{{t.name}}</button>
+              <input :key="detail.id" class="input" placeholder="＋ 新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="addTagAndSet(detail,$event)"/>
+            </div>
+            <dl>
+              <dt>画面</dt><dd>{{detail.width && detail.height ? detail.width+' × '+detail.height : '—'}}</dd>
+              <dt>比例</dt><dd>{{detail.ratio || '—'}}</dd>
+              <dt>时长</dt><dd>{{videoClock(detail.duration)}}</dd>
+              <template v-if="detail.fps"><dt>帧率</dt><dd>{{detail.fps}} fps</dd></template>
+              <template v-if="detail.clip_in!=null">
+                <dt>引用原片</dt><dd>{{detail.source_name}} <button class="link-btn" @click="locateSource(detail)">定位原片</button></dd>
+                <dt>来源</dt><dd>{{videoClock(detail.clip_in)}} 至 {{videoClock(detail.clip_out)}}</dd>
+              </template>
+              <template v-else><dt>文件大小</dt><dd>{{fmtSize(detail.size_bytes) || '—'}}</dd></template>
+              <dt>音轨</dt><dd>{{detail.has_audio ? '有' : '无'}}</dd>
+              <template v-if="detail.tc_start!=null"><dt>时间码</dt><dd>{{videoClock(detail.tc_start)}} – {{videoClock(detail.tc_end)}}</dd></template>
+              <template v-if="detail.parent_id"><dt>来源</dt><dd>成片 #{{detail.parent_id}}</dd></template>
+            </dl>
+            <label>文件夹<select class="select" :value="detail.folder_id || ''" aria-label="移动到文件夹" @change="updateReviewed(detail,{folder_id:Number($event.target.value)||null})">
+              <option value="">未分组</option>
+              <option v-for="f in folders" :key="f.id" :value="f.id">{{f.name}}</option>
+            </select></label>
+            <div class="review-path" :title="detail.abs_path">{{detail.abs_path}}</div>
+          </div>
+          <div class="review-actions">
+            <span v-if="detail.split_status==='error'" class="note" role="alert">拆条失败，请检查素材文件后重试。</span>
+            <button class="btn btn-primary" :disabled="detail.status!=='ok'" @click="batchAddToSlot(detail)">＋ 加入框架</button>
+            <div>
+              <button v-if="detail.kind==='video' && !detail.parent_id && detail.clip_in==null" class="btn btn-ghost btn-sm" :disabled="detail.split_status==='processing' || detail.status!=='ok'" @click="split(detail)">
+                {{ detail.split_status==='processing' ? '拆条中…' : (detail.split_status==='done' ? '重新拆条' : '拆条入库') }}
+              </button>
+              <button class="btn btn-danger btn-sm" @click="remove(detail)">移出资源库</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div v-if="!trimDlg.open" class="review-film" ref="film" role="group" aria-label="连续审片">
+        <button v-for="m in filmItems" :key="m.id" :aria-current="detail.id===m.id" :title="m.name" :aria-label="m.name" @click="openDetail(m)">
+          <img :src="'/api/thumb/'+m.id" alt="" @error="onImgError"/>
         </button>
       </div>
-      <div class="trim-body">
-        <div class="video-area trim-video">
-          <video :src="trimVideoSrc" controls playsinline preload="metadata" ref="trimVideo"
-                 aria-label="候选片段预览" @error="trimVideoError"></video>
-        </div>
-        <div class="trim-controls">
-          <div class="trim-row">
-            <span class="trim-label">入点</span>
-            <input type="range" class="trim-range" min="0" :max="trimDur || 0" step="0.1"
-                   v-model.number="trimDlg.inVal" @input="trimSeek(trimDlg.inVal)" aria-label="入点滑杆"/>
-            <span class="trim-num">
-              <input class="input trim-sec" type="number" min="0" step="0.1" v-model.number="trimDlg.inVal"
-                     @change="trimClamp('in')" aria-label="入点（秒）"/>
-              <span class="pack-unit">秒</span>
-            </span>
-          </div>
-          <div class="trim-row">
-            <span class="trim-label">出点</span>
-            <input type="range" class="trim-range" min="0" :max="trimDur || 0" step="0.1"
-                   v-model.number="trimDlg.outVal" @input="trimSeek(trimDlg.outVal)" aria-label="出点滑杆"/>
-            <span class="trim-num">
-              <input class="input trim-sec" type="number" min="0" step="0.1" v-model.number="trimDlg.outVal"
-                     @change="trimClamp('out')" aria-label="出点（秒）"/>
-              <span class="pack-unit">秒</span>
-            </span>
-          </div>
-          <div class="trim-sum">
-            <span>取 {{ fmtTrimT(trimDlg.inVal) }}–{{ fmtTrimT(trimDlg.outVal) }}</span>
-            <span class="trim-meta">片段 {{ fmtTrimT(trimEff) }} · 原片 {{ fmtTrimT(trimDur) }} · 最短 0.5 秒</span>
-          </div>
-          <p class="trim-err" v-if="trimDlg.err" role="alert">{{trimDlg.err}}
-            <button class="btn btn-ghost btn-sm" :disabled="pathChecking" @click="openRelink(trimDlg.cand.media_id)">重新关联文件夹</button>
-          </p>
-        </div>
+    </div>
+  </div>
+
+  <div class="modal" v-if="destination" role="dialog" aria-modal="true" aria-labelledby="dest-title" @click.self="!destination.busy && (destination=null)">
+    <div class="modal-box small">
+      <div class="modal-head"><h2 id="dest-title">{{destination.type==='folder' ? '移动到文件夹' : '加入框架'}} · {{destination.ids.length}} 项</h2></div>
+      <div class="modal-body lib-dest">
+        <label v-if="destination.type==='folder'">文件夹
+          <select class="select" v-model="destination.folder" :disabled="destination.busy"><option :value="null">未分组</option><option v-for="f in folders" :value="f.id" :key="f.id">{{f.name}}</option></select>
+        </label>
+        <template v-else>
+          <label>框架<select class="select" :value="destination.frame" @change="chooseFrame(Number($event.target.value))" :disabled="destination.busy || !destination.frames.length"><option v-for="f in destination.frames" :key="f.id" :value="f.id">{{f.name}}</option></select></label>
+          <label>槽位<select class="select" v-model="destination.slot" @change="checkDestination" :disabled="destination.busy || !destination.slots.length"><option v-for="slot in destination.slots" :key="slot.id" :value="slot.id">{{slot.name}}</option></select></label>
+          <p class="note" role="status" v-if="destination.check">可新增 {{destination.check.added}} 条，已有 {{destination.check.existing}} 条将跳过<span v-if="destination.check.unavailable">，不可用 {{destination.check.unavailable}} 条</span>。</p>
+          <p v-if="destination.error" role="alert">{{destination.error}} <button class="link-btn" @click="checkDestination">重试</button></p>
+          <p class="note">{{destination.loading ? '正在读取框架…' : !destination.frames.length ? '请先到框架库创建框架和槽位。' : !destination.slot ? '此框架还没有槽位，请到框架库添加。' : '候选将加入「未分配」，分组后才能参与出片。'}}</p>
+        </template>
       </div>
       <div class="modal-foot">
-        <div class="left">裁剪只改这个候选在本框架里的取用范围，引用它的所有任务都生效</div>
-        <button v-if="hasTrim(trimDlg.cand)" type="button" class="btn btn-ghost" :disabled="trimDlg.busy" @click="clearTrimDlg">清除裁剪</button>
-        <button type="button" class="btn btn-ghost" @click="closeTrimDlg">取消</button>
-        <button type="button" class="btn btn-primary" :disabled="!trimValid || trimDlg.busy" :aria-busy="trimDlg.busy" @click="saveTrim">
-          {{ trimDlg.busy ? '保存中…' : '保存' }}
-        </button>
+        <button class="btn btn-ghost" :disabled="destination.busy" @click="destination=null">取消</button>
+        <button v-if="destination.ids.length===1 && destination.check?.existing" class="btn btn-ghost" :disabled="destination.busy" @click="submitDestination(true)">再加一份</button>
+        <button class="btn btn-primary" :disabled="destination.busy || (destination.type==='slot' && !destination.check?.added)" @click="submitDestination">{{destination.type==='folder' ? '移动' : '加入'}}</button>
       </div>
     </div>
   </div>
@@ -2845,27 +2958,29 @@
       </div>
       <div class="preview-body">
         <div class="video-area">
-          <video :src="'/api/results/'+taskPreviewItem.id+'/file'" aria-label="成片预览" controls playsinline
-                 ref="pvVideo" @timeupdate="taskPreviewTime"></video>
+          <video-player :url="'/api/results/'+taskPreviewItem.id+'/file'" label="成片预览" ref="pvVideo"
+                        :segments="taskPreviewSegs" @segment="taskPreviewSegOn=$event"
+                        @failed="showToast('无法播放成片，请检查结果文件','err')"></video-player>
         </div>
         <div class="preview-side">
           <button type="button" class="btn btn-ghost" ref="jyPreviewButton"
                   @click="jyPreview(taskPreviewItem.task_id, [taskPreviewItem.id])">在剪映中编辑</button>
           <div class="dl">
-            <div><label>时长</label><span>{{fmtDur(taskPreviewItem.duration)}}</span></div>
+            <div><label>时长</label><span>{{videoClock(taskPreviewItem.duration)}}</span></div>
             <div><label>比例</label><span>{{taskPreviewItem.ratio}}</span></div>
             <div><label>片段</label><span>{{taskPreviewSegs.length}} 段</span></div>
             <div v-if="taskPreviewSegs[0]?.seq"><label>计划</label><span>条目 {{taskPreviewSegs[0].item_index+1}} · 第 {{taskPreviewSegs[0].seq}} 条 · 第 {{taskPreviewSegs[0].round}} 轮</span></div>
           </div>
+          <small class="note" v-if="taskPreviewSegs.some(s=>s.estimated)">旧记录缺少成片坐标，跳转时间为估算值。</small>
           <div class="seg-strip">
             <div class="seg-item" v-for="(s, i) in taskPreviewSegs" :key="i" v-clickable :aria-pressed="taskPreviewSegOn===i"
                  :class="{on: taskPreviewSegOn===i}" @click="taskPreviewSeek(i)">
               <div class="si-main">
                 <div class="t"><span class="gletter" :class="s.letter" style="width:18px;height:18px;font-size:11px">{{s.letter}}</span> <b>{{s.slot}}</b></div>
-                <div class="m">{{s.name}} · {{fmtDur(s.duration)}}<span v-if="s.trim_in != null"> · 裁剪</span></div>
-                <div v-if="s.segment_key" class="m">#{{s.media_id}} · {{Number(s.start).toFixed(1)}}–{{Number(s.end).toFixed(1)}} 秒{{s.cross_ratio ? ' · 跨比例' : ''}}</div>
+                <div class="m">{{s.name}} · {{videoClock(s.cumEnd-s.cumStart)}}<span v-if="s.trim_in != null"> · 裁剪</span></div>
+                <div v-if="s.start!=null || s.trim_in!=null" class="m source-code">来源 #{{s.source_id ?? s.media_id}} · {{videoClock(s.start ?? s.trim_in)}}–{{videoClock(s.end ?? s.trim_out)}}{{s.cross_ratio ? ' · 跨比例' : ''}}</div>
               </div>
-              <span class="si-tc">{{fmtDur(s.cumStart)}}</span>
+              <span class="si-tc">{{videoClock(s.cumStart)}}</span>
             </div>
           </div>
         </div>
@@ -3097,6 +3212,80 @@
         <button type="button" class="btn btn-ghost" @click="clearMusicTrim">整首使用</button>
         <button type="button" class="btn btn-ghost" @click="closeMusicTrim">取消</button>
         <button type="button" class="btn btn-primary" @click="saveMusicTrim">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 单条片段独立导出 -->
+  <div class="modal clip-export" v-if="clipExport" role="dialog" aria-modal="true" aria-labelledby="export-title"
+       @click.self="closeClipExport">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="export-title">导出片段为 MP4</h2>
+        <button type="button" class="btn btn-icon" aria-label="关闭" @click="closeClipExport"
+                :disabled="clipExport.picking || (clipExportBusy && !clipExport.lost)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="export-summary">
+          <strong :title="clipExport.media.name">{{clipExport.media.name}}</strong>
+          <p class="note">
+            <template v-if="clipExport.media.clip_in != null">
+              来源 {{Number(clipExport.media.clip_in).toFixed(2)}} 至 {{Number(clipExport.media.clip_out).toFixed(2)}} 秒 ·
+            </template>
+            {{Number(clipExport.media.duration).toFixed(2)}} 秒 · H.264 · {{clipExport.media.has_audio ? "保留原声" : "无声"}}
+          </p>
+        </div>
+        <template v-if="clipExport.job?.state === 'done'">
+          <strong role="status">导出完成 · {{clipExportSize(clipExport.job.bytes)}}</strong>
+          <p class="export-path">{{clipExport.job.path}}</p>
+        </template>
+        <template v-else>
+          <div class="export-line">
+            <label for="export-path">本次目录</label>
+            <input class="input" id="export-path" v-model="clipExport.directory" :title="clipExport.directory" :data-autofocus="clipExportBusy ? null : ''"
+                   :disabled="clipExportBusy || clipExport.picking" placeholder="粘贴完整文件夹路径" @input="previewClipExport()"/>
+            <button type="button" class="btn btn-ghost" v-if="canPickExportFolder" @click="pickExportFolder"
+                    :disabled="clipExportBusy || clipExport.picking">选择文件夹</button>
+          </div>
+          <div class="export-line">
+            <label for="export-name">文件名</label>
+            <input class="input" id="export-name" v-model="clipExport.name" maxlength="120"
+                   :disabled="clipExportBusy || clipExport.picking" @input="previewClipExport()"/>
+            <span v-if="!clipExport.name.toLowerCase().endsWith('.mp4')">.mp4</span>
+          </div>
+          <p class="note">只导出已保存的范围。重名时自动编号，任务默认目录保持不变。</p>
+          <p class="note" v-if="clipExport.checking" role="status">正在检查来源和目标目录…</p>
+          <template v-else-if="clipExport.preview">
+            <p class="note">预计 {{clipExportSize(clipExport.preview.estimate)}} · 导出盘可用 {{clipExportSize(clipExport.preview.free)}}</p>
+            <p class="rename-err" v-if="!clipExport.preview.enough" role="alert">空间不足。请另留 {{fmtSize(clipExport.preview.reserve)}} 余量或更换目录。</p>
+            <p class="note export-path"><template v-if="clipExport.preview.renamed">已有同名文件，</template>预计保存到 {{clipExport.preview.path}}</p>
+            <p class="note" v-if="clipExport.preview.in_scan">该目录在扫描范围内，后续重扫可能会将导出文件收录到素材库。</p>
+          </template>
+          <strong role="status" v-if="clipExportState">{{clipExportState}} {{clipExportBusy && clipExport.job ? clipExport.job.percent + '%' : ''}}</strong>
+          <div v-if="clipExportBusy" class="export-meter" role="progressbar" aria-label="导出进度" :aria-valuenow="clipExport.job?.percent || 0">
+            <div :style="{width:(clipExport.job?.percent || 0)+'%'}"></div>
+          </div>
+          <p class="rename-err" role="alert" v-if="clipExport.job?.error">{{clipExport.job.error}}。库中片段已保留。</p>
+        </template>
+        <p class="rename-err" role="alert" v-if="clipExport.job?.warning">{{clipExport.job.warning}}</p>
+        <p class="rename-err" role="alert" v-if="clipExport.error">{{clipExport.error}}</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-autofocus v-if="clipExportBusy"
+                :disabled="!clipExport.job || clipExport.cancelling || clipExport.job.state==='cancelling'" @click="cancelClipExport">取消导出</button>
+        <template v-else-if="clipExport.job?.state==='done'">
+          <button type="button" class="btn btn-ghost" @click="closeClipExport">完成</button>
+          <button type="button" class="btn btn-primary" data-autofocus @click="openClipExportFolder">打开所在文件夹</button>
+        </template>
+        <template v-else>
+          <button type="button" class="btn btn-ghost" :disabled="clipExport.picking" @click="closeClipExport">取消</button>
+          <button type="button" class="btn btn-primary" :disabled="clipExport.picking" @click="previewClipExport(0)"
+                  v-if="clipExport.job || (clipExport.error && !clipExport.preview) || clipExport.preview?.enough === false">重新检查</button>
+          <button type="button" class="btn btn-primary" v-else
+                  :disabled="!clipExport.preview?.enough || clipExport.picking" @click="startClipExport">导出 MP4</button>
+        </template>
       </div>
     </div>
   </div>
@@ -3352,12 +3541,40 @@
   </section>
 </template>
 
+<script type="text/x-template" id="video-player-tpl">
+  <div class="video-player" :class="{expanded}">
+    <video :src="url" :poster="poster" :aria-label="label" ref="video" playsinline preload="metadata"
+           @click="toggle" @error="$emit('failed')" @loadedmetadata="loaded"
+           @play="playingChanged" @pause="playingChanged" @ended="playingChanged"
+           @timeupdate="tick" @seeked="tick" @volumechange="sound"></video>
+    <div class="video-controls" role="group" :aria-label="label+'控制'">
+      <button type="button" @click="toggle" :aria-label="playing ? '暂停' : '播放'" :title="playing ? '暂停' : '播放'">
+        <svg viewBox="0 0 24 24"><path :d="playing ? 'M8 5v14M16 5v14' : 'M6 4l13 8-13 8z'"/></svg>
+      </button>
+      <time class="video-now">{{videoClock(elapsed)}}</time>
+      <input type="range" aria-label="视频进度" :aria-valuetext="videoClock(elapsed)+' / '+videoClock(length)"
+             min="0" :max="length || 0" step="0.01" :value="elapsed" :disabled="!ready"
+             @input="seek(start + Number($event.target.value))"/>
+      <time class="video-total">{{videoClock(length)}}</time>
+      <button type="button" :aria-label="muted ? '取消静音' : '静音'" :title="muted ? '取消静音' : '静音'"
+              @click="$refs.video.muted = !muted">
+        <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path :d="muted || !volume ? 'M16 10l5 5m0-5-5 5' : 'M16 9q3 3 0 6m3-9q6 6 0 12'"/></svg>
+      </button>
+      <input type="range" aria-label="视频音量" min="0" max="1" step="0.01" :value="muted ? 0 : volume" @input="changeVolume($event.target.value)"/>
+      <button type="button" @click="toggleFull" :title="fullscreen || expanded ? '退出全屏' : '全屏'" :aria-label="fullscreen || expanded ? '退出全屏' : '全屏'">
+        <svg viewBox="0 0 24 24"><path :d="fullscreen || expanded ? 'M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5' : 'M4 9V4h5m11 5V4h-5M4 15v5h5m11-5v5h-5'"/></svg>
+      </button>
+    </div>
+  </div>
+</script>
 <script src="/static/vendor/vue.global.prod.js"></script>
 <!-- v0.9.2 Margin 激活码 / 试用期：壳桥 + 纯函数（须在 app.js 之前） -->
 <script src="/static/license.js"></script>
 <script src="/static/update.js"></script>
 <script src="/static/library.js"></script>
+<script src="/static/video.js"></script>
 <script src="/static/jianying.js"></script>
+<script src="/static/clip-export.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/frame.js"></script>
 </body>

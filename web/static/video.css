@@ -1,0 +1,101 @@
+/* 三种视频场景同一控制条。数字采用等宽数位，防止进度刷新时左右跳动。 */
+.review-screen {
+  flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;
+}
+.review-screen .review-stage { min-height:0; }
+.video-player {
+  height:100%; width:100%; display:flex; flex-direction:column; min-height:0;
+  font-variant-numeric:tabular-nums; color:white;
+}
+.video-area > .video-player { height:60vh; }
+.video-player:fullscreen, .video-player.expanded {
+  background:var(--media-bg); width:100%; height:100%; position:fixed; inset:0; z-index:120;
+}
+.video-player > video, .video-area .video-player > video {
+  display:block; object-fit:contain; flex:1; min-height:0; max-height:none; height:0; width:100%; cursor:pointer;
+}
+.video-controls {
+  flex:none; display:flex; height:46px; align-items:center; gap:10px; padding:0 14px;
+  background:rgba(0,0,0,.6); font-size:var(--fs-12);
+}
+.video-controls > button, .review-stage .video-controls > button {
+  position:static; transform:none; display:grid; place-items:center; padding:0; flex:none;
+  width:30px; height:30px; color:inherit; border:0; background:none; border-radius:var(--r-1); cursor:pointer;
+}
+.video-controls > button:hover, .review-stage .video-controls > button:hover { background:rgba(255,255,255,.18); }
+.video-controls > button:focus-visible { outline:2px solid var(--brand-300); }
+.video-controls svg { stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; width:18px; height:18px; }
+.video-controls input { width:58px; min-width:0; cursor:pointer; accent-color:var(--brand-500); height:6px; }
+.video-controls input:first-of-type { flex:1; }
+.video-controls time { white-space:nowrap; }
+.review-stage .review-unavailable button {
+  position:static; transform:none; border-radius:var(--r-2); width:auto; margin:0 10px;
+}
+.review-head > button { flex:none; }
+.review-head > .btn-ghost { background:var(--glass-sheet-bg); border-color:var(--line-1); }
+.review-head > .btn-ghost:hover { background:var(--bg-1); }
+.review-head .detail-title-wrap { overflow:hidden; }
+.review-fields dd { min-width:0; }
+.preview-side .seg-item .source-code { white-space:normal; font-size:var(--fs-11); }
+[data-page="fw"] .cand .cv .cdur { top:6px; left:6px; right:auto; bottom:auto; padding-inline:4px; }
+[data-page="fw"] .cand .cand-check { top:auto; bottom:6px; right:6px; left:auto; }
+[data-page="fw"] .cand .ctrim-note { white-space:normal; text-wrap:balance; font-variant-numeric:tabular-nums; }
+
+/* 裁剪沿用快速查看的标题区和侧栏。动作区固定在可见范围，长清单独立滚动。 */
+.clip-range,.clip-inspector {
+  font-size:var(--fs-13); color:var(--text-1); font-variant-numeric:tabular-nums;
+}
+.clip-range { display:grid; flex:none; gap:10px; padding:14px 20px; border:0; margin:0; min-width:0; }
+.clip-summary,.clip-tip,.clip-step,.clip-group label,.clip-inspector h3 {
+  display:flex; align-items:center; gap:10px;
+}
+.clip-summary span,.clip-tip,.clip-inspector p,.clip-saved small { font-size:var(--fs-12); color:var(--text-2); }
+.clip-endpoint {
+  display:grid; grid-template-columns:auto minmax(55px,1fr) auto auto; align-items:center; gap:14px;
+}
+.clip-endpoint .trim-range { width:100%; min-width:0; accent-color:var(--selection-edge); cursor:pointer; }
+.clip-tip,.clip-group label { justify-content:space-between; }
+.clip-step { gap:4px; }
+.clip-step .btn { padding-inline:8px; touch-action:none; user-select:none; -webkit-user-select:none; }
+.clip-step .input {
+  width:84px; height:30px; font-size:var(--fs-13); text-align:center; padding-inline:4px;
+  font-variant-numeric:tabular-nums;
+}
+.clip-endpoint kbd { font:var(--fs-12) var(--font-ui); color:var(--text-2); }
+.clip-inspector {
+  width:clamp(292px,25vw,350px); flex:none; min-height:0; display:flex; flex-direction:column;
+  border-left:1px solid var(--line-1);
+}
+.clip-inspector h3 { font-size:var(--fs-16); margin:0 0 6px; }
+.clip-inspector h3 span { color:var(--selection-edge); }
+.clip-destination,.clip-actions { padding:16px 18px; flex:none; }
+.clip-destination { border-bottom:1px solid var(--line-1); }
+.clip-inspector p { margin:0; overflow-wrap:anywhere; line-height:1.55; }
+.clip-saved { flex:1; overflow:auto; min-height:0; padding:0 18px; }
+.clip-saved > p { padding-top:14px; }
+.clip-entry {
+  display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line-1);
+  padding:8px 0;
+}
+.clip-entry input { accent-color:var(--selection-edge); }
+.clip-replay {
+  min-width:0; flex:1; text-align:left; background:transparent; border:0; border-radius:var(--r-1);
+  padding:4px 6px; font-size:inherit; line-height:1.6; color:var(--text-1); cursor:pointer;
+}
+.clip-replay:hover { background:var(--accent-bg); }
+.clip-replay b,.clip-group b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.clip-replay small { display:block; font-variant-numeric:tabular-nums; }
+.clip-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; border-top:1px solid var(--line-1); max-height:70%; overflow:auto; }
+.clip-actions .clip-error { color:var(--red); padding-left:8px; border-left:2px solid var(--red-line); }
+.clip-music-repair > div { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.clip-music-repair .select { width:140px; height:30px; font-size:var(--fs-12); }
+.clip-group { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.clip-group > span { font-size:var(--fs-12); color:var(--text-2); }
+.clip-group .select { width:112px; height:32px; font-size:var(--fs-13); }
+@media(max-width:1120px) {
+  .clip-range { padding:10px 14px; }
+  .clip-endpoint { gap:9px; }
+  .clip-summary { gap:7px; }
+  .review-head { gap:6px; }
+  .video-controls { padding:0 8px; gap:6px; }
+}

@@ -46,9 +46,12 @@ db.init_db(); library.migrate(); db.set_schema_version()
 conn = sqlite3.connect(os.path.join(os.environ["QCMIX_LIBRARY_DIR"], "library.db"))
 for i in range(1, 4):
     conn.execute("INSERT INTO frameworks(id,name) VALUES (?,?)", (i, "验收框架 %02d" % i))
-mock = os.path.join(os.environ["QCMIX_LIBRARY_DIR"], "mock.mp4")
-open(mock, "wb").close()
-conn.execute("INSERT INTO media(id,kind,name,abs_path,ratio,width,height,duration,status) VALUES (1,'clip','片段',?,'9:16',720,1280,6,'ok')", (mock,))
+import shutil
+from pathlib import Path
+source = Path(os.environ["QCMIX_BACKEND"]).parent / "samples" / "sA.mp4"
+mock = Path(os.environ["QCMIX_LIBRARY_DIR"]).resolve() / source.name
+shutil.copyfile(source, mock)
+library.import_file(conn, mock, kind="clip", name="片段")
 conn.execute("INSERT INTO slots(id,framework_id,name,position) VALUES (1,3,'主槽',0)")
 conn.execute("INSERT INTO candidates(id,slot_id,media_id,letter,position) VALUES (1,1,1,'a',0)")
 # 同一片段额外提供不同裁剪，两个比例各支持 2 套搭配。
@@ -125,10 +128,12 @@ def open_task_page(pg) -> None:
 
 
 def select_framework(pg) -> None:
-    pg.locator(".config-col .fw-row").first.click()
-    pg.wait_for_timeout(200)
-    pg.locator(".config-col .fw-row .stepper button").nth(1).click()
-    pg.wait_for_timeout(250)
+    row = pg.locator(".config-col .fw-row", has_text="验收框架 03")
+    row.locator(".fw-pick").click()
+    with pg.expect_response("**/api/tasks/preview") as preview:
+        row.locator(".stepper input").fill("2")
+    plan = preview.value.json()["data"]
+    assert not plan["blocked"] and plan["total"] - plan["skipped"] == 2, plan
 
 
 def start_task_via_drawer(pg, captured: dict) -> None:
