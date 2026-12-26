@@ -355,8 +355,11 @@ def exercise(p, lib, base, video_a, video_b):
     expect(cards).to_have_count(8)
     expect(body.locator(f'.card.sel[data-id="{selected}"]')).to_have_count(1)
     close()
-    body.locator(".lib-next").click()
+    # 定位器自动滚动会抢先加载末页，随后再点已经卸载的按钮就会超时。
+    # 前两次已覆盖鼠标点击，这里只触发尚未开始的末页加载，核对实际请求。
+    body.evaluate("el => el.querySelector('.lib-next')?.click()")
     expect(cards).to_have_count(10)
+    assert reads == [(0, 5), (5, 3), (8, 3)], reads
     ids = cards.evaluate_all("cards=>cards.map(c=>Number(c.dataset.id))")
     expected = [r[0] for r in rows("SELECT id FROM media ORDER BY created_at DESC, id DESC")]
     assert ids == expected and len(posts) == before + 1 and not errors, (ids, expected, reads, errors)

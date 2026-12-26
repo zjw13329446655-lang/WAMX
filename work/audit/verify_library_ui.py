@@ -1,6 +1,7 @@
 """工作台 v4.87。独立临时库验证素材选择、连续审片、管理和显示偏好。"""
 import sqlite3
 import shutil
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -154,8 +155,22 @@ def exercise_paths(p, url, root):
     old.mkdir(parents=True)
     shutil.copy2(Path(__file__).resolve().parents[2] / "samples" / "sA.mp4", old / "跟随路径.mp4")
     base = url.split("/?")[0]
+
+    def wait_api(path, ready):
+        # 本机 Playwright 的 wait_for_function 会把 Promise 当真值，只轮询一次。
+        deadline = time.monotonic() + 7
+        while True:
+            response = p.request.get(base + path)
+            assert response.ok, (path, response.status)
+            data = response.json()["data"]
+            if ready(data):
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError((path, data))
+            time.sleep(.05)
+
     assert p.request.post(base + "/api/scan", data={"dir": str(old)}).ok
-    p.wait_for_function("async () => !(await (await fetch('/api/scan/status')).json()).data.running")
+    wait_api("/api/scan/status", lambda data: not data["running"])
     p.reload()
     p.locator("#splash").wait_for(state="hidden", timeout=7000)
     p.locator('[aria-label="搜索素材或标签"]').fill("跟随路径")
@@ -175,8 +190,7 @@ def exercise_paths(p, url, root):
     assert p.request.post(base + "/api/rescan").json()["data"]["added"] == 0
     restarted = new.rename(new.with_name("重开后"))
     p.reload()
-    p.wait_for_function("""async id => (await (await fetch('/api/media/'+id)).json()).data.abs_path
-                        .includes('重开后')""", arg=mid)
+    wait_api("/api/media/" + mid, lambda data: data["abs_path"] == str(restarted / "跟随路径.mp4"))
     assert p.request.get(base + "/api/scan_roots").json()["data"][0]["dir"] == str(restarted)
     print("PASS 同级改名切回窗口、快速查看、重扫和重载仍为同一张卡")
     (root / "搬到这里").mkdir()
