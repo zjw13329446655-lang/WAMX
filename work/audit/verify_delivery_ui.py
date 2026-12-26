@@ -239,6 +239,20 @@ def queue(page, desktop, db, port, running):
     expect(rows.filter(has_text="等待刷新完成")).to_be_visible(timeout=10000)
     expect(button).to_be_focused()
 
+    # 同一条任务的排队、取消用数据库种子模拟。轮询后的回执图标也必须符合终态。
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO tasks(name,config,status) VALUES('轮询中止','[]','pending')")
+        conn.execute("INSERT INTO tasks(name,config,status) VALUES('轮询部分完成','[]','pending')")
+    expect(rows.filter(has_text="轮询中止")).to_contain_text("排队中", timeout=10000)
+    notice = page.locator(".bc-notice")
+    for name, state, text in (("轮询中止", "cancelled", "已取消"), ("轮询部分完成", "partial", "出片部分完成")):
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE tasks SET status=? WHERE name=?", (state, name))
+        expect(notice).to_contain_text(text, timeout=10000)
+        expect(notice).to_have_class(re.compile(r"\binfo\b"))
+        expect(notice.locator("svg circle")).to_have_count(1)
+        expect(button).to_be_focused()
+
     active = rows.filter(has_text="总量未知")
     expect(active).not_to_contain_text(re.compile(r"%|约剩|计划\s*0"))
     expect(active.locator("[aria-valuenow]")).to_have_count(0)
@@ -268,6 +282,10 @@ def queue(page, desktop, db, port, running):
     assert response.value.json()["data"]["status"] == "error"
     expect(pending).to_contain_text("确认期间已结束")
     expect(pending).not_to_contain_text("已取消")
+    expect(notice).to_contain_text("等待刷新完成」出片失败")
+    expect(notice).to_have_class(re.compile(r"\berr\b"))
+    expect(notice.locator("svg circle")).to_have_count(1)
+    print("PASS 20 取消和部分完成使用信息图标，失败使用错误图标，刷新保留焦点")
     button.click()
     page.locator(".r-card").click()
     preview = page.locator("[aria-labelledby='preview-title']")

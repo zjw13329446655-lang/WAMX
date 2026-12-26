@@ -4643,11 +4643,14 @@ const app = createApp({
             this._doneT = setTimeout(() => { this.taskDoneNow = null; }, 1300);
             const plan = justDone.planned || justDone.total || 0;
             this.bcSetReceipt("「" + justDone.name + "」出片" + (justDone.status === "partial" ? "部分完成" : "完成")
-              + " · " + (justDone.result_count || 0) + (plan ? "/" + plan : "") + " 条", "task");
+              + " · " + (justDone.result_count || 0) + (plan ? "/" + plan : "") + " 条", "task",
+              justDone.status === "partial" ? "info" : "ok");
           }
-          const justFailed = d.find(t => (t.status === "error" || t.status === "cancelled") && prev[t.id] && prev[t.id] !== "error" && prev[t.id] !== "cancelled");
-          if (justFailed) {
-            this.bcSetReceipt("「" + justFailed.name + "」出片" + (justFailed.status === "cancelled" ? "已取消" : "失败"), "task");
+          const stopped = { error: "失败", interrupted: "已中断", cancelled: "已取消" };
+          const justStopped = d.find(t => stopped[t.status] && prev[t.id] && prev[t.id] !== t.status);
+          if (justStopped) {
+            this.bcSetReceipt("「" + justStopped.name + "」出片" + stopped[justStopped.status], "task",
+              justStopped.status === "cancelled" ? "info" : "err");
           }
         }
         this._taskStatusMap = {};
@@ -4843,7 +4846,11 @@ const app = createApp({
         const row = this.taskList.find(x => x.id === t.id);
         if (row && reply?.status && ["pending", "running"].includes(row.status)) row.status = reply.status;
         const status = row?.status || reply?.status;
-        this.showToast(status === "cancelling" ? "正在取消…" : status === "cancelled" ? "已取消" : "任务状态已变化，正在刷新");
+        if (status === "error" || status === "interrupted") {
+          this.showToast("「" + t.name + "」出片" + (status === "error" ? "失败" : "已中断"), "err");
+        } else {
+          this.showToast(status === "cancelling" ? "正在取消…" : status === "cancelled" ? "已取消" : "任务状态已变化，正在刷新");
+        }
         await this.taskLoadList(true);
       } catch (e) { this.showToast(this.errText(e), "err"); }
       finally { delete this.taskCancelling[t.id]; }
