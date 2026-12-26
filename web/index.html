@@ -661,21 +661,22 @@
             <kbd v-else>{{modKey}}F</kbd>
           </span>
           <div class="lib-switch" role="group" aria-label="视图">
-            <button class="view-btn" title="网格视图" aria-label="网格视图" :aria-pressed="libView==='grid'" @click="changeView('grid')">
+            <button class="view-btn" :class="{'ui-form-pop': uiFormPop==='grid'}" title="网格视图" aria-label="网格视图" :aria-pressed="libView==='grid'" @click="uiChangeView('grid')">
               <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
             </button>
             <button class="view-btn" title="快速查看（空格）" aria-label="快速查看" :disabled="!items.length" @click="reviewSelection">
               <svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M2 4v16M22 4v16"/></svg>
             </button>
-            <button class="view-btn" title="列表视图" aria-label="列表视图" :aria-pressed="libView==='list'" @click="changeView('list')">
+            <button class="view-btn" :class="{'ui-form-pop': uiFormPop==='list'}" title="列表视图" aria-label="列表视图" :aria-pressed="libView==='list'" @click="uiChangeView('list')">
               <svg viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></svg>
             </button>
           </div>
-          <div class="lib-import">
-            <button type="button" :disabled="importBusy" :title="'导入文件（'+modKey+'I）'" @click="pickImport">
-              <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>导入{{importKind==='clip' ? '片段' : ''}}
+          <div class="lib-import ui-split-btn">
+            <button type="button" :disabled="importBusy" :title="'导入' + (importKind==='clip' ? '片段' : '成片') + '（'+modKey+'I）'" @click="pickImport">
+              <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>导入{{importKind==='clip' ? '片段' : '成片'}}
             </button>
-            <button type="button" title="导入与扫描选项" aria-label="导入与扫描选项" :aria-expanded="libMenu==='import'" @click="openLibMenu('import',$event)">
+            <span class="ui-split-sep" aria-hidden="true"></span>
+            <button type="button" class="ui-split-caret" title="导入与扫描选项" aria-label="导入与扫描选项" :aria-expanded="libMenu==='import'" aria-haspopup="menu" @click="openLibMenu('import',$event)">
               <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
@@ -706,14 +707,57 @@
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>{{selectMode ? '完成' : '多选'}}
             </button>
           </div>
-          <div class="content-body" ref="libBody" @scroll.passive="onLibScroll" @click.self="exitSelectMode">
-            <div class="error-banner" role="alert" v-if="loadError">{{loadError}}<button class="btn btn-sm btn-ghost" @click="loadMedia()">重试</button></div>
-            <div class="loading-grid" aria-busy="true" aria-label="正在加载素材" v-else-if="loading">
-              <div class="sk-card" v-for="n in 10" :key="n"><div class="sk-thumb skeleton"></div><div class="sk-line skeleton"></div></div>
+          <div class="content-body" ref="libBody" @scroll.passive="onLibScroll" @click.self="exitSelectMode"
+               @dragenter="uiOnLibDragEnter" @dragover="uiOnLibDragOver" @dragleave="uiOnLibDragLeave" @drop="uiOnLibDrop">
+            <!-- 非空库外部文件进入时的原地临时投递浮层（平时 0 占位） -->
+            <div class="ui-ingest-overlay" v-if="uiIngest.over && items.length" aria-live="polite">
+              <div class="ui-ingest-overlay-card" :class="{'is-warn': uiIngestTarget.mode==='ambiguous'}">
+                <svg class="ui-dropzone-icon" viewBox="0 0 56 48" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="8" y="8" width="38" height="29" rx="5" transform="rotate(-8 27 23)"/>
+                  <rect x="11" y="13" width="38" height="28" rx="5" fill="var(--bg-1)"/>
+                  <path d="M30 34V20m-6 6 6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <strong>松开即可投递 · {{uiIngestTarget.shortLabel}}</strong>
+                <span>{{uiIngestTarget.label}}（不会自动递归复制系统目录）</span>
+              </div>
             </div>
+            <div class="error-banner" role="alert" v-if="loadError">{{loadError}}<button class="btn btn-sm btn-ghost" @click="loadMedia()">重试</button></div>
+            <template v-else-if="loading">
+              <div class="ui-loading-list" aria-busy="true" aria-label="正在加载素材" v-if="libView==='list'">
+                <div class="ui-sk-row" v-for="n in 8" :key="'skl'+n">
+                  <div class="sk-box skeleton"></div><div class="sk-mini-thumb skeleton"></div>
+                  <div class="sk-cell skeleton" style="width:72%"></div><div class="sk-cell skeleton" style="width:65%"></div>
+                  <div class="sk-cell skeleton" style="width:60%"></div><div class="sk-cell skeleton" style="width:70%"></div>
+                  <div class="sk-cell skeleton" style="width:75%"></div><div class="sk-box skeleton"></div>
+                </div>
+              </div>
+              <div class="loading-grid" aria-busy="true" aria-label="正在加载素材" v-else>
+                <div class="sk-card" v-for="n in 10" :key="n">
+                  <div class="sk-thumb skeleton"></div>
+                  <div class="sk-info"><div class="sk-line skeleton"></div><div class="sk-line-sub skeleton"></div></div>
+                </div>
+              </div>
+            </template>
             <div v-else-if="!items.length" class="empty">
-              <svg viewBox="0 0 48 48" width="48" height="48"><rect x="6" y="10" width="30" height="33" rx="5"/><path d="M14 5h22a6 6 0 0 1 6 6v23M18 20l9 6-9 6z"/></svg>
-              <template v-if="q || !libAllActive">
+              <template v-if="uiLibPermanentDrop">
+                <div class="ui-dropzone" :class="{'is-hover': uiIngest.over}">
+                  <svg class="ui-dropzone-icon" viewBox="0 0 56 48" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <rect x="8" y="8" width="38" height="29" rx="5" transform="rotate(-8 27 23)"/>
+                    <rect x="11" y="13" width="38" height="28" rx="5" fill="var(--bg-1)"/>
+                    <path d="M30 34V20m-6 6 6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="ui-dropzone-target">{{uiIngestTarget.shortLabel}}</span>
+                  <div class="t">{{uiIngestTarget.mode==='folder' ? '拖到这里，导入到文件夹「' + uiIngestTarget.folderName + '」' : uiIngestTarget.mode==='tag' ? '拖到这里，导入并添加标签「' + uiIngestTarget.tagName + '」' : '把视频拖到这里，添加第一条素材'}}</div>
+                  <div class="d">导入会将文件复制到资源库（当前：导入{{importKind==='clip' ? '片段' : '成片'}}）；扫描文件夹会保留文件原位。</div>
+                  <div class="lib-empty-actions">
+                    <button class="btn btn-primary" :disabled="importBusy" @click="pickImport">导入{{importKind==='clip' ? '片段' : '成片'}}</button>
+                    <button class="btn btn-ghost" @click="openScan">扫描文件夹</button>
+                    <button v-if="!libAllActive" type="button" class="btn btn-ghost" @click="clearFilters">查看全部素材</button>
+                  </div>
+                </div>
+              </template>
+              <template v-else>
+                <svg viewBox="0 0 48 48" width="48" height="48"><rect x="6" y="10" width="30" height="33" rx="5"/><path d="M14 5h22a6 6 0 0 1 6 6v23M18 20l9 6-9 6z"/></svg>
                 <div class="ui-nde">
                   <div class="t">没有符合条件的素材</div>
                   <div class="d">试着单独移除一个筛选条件，其余条件会保留。</div>
@@ -730,11 +774,6 @@
                   </div>
                 </div>
               </template>
-              <template v-else>
-                <div class="t">添加第一条素材</div>
-                <div class="d">扫描文件夹会保留文件原位，导入会将文件复制到资源库。</div>
-                <div class="lib-empty-actions"><button class="btn btn-ghost" @click="openScan">扫描文件夹</button><button class="btn btn-ghost" @click="pickImport">导入{{importKind==='clip' ? '片段' : '文件'}}</button></div>
-              </template>
             </div>
             <template v-else>
               <div class="lib-cols" v-if="libView==='list'"><span></span><span>文件名</span><span>分类</span><span>分辨率</span><span>时长</span><span>大小</span><span>收藏</span></div>
@@ -746,14 +785,22 @@
                      @click="onCardClick(m,$event)" @dblclick="reviewCard(m,$event)" @contextmenu.prevent="openLibMenu('selection',$event,m)"
                      @keydown.shift.f10.prevent.stop="openLibMenu('selection',$event,m)">
                   <span class="card-check" aria-hidden="true" @click.stop="toggleMedia(m,$event)" @dblclick.stop><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" stroke-width="2.8"/></svg></span>
-                  <div class="thumb">
-                    <img :src="'/api/thumb/'+m.id" alt="" loading="lazy" draggable="false" @error="onImgError"/>
+                  <div class="thumb" :class="uiThumbClass(m)">
+                    <img :src="'/api/thumb/'+m.id" alt="" loading="lazy" draggable="false" @load="uiOnThumbLoad(m,$event)" @error="uiOnThumbError(m,$event)"/>
                     <span v-if="libView==='grid'" class="dur">{{fmtDur(m.duration)}}</span>
                     <span v-if="m.status!=='ok'" class="miss">{{pathLabel(m)}}</span>
                   </div>
                   <div class="card-info">
                     <div class="name" :title="m.name">
-                      <input v-if="renamingId===m.id" class="rename-inline" v-model="renameValue" @click.stop @dblclick.stop @keydown.enter.prevent.stop="commitRename(m)" @keydown.esc.stop.prevent="cancelRename" @blur="commitRename(m)" aria-label="重命名"/>
+                      <span v-if="renamingId===m.id" class="ui-inline-edit-wrap" @click.stop @dblclick.stop>
+                        <input class="rename-inline" :class="{'is-invalid': !!uiRenameErr}" v-model="renameValue" :disabled="uiRenameBusy"
+                               @compositionstart="uiRenameComposing=true" @compositionend="uiRenameComposing=false"
+                               @input="uiRenameErr=''"
+                               @keydown.enter.prevent.stop="uiCommitCardRename(m,'enter',$event)"
+                               @keydown.esc.stop.prevent="uiCancelCardRename"
+                               @blur="uiCommitCardRename(m,'blur',$event)" aria-label="重命名"/>
+                        <span v-if="uiRenameErr" class="ui-rename-err" role="alert">{{uiRenameErr}}</span>
+                      </span>
                       <template v-else>{{m.name}}</template>
                     </div>
                     <div v-if="libView==='grid'" class="meta">
@@ -774,6 +821,30 @@
               <div v-if="loadingMore" class="lib-end" role="status">正在加载更多素材…</div>
               <button v-else-if="!noMore" class="link-btn lib-next" @click="loadMore">加载更多</button>
             </template>
+            <!-- 素材投递进度、目标确认与逐项错误面板 -->
+            <div class="ui-ingest-panel" v-if="uiIngest.status" role="status" aria-live="polite">
+              <div class="ui-ingest-head">
+                <strong>{{ uiIngest.status==='ambiguous' ? '请选择归类目标' : uiIngest.status==='uploading' ? '正在上传素材…' : uiIngest.status==='processing' ? '上传完成，正在入库归类…' : uiIngest.status==='done' ? '投递完成' : uiIngest.status==='partial' ? '部分文件投递成功' : '投递未完成' }}</strong>
+                <span class="ui-dropzone-target">{{uiIngest.targetLabel}}</span>
+                <span class="flex1"></span>
+                <button v-if="uiIngest.hasDirWarning" type="button" class="btn btn-sm btn-ghost" @click="openScan(); uiCloseIngestPanel()">打开扫描文件夹</button>
+                <button v-if="uiIngestFailedCount && !uiIngest.busy" type="button" class="btn btn-sm btn-ghost" @click="uiRetryIngestFailed">重试失败项（{{uiIngestFailedCount}}）</button>
+                <button v-if="!uiIngest.busy" type="button" class="btn btn-sm btn-ghost" @click="uiCloseIngestPanel">关闭</button>
+              </div>
+              <div class="ui-ingest-bar" v-if="uiIngest.busy"><i :style="{width: uiIngest.percent + '%'}"></i></div>
+              <div class="ui-ingest-choice" v-if="uiIngest.status==='ambiguous' && uiIngest.snapshot">
+                <button type="button" class="btn btn-sm btn-primary" @click="uiResolveAmbiguousIngest('folder')">归入文件夹「{{uiIngest.snapshot.folderName}}」</button>
+                <button type="button" class="btn btn-sm btn-ghost" @click="uiResolveAmbiguousIngest('tag')">添加标签「{{uiIngest.snapshot.tagName}}」</button>
+                <button type="button" class="btn btn-sm btn-ghost" @click="uiResolveAmbiguousIngest('library')">仅复制到资源库</button>
+                <button type="button" class="btn btn-sm btn-ghost" @click="uiResolveAmbiguousIngest('cancel')">取消</button>
+              </div>
+              <div class="ui-ingest-list" v-if="uiIngest.items.length">
+                <div class="ui-ingest-item" v-for="it in uiIngest.items" :key="it.id" :class="'is-' + it.status">
+                  <span class="nm" :title="it.name">{{it.name}}</span>
+                  <span class="st">{{ it.status==='pending' ? '等待中' : it.status==='uploading' ? (uiIngest.status==='processing' ? '入库中…' : '上传中…') : it.reason }}</span>
+                </div>
+              </div>
+            </div>
           </div>
           <footer class="lib-footer">
             <span role="status">{{selectedIds.length ? '已选 ' + selectedIds.length + ' 项 · ' + (selectedReferences ? '引用 ' + selectedReferences + ' 项' + (selectedBytes ? ' · ' + fmtSize(selectedBytes) : '') : fmtSize(selectedBytes)) : '共 ' + total + ' 项'}}</span>
@@ -809,8 +880,8 @@
 
       <div v-if="libMenu" class="lib-popup" ref="libPopup" role="group" :aria-label="libMenu==='import' ? '导入与扫描' : '所选素材操作'" @click="libMenu=''" @keydown="libMenuKey">
         <template v-if="libMenu==='import'">
-          <button :disabled="importBusy" @click="importKind='video';pickImport()">导入成片 <span>复制到库</span></button>
-          <button :disabled="importBusy" @click="importKind='clip';pickImport()">导入片段 <span>复制到库</span></button>
+          <button :class="{'ui-menu-active': importKind==='video'}" :disabled="importBusy" @click="importKind='video';pickImport()">导入成片 <span>复制到库{{importKind==='video' ? ' · 当前' : ''}}</span></button>
+          <button :class="{'ui-menu-active': importKind==='clip'}" :disabled="importBusy" @click="importKind='clip';pickImport()">导入片段 <span>复制到库{{importKind==='clip' ? ' · 当前' : ''}}</span></button>
           <hr/>
           <button @click="openScan">扫描文件夹 <span>文件保持原位</span></button>
           <button @click="rescan" title="收录新增素材并检查失效文件">重扫已添加的文件夹</button>
@@ -2684,7 +2755,15 @@
           <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
         </button>
         <span class="detail-title-wrap">
-          <input v-if="detailRename" class="input detail-rename" ref="reviewName" v-model="detailRenameValue" aria-label="重命名" @keydown.enter.prevent.stop="commitDetailRename" @keydown.esc.prevent.stop="detailRename=false" @blur="commitDetailRename"/>
+          <span v-if="detailRename" class="ui-detail-rename-box">
+            <input class="input detail-rename" :class="{'is-invalid': !!uiDetailRenameErr}" ref="reviewName" v-model="detailRenameValue" :disabled="uiDetailRenameBusy" aria-label="重命名"
+                   @compositionstart="uiRenameComposing=true" @compositionend="uiRenameComposing=false"
+                   @input="uiDetailRenameErr=''"
+                   @keydown.enter.prevent.stop="uiCommitDetailRename('enter',$event)"
+                   @keydown.esc.prevent.stop="uiCancelDetailRename"
+                   @blur="uiCommitDetailRename('blur',$event)"/>
+            <span v-if="uiDetailRenameErr" class="ui-rename-err" role="alert">{{uiDetailRenameErr}}</span>
+          </span>
           <template v-else>
             <h2 id="detail-title" :title="detail.name">{{detail.name}}</h2>
             <button type="button" class="detail-rename-btn" title="重命名（仅软件内）" aria-label="重命名" @click="beginDetailRename">

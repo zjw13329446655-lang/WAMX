@@ -539,3 +539,459 @@ html[data-motion="reduce"] .ui-tilt-bubble {
     transform: translateX(-50%) rotate(0deg) !important;
   }
 }
+
+/* ============================================================
+   G2 · 素材库升级 (07-11)
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   G2 · 07 (02·12) 骨架加载 (skeleton-load)
+   同尺寸网格/列表骨架 + 单卡封面渐显（缓存命中不闪烁、坏图立即止动画）
+   ------------------------------------------------------------ */
+.lib-sheet .loading-grid .sk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.lib-sheet .loading-grid .sk-info {
+  padding: 7px 3px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lib-sheet .loading-grid .sk-line {
+  height: 13px;
+  width: 78%;
+  border-radius: 5px;
+  margin: 0;
+}
+.lib-sheet .loading-grid .sk-line-sub {
+  height: 11px;
+  width: 52%;
+  border-radius: 4px;
+}
+
+/* 列表模式同尺寸骨架 */
+.ui-loading-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+}
+.ui-sk-row {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 0 9px;
+  border-radius: var(--r-1);
+  grid-template-columns: 18px 30px minmax(80px, 2.1fr) minmax(60px, 1fr) minmax(90px, 1fr) minmax(48px, .55fr) minmax(68px, .76fr) 28px;
+}
+.ui-sk-row .sk-box { width: 16px; height: 16px; border-radius: 5px; }
+.ui-sk-row .sk-mini-thumb { width: 28px; height: 48px; border-radius: 5px; }
+.ui-sk-row .sk-cell { height: 12px; border-radius: 5px; }
+@container (max-width: 600px) {
+  .ui-sk-row { grid-template-columns: 18px 28px minmax(0, 1fr) 90px 50px 28px; }
+  .ui-sk-row > :nth-child(4), .ui-sk-row > :nth-child(7) { display: none; }
+}
+
+/* 卡片封面加载态（仅未缓存图片显示微弱扫光，加载完成立即淡入；错误态立即停止动画） */
+.lib-sheet .card .thumb {
+  position: relative;
+  overflow: hidden;
+}
+.lib-sheet .card .thumb.ui-thumb-loading::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text-1) 7%, transparent) 50%, transparent 100%);
+  background-size: 200% 100%;
+  animation: uiSkShimmer 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+.lib-sheet .card .thumb.ui-thumb-loading img {
+  opacity: 0;
+}
+.lib-sheet .card .thumb.ui-thumb-ready img,
+.lib-sheet .card .thumb.ui-thumb-err img {
+  opacity: 1;
+  transition: opacity 180ms ease-out;
+}
+.lib-sheet .card .thumb.ui-thumb-err::after {
+  content: "封面不可用";
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  background: rgba(0, 0, 0, .62);
+  color: #fff;
+  pointer-events: none;
+}
+@keyframes uiSkShimmer {
+  0%   { background-position: 180% 0; }
+  100% { background-position: -180% 0; }
+}
+
+/* ------------------------------------------------------------
+   G2 · 08 (03·28) 队形切换 (formation-switch)
+   仅按钮内部小图形重排，主网格卡片不飞动
+   ------------------------------------------------------------ */
+.lib-switch {
+  position: relative;
+}
+.lib-switch .view-btn svg {
+  transition: transform 200ms cubic-bezier(.22, 1.2, .36, 1);
+}
+.lib-switch .view-btn svg rect,
+.lib-switch .view-btn svg path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(.22, 1.25, .36, 1), opacity 160ms ease;
+}
+.lib-switch .view-btn.ui-form-pop svg rect:nth-child(1) { animation: uiFormCell 240ms cubic-bezier(.22, 1.25, .36, 1) 0ms 1; }
+.lib-switch .view-btn.ui-form-pop svg rect:nth-child(2) { animation: uiFormCell 240ms cubic-bezier(.22, 1.25, .36, 1) 30ms 1; }
+.lib-switch .view-btn.ui-form-pop svg rect:nth-child(3) { animation: uiFormCell 240ms cubic-bezier(.22, 1.25, .36, 1) 60ms 1; }
+.lib-switch .view-btn.ui-form-pop svg rect:nth-child(4) { animation: uiFormCell 240ms cubic-bezier(.22, 1.25, .36, 1) 90ms 1; }
+.lib-switch .view-btn.ui-form-pop svg path {
+  animation: uiFormLine 240ms cubic-bezier(.22, 1.25, .36, 1) 1;
+}
+@keyframes uiFormCell {
+  0%   { transform: scale(.74); opacity: .55; }
+  60%  { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes uiFormLine {
+  0%   { transform: scaleX(.72); opacity: .55; }
+  65%  { transform: scaleX(1.05); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+
+/* ------------------------------------------------------------
+   G2 · 09 (04·09) 拆分按钮 (split-button)
+   主按钮明示导入种类，分隔线 + 右侧箭头旋转展开菜单
+   ------------------------------------------------------------ */
+.lib-import.ui-split-btn {
+  gap: 0;
+  padding: 0 3px;
+}
+.lib-import.ui-split-btn .ui-split-sep {
+  width: 1px;
+  height: 16px;
+  flex: none;
+  background: color-mix(in srgb, var(--on-black) 24%, transparent);
+  margin: 0 1px;
+}
+.lib-import.ui-split-btn .ui-split-caret svg {
+  transition: transform 180ms cubic-bezier(.22, 1.15, .36, 1);
+}
+.lib-import.ui-split-btn .ui-split-caret[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.lib-popup button.ui-menu-active {
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+  font-weight: 600;
+}
+.lib-popup button.ui-menu-active span {
+  color: var(--selection-edge);
+}
+
+/* ------------------------------------------------------------
+   G2 · 10 (04·18) 就地编辑 (inline-edit)
+   原位重命名 + 错误就地保留与清晰焦点环
+   ------------------------------------------------------------ */
+.ui-inline-edit-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+.rename-inline {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--selection-edge);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  box-shadow: 0 0 0 2px var(--selection-fill);
+}
+.rename-inline:focus-visible,
+.detail-rename:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.rename-inline.is-invalid,
+.detail-rename.is-invalid {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 18%, transparent);
+}
+.ui-rename-err {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--red);
+  font-weight: 500;
+  white-space: normal;
+}
+.review-head .ui-detail-rename-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.review-head .ui-detail-rename-box .ui-rename-err {
+  background: var(--bg-1);
+  border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------
+   G2 · 11 (08·24) 素材投递 (ingest)
+   1) 空库 / 单一空文件夹 / 单一空标签：常驻投递区（明示归类目标）
+   2) 已有内容：平时 0 占位，仅外部视频进入内容区时临时浮层覆盖
+   3) 进度/逐项错误面板 + 歧义目标确认条
+   ------------------------------------------------------------ */
+.lib-sheet > .content-body {
+  position: relative;
+}
+.ui-dropzone {
+  width: min(560px, 100%);
+  padding: 28px 24px;
+  border-radius: var(--r-4, 18px);
+  border: 1.5px dashed var(--line-2);
+  background: color-mix(in srgb, var(--accent-bg) 52%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  transition: border-color 180ms ease, background 180ms ease, transform 180ms ease;
+}
+.ui-dropzone.is-hover {
+  border-color: var(--selection-edge);
+  background: var(--selection-fill);
+  transform: scale(1.008);
+}
+.lib-sheet .ui-dropzone-icon {
+  width: 52px;
+  height: 46px;
+  color: var(--text-2);
+  transition: transform 200ms cubic-bezier(.22, 1.2, .36, 1), color 180ms ease;
+}
+.lib-sheet .ui-dropzone.is-hover .ui-dropzone-icon {
+  color: var(--selection-edge);
+  transform: translateY(-3px);
+}
+.ui-dropzone-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--selection-edge);
+  background: var(--selection-fill);
+  border: 1px solid color-mix(in srgb, var(--selection-edge) 32%, transparent);
+}
+.ui-dropzone .t {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  color: var(--text-1);
+  margin-top: 2px;
+}
+.ui-dropzone .d {
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  max-width: 420px;
+}
+
+/* 非空库临时浮层：平时不存在 DOM 中，0 占位；仅外部 Files 进入内容区时原地覆盖 */
+.ui-ingest-overlay {
+  position: sticky;
+  top: 8px;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.ui-ingest-overlay-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  min-height: 220px;
+  height: calc(100cqh - 24px);
+  max-height: 520px;
+  border-radius: var(--r-4, 16px);
+  border: 2px dashed var(--selection-edge);
+  background: color-mix(in srgb, var(--bg-1) 86%, var(--selection-edge) 14%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-1);
+  box-shadow: var(--sh-float-block);
+  animation: uiIngestIn 160ms ease-out 1 both;
+}
+.lib-sheet .ui-ingest-overlay-card .ui-dropzone-icon {
+  color: var(--selection-edge);
+}
+.ui-ingest-overlay-card.is-warn {
+  border-color: var(--text-2);
+  background: color-mix(in srgb, var(--bg-1) 92%, transparent);
+}
+.ui-ingest-overlay-card strong {
+  font-size: var(--fs-16);
+  font-weight: 650;
+  color: var(--selection-edge);
+}
+.ui-ingest-overlay-card.is-warn strong {
+  color: var(--text-1);
+}
+.ui-ingest-overlay-card span {
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+@keyframes uiIngestIn {
+  from { opacity: 0; transform: scale(.985); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* 投递进度与逐项失败面板（仅投递后显示，可关闭/重试失败项） */
+.ui-ingest-panel {
+  position: sticky;
+  bottom: 8px;
+  z-index: 30;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-3, 14px);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  box-shadow: var(--sh-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ui-ingest-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-13);
+}
+.ui-ingest-head strong {
+  font-weight: 600;
+  color: var(--text-1);
+}
+.ui-ingest-bar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent-bg);
+  overflow: hidden;
+}
+.ui-ingest-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--aurora-grad-h, var(--selection-control));
+  border-radius: var(--r-pill);
+  transition: width 180ms ease;
+}
+.ui-ingest-list {
+  max-height: 132px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-12);
+}
+.ui-ingest-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: var(--r-1);
+  background: var(--accent-bg);
+}
+.ui-ingest-item .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+.ui-ingest-item .st {
+  flex: none;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+.ui-ingest-item.is-ok .st { color: var(--selection-edge); font-weight: 600; }
+.ui-ingest-item.is-err .st { color: var(--red); font-weight: 500; }
+
+/* 歧义目标选择条（文件夹与标签同时激活时，防静默双写） */
+.ui-ingest-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+html[data-transparency="solid"] .ui-ingest-overlay-card {
+  background: var(--bg-1);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-ingest-overlay-card {
+    background: var(--bg-1);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+html[data-motion="reduce"] .lib-sheet .card .thumb.ui-thumb-loading::before,
+html[data-motion="reduce"] .lib-switch .view-btn svg,
+html[data-motion="reduce"] .lib-switch .view-btn svg *,
+html[data-motion="reduce"] .lib-import.ui-split-btn .ui-split-caret svg,
+html[data-motion="reduce"] .ui-dropzone,
+html[data-motion="reduce"] .ui-dropzone-icon,
+html[data-motion="reduce"] .ui-ingest-overlay-card {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lib-sheet .card .thumb.ui-thumb-loading::before,
+  .lib-switch .view-btn svg,
+  .lib-switch .view-btn svg *,
+  .lib-import.ui-split-btn .ui-split-caret svg,
+  .ui-dropzone,
+  .ui-dropzone-icon,
+  .ui-ingest-overlay-card {
+    animation: none !important;
+    transition: none !important;
+  }
+}
