@@ -1288,9 +1288,26 @@
               </button>
             </div>
             <time>{{fmtDur(musicPlayerPos)}}</time>
-            <input type="range" class="music-seek" min="0" :max="musicCurrent.duration" step=".01" :value="musicPlayerPos"
-                   :aria-valuetext="fmtDur(musicPlayerPos) + ' / ' + fmtDur(musicCurrent.duration)" aria-label="试听进度"
-                   :style="{'--played': musicProgressPct() + '%'}" @input="seekLibTrack($event.target.value)"/>
+            <div class="ui-scrub-wave" :class="{'has-wave': uiHasMusicWave, 'is-drag': uiWaveDrag}"
+                 @pointermove="uiOnWaveMove" @pointerleave="uiOnWaveLeave">
+              <div class="ui-wave-visual" v-if="uiHasMusicWave" aria-hidden="true">
+                <svg class="ui-wave-bg" viewBox="0 0 192 32" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                  <path :d="uiMusicWavePath"/>
+                </svg>
+                <svg class="ui-wave-fg" viewBox="0 0 192 32" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+                     :style="{clipPath: 'inset(0 ' + Math.max(0, 100 - musicProgressPct()) + '% 0 0)'}">
+                  <path :d="uiMusicWavePath"/>
+                </svg>
+                <span class="ui-wave-head" :style="{left: musicProgressPct() + '%'}"></span>
+                <span class="ui-wave-hover-line" v-if="uiWaveHover.show" :style="{left: uiWaveHover.pct + '%'}"></span>
+              </div>
+              <input type="range" class="music-seek" min="0" :max="musicCurrent.duration" step=".01" :value="musicPlayerPos"
+                     :aria-valuetext="fmtDur(musicPlayerPos) + ' / ' + fmtDur(musicCurrent.duration)" aria-label="试听进度"
+                     :style="{'--played': musicProgressPct() + '%'}"
+                     @pointerdown="uiWaveDrag=true" @pointerup="uiWaveDrag=false" @pointercancel="uiWaveDrag=false"
+                     @input="seekLibTrack($event.target.value)"/>
+              <span class="ui-wave-tip" v-if="uiWaveHover.show" :style="{left: uiWaveHover.pct + '%'}" aria-hidden="true">{{fmtDur(uiWaveHover.sec)}}</span>
+            </div>
             <time>{{fmtDur(musicCurrent.duration)}}</time>
             <button type="button" class="btn btn-sm music-use" :class="{on:isTaskTrack(musicCurrent)}"
                     :disabled="isTaskTrack(musicCurrent)" title="设为当前任务的全局配乐" @click="setTaskTrack(musicCurrent)">
@@ -1365,7 +1382,15 @@
             </div>
             <div class="config-col" v-else>
               <div class="panel framework-panel">
-                <div class="panel-head prod-header"><span class="panel-title">选择框架</span><small v-if="taskFws.length">已选 {{musicSingleItems.length}} / {{taskFws.length}}</small><span class="flex1"></span><small v-if="taskFws.length">每种尺寸的条数</small></div>
+                <div class="panel-head prod-header">
+                  <span class="panel-title">选择框架</span>
+                  <small v-if="taskFws.length">已选 {{musicSingleItems.length}} / {{taskFws.length}}</small>
+                  <span class="ui-step-live-pill" v-if="uiStepPreviewTotal" :class="{'is-cap': uiStepDrag && uiStepDrag.capHit}" role="status">
+                    {{ uiStepDrag && uiStepDrag.capHit ? '已达整单 100 条上限 · 松手结束' : ('松手确认 · 预计 ' + uiStepPreviewTotal.base + ' × ' + uiStepPreviewTotal.sizes + ' = ' + uiStepPreviewTotal.total + ' 条（Esc 撤回）') }}
+                  </span>
+                  <span class="flex1"></span>
+                  <small v-if="taskFws.length">每种尺寸的条数</small>
+                </div>
                 <div class="panel-body">
                   <div class="fw-list-wrap" :class="{scrollable: taskFws.length > 2}">
                   <div class="fw-list-scroll">
@@ -1379,12 +1404,16 @@
                         <span class="fw-meta">{{f.slot_count}} 个槽位 · {{f.cand_count}} 个候选</span>
                       </span>
                     </label>
-                    <span class="stepper" role="group" :aria-label="f.name+'，每种尺寸的条数'" @keydown.stop>
-                      <button type="button" @click="taskStep(f, -1)" :disabled="!f.count" aria-label="减少 1 条">
+                    <span class="stepper ui-drag-stepper" role="group" :aria-label="f.name+'，每种尺寸的条数'" @keydown.stop>
+                      <button type="button" @click="taskStep(f, -1)" :disabled="!f.count || uiStepIsPulling(f)" aria-label="减少 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
                       </button>
-                      <input type="number" min="0" max="100" aria-label="出片条数" v-model.number="f.count" @input="taskClamp(f)"/>
-                      <button type="button" @click="taskStep(f, 1)" aria-label="增加 1 条">
+                      <input type="number" min="0" max="100" aria-label="出片条数" title="点击直接输入，或按住左右拖动加速调节（Esc 撤回）"
+                             :value="uiStepValue(f)" :data-pull="uiStepIsPulling(f) ? '1' : null" :style="uiStepInputStyle(f)"
+                             @input="uiStepInput(f, $event)"
+                             @pointerdown="uiStepDown(f, $event)" @pointermove="uiStepMove(f, $event)"
+                             @pointerup="uiStepUp(f, $event)" @pointercancel="uiStepCancel(f, $event)" @lostpointercapture="uiStepCancel(f, $event)"/>
+                      <button type="button" @click="taskStep(f, 1)" :disabled="f.count >= 100 || uiStepIsPulling(f)" aria-label="增加 1 条">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                       </button>
                     </span>
@@ -3231,15 +3260,23 @@
         </button>
       </div>
       <div class="modal-body">
-        <div class="music-drop-zone" :class="{over: musicUpload.dragOver, busy: musicUpload.busy}"
+        <div class="music-drop-zone ui-music-dz" :class="{over: musicUpload.dragOver, busy: musicUpload.busy}"
              role="button" tabindex="0" aria-label="拖拽音频到这里，或点击选择文件"
              @click="!musicUpload.busy && pickMusicFiles()"
              @keydown.enter.prevent="!musicUpload.busy && pickMusicFiles()"
              @keydown.space.prevent="!musicUpload.busy && pickMusicFiles()"
-             @dragover.prevent="onMusicDragOver" @dragleave="onMusicDragLeave" @drop.prevent="onMusicDrop">
+             @dragover="uiOnMusicDragOver" @dragleave="onMusicDragLeave" @drop="uiOnMusicDrop">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-          <b>把音乐拖到这里</b>
-          <span>或点击选择文件 · 支持 MP3 / WAV / M4A / AAC / FLAC · 单个不超过 50MB</span>
+          <b>{{musicUpload.dragOver ? '松开加入导入队列' : '把音乐拖到这里'}}</b>
+          <span>支持 MP3 / WAV / M4A / AAC / FLAC · 单文件 ≤ 50MB · 仅导入音乐库</span>
+        </div>
+        <div class="ui-music-dz-stats" v-if="uiMusicUploadStats.total">
+          <span class="ui-music-dz-pill">共 {{uiMusicUploadStats.total}} 个文件</span>
+          <span class="ui-music-dz-pill" v-if="uiMusicUploadStats.ready">待导入 {{uiMusicUploadStats.ready}}</span>
+          <span class="ui-music-dz-pill is-ok" v-if="uiMusicUploadStats.ok">已导入 {{uiMusicUploadStats.ok}}</span>
+          <span class="ui-music-dz-pill is-err" v-if="uiMusicUploadStats.err">未通过 {{uiMusicUploadStats.err}}</span>
+          <span class="flex1"></span>
+          <button v-if="uiMusicUploadStats.ok && !musicUpload.busy" type="button" class="link-btn" @click="uiClearDoneMusicFiles">清除已完成</button>
         </div>
         <input type="file" class="music-file-input" ref="musicFileInput" accept=".mp3,.wav,.m4a,.aac,.flac,audio/*" multiple @change="onMusicFilePick"/>
         <div class="music-upload-list" v-if="musicUpload.files.length" aria-live="polite">

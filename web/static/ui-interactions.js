@@ -46,6 +46,11 @@ const uiInteractions = {
       uiTrimPeek: { show: false, left: 0, sec: 0, rate: "", img: "", hoverLinePct: 0, dragging: false },
       uiTrimStatus: "",
       uiVpPeek: { show: false, left: 0, sec: 0, img: "" },
+      /* G5 · 18 (01·23) 音乐底部波形悬停与拖拽态 */
+      uiWaveHover: { show: false, pct: 0, sec: 0 },
+      uiWaveDrag: false,
+      /* G5 · 19 (07·35) 任务框架计数器横拉加速暂存态（拖动时不触发预检风暴） */
+      uiStepDrag: null,  /* { fwId, pid, startX, startCount, startChecked, dx, dragging, previewCount, capHit, scaleX, lastTick } */
     };
   },
 
@@ -266,6 +271,61 @@ const uiInteractions = {
       if (s <= 0.51) return "1/2× 精调";
       return "1× 原速";
     },
+
+    /* G5 · 17 音乐导入队列状态统计 */
+    uiMusicUploadStats() {
+      const files = (this.musicUpload && this.musicUpload.files) || [];
+      let ready = 0, ok = 0, err = 0;
+      for (const f of files) {
+        if (f.state === "ok") ok++;
+        else if (f.state === "err") err++;
+        else ready++;
+      }
+      return { total: files.length, ready, ok, err };
+    },
+
+    /* G5 · 18 音乐底部试听条波形路径（优先消费 musicPreviews.path，次之兼容数组型 waveform，缺失返回空串自然回退滑杆） */
+    uiMusicWavePath() {
+      const cur = this.musicCurrent;
+      if (!cur) return "";
+      const pv = this.musicPreviews && this.musicPreviews[cur.id];
+      if (pv && typeof pv.path === "string" && pv.path.trim()) return pv.path;
+      const arr = Array.isArray(cur.waveform) && cur.waveform.length ? cur.waveform : null;
+      if (!arr) return "";
+      const n = Math.min(48, arr.length);
+      const step = 192 / Math.max(1, n);
+      const parts = [];
+      for (let i = 0; i < n; i++) {
+        const idx = Math.floor((i * arr.length) / n);
+        const val = Math.max(4, Math.min(100, Number(arr[idx]) || 0));
+        const h = Math.max(3, (val / 100) * 26);
+        const x = (i * step + step * 0.5).toFixed(1);
+        const y1 = (16 - h / 2).toFixed(1);
+        const y2 = (16 + h / 2).toFixed(1);
+        parts.push("M" + x + " " + y1 + "V" + y2);
+      }
+      return parts.join(" ");
+    },
+
+    uiHasMusicWave() {
+      return !!this.uiMusicWavePath;
+    },
+
+    /* G5 · 19 任务计数器拖动中的预计整单条数（不修改真实 f.count，避免预检风暴） */
+    uiStepPreviewTotal() {
+      const d = this.uiStepDrag;
+      if (!d || !d.dragging) return null;
+      const sizes = (this.taskRatios || []).length;
+      let base = 0;
+      for (const fw of (this.taskFws || [])) {
+        if (fw.id === d.fwId) {
+          if (d.previewCount > 0) base += d.previewCount;
+        } else if (fw.checked) {
+          base += Math.max(0, Math.floor(Number(fw.count) || 0));
+        }
+      }
+      return { base, sizes, total: base * sizes };
+    },
   },
 
   watch: {
@@ -302,6 +362,13 @@ const uiInteractions = {
         this.uiHideVpPeek();
       }
     },
+    libTrackId() {
+      this.uiWaveHover.show = false;
+      this.uiWaveDrag = false;
+    },
+    taskTab(v) {
+      if (v !== "create" && this.uiStepDrag) this.uiStepFinish(true);
+    },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
     detailRename() { this.uiDetailRenameErr = ""; this.uiRenameComposing = false; this.uiDetailRenameBusy = false; },
@@ -329,6 +396,7 @@ const uiInteractions = {
       this.uiCancelTrimDrag(true);
       this.uiHideTrimPeek();
       this.uiHideVpPeek();
+      this.uiStepFinish(true);
     };
     const preventNavigation = ev => {
       if (Array.from(ev.dataTransfer?.types || []).includes("Files")) ev.preventDefault();
@@ -340,13 +408,20 @@ const uiInteractions = {
       window.removeEventListener("dragover", preventNavigation, true);
     });
     const onGlobalDragReset = () => this.uiClearIngestHover();
-    /* 捕获阶段拦截 Esc：精裁手柄拖动中只撤回本次拖动，绝不关闭裁剪弹窗 */
+    /* 捕获阶段拦截 Esc：精裁手柄拖动中或计数器横拉中只撤回本次拖动，绝不关闭弹窗 */
     const onCaptureEsc = (ev) => {
       if (ev.key === "Escape" && this.uiTrimDrag) {
         ev.preventDefault();
         ev.stopPropagation();
         ev.stopImmediatePropagation();
         this.uiCancelTrimDrag(true);
+        return;
+      }
+      if (ev.key === "Escape" && this.uiStepDrag) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        this.uiStepFinish(true);
       }
     };
     const onGlobalKeyEsc = (ev) => {
@@ -377,6 +452,7 @@ const uiInteractions = {
       window.removeEventListener("keydown", onGlobalKeyEsc);
       window.removeEventListener("resize", onWinResize);
       clearTimeout(this._uiFormTimer);
+      clearInterval(this._uiStepTimer);
       cancelAnimationFrame(this._uiFwTabRaf);
     });
     this._uiIngestDepth = 0;
@@ -1563,6 +1639,187 @@ const uiInteractions = {
       this.uiReleaseScrub("vp");
       this.uiVpPeek.show = false;
       this.uiVpPeek.img = "";
+    },
+
+    /* ----------------------------------------------------------
+       G5 · 17 (05·20) 音乐拖放上传隔离处理
+       ---------------------------------------------------------- */
+    uiOnMusicDragOver(ev) {
+      if (this.musicUpload && this.musicUpload.busy) return;
+      const dt = ev && ev.dataTransfer;
+      if (dt && dt.types && !Array.from(dt.types).includes("Files")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (dt) dt.dropEffect = "copy";
+      this.onMusicDragOver(ev);
+    },
+
+    uiOnMusicDrop(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof this.onMusicDrop === "function") this.onMusicDrop(ev);
+    },
+
+    uiClearDoneMusicFiles() {
+      if (!this.musicUpload || this.musicUpload.busy) return;
+      this.musicUpload.files = (this.musicUpload.files || []).filter(r => r.state !== "ok");
+    },
+
+    /* ----------------------------------------------------------
+       G5 · 18 (01·23) 音乐底部试听波形悬停与拖动定位
+       ---------------------------------------------------------- */
+    uiOnWaveMove(ev) {
+      if (!this.musicCurrent || !(this.musicCurrent.duration > 0) || ev.pointerType === "touch") return;
+      const box = ev.currentTarget;
+      const r = box.getBoundingClientRect();
+      if (!r.width) return;
+      const pct = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      this.uiWaveHover.show = true;
+      this.uiWaveHover.pct = Math.max(4, Math.min(96, pct * 100));
+      this.uiWaveHover.sec = pct * this.musicCurrent.duration;
+    },
+
+    uiOnWaveLeave() {
+      if (!this.uiWaveDrag) this.uiWaveHover.show = false;
+    },
+
+    /* ----------------------------------------------------------
+       G5 · 19 (07·35) 任务框架计数器横拉加速
+       区分点击直接编辑 vs 按住未聚焦数字横拉加速；拖动中不发预检，松手单次提交
+       ---------------------------------------------------------- */
+    uiStepValue(f) {
+      const d = this.uiStepDrag;
+      if (d && d.fwId === f.id && d.dragging) return d.previewCount;
+      return f.count;
+    },
+
+    uiStepIsPulling(f) {
+      return !!(this.uiStepDrag && this.uiStepDrag.fwId === f.id && this.uiStepDrag.dragging);
+    },
+
+    uiStepInputStyle(f) {
+      const d = this.uiStepDrag;
+      if (!d || d.fwId !== f.id || !d.dragging || this.uiReducedMotion()) return null;
+      return { transform: "scaleX(" + d.scaleX.toFixed(3) + ")" };
+    },
+
+    uiStepInput(f, ev) {
+      const raw = ev && ev.target ? ev.target.value : "";
+      if (raw === "") { f.count = 0; this.taskClamp(f); return; }
+      f.count = Math.min(100, Math.max(0, Math.floor(Number(raw) || 0)));
+      this.taskClamp(f);
+    },
+
+    uiStepDown(f, ev) {
+      if (ev.button !== 0 || !ev.isPrimary || this.uiStepDrag) return;
+      const inp = ev.currentTarget;
+      if (document.activeElement === inp) return; /* 正在编辑时保留原生光标选择 */
+      ev.preventDefault();
+      if (inp.setPointerCapture) {
+        try { inp.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      this.uiStepDrag = {
+        fwId: f.id,
+        fwRef: f,
+        inputEl: inp,
+        pid: ev.pointerId,
+        startX: ev.clientX,
+        startCount: Math.max(0, Math.floor(Number(f.count) || 0)),
+        startChecked: !!f.checked,
+        dx: 0,
+        dragging: false,
+        previewCount: Math.max(0, Math.floor(Number(f.count) || 0)),
+        capHit: false,
+        scaleX: 1,
+        lastTick: 0,
+      };
+    },
+
+    uiStepTick() {
+      const d = this.uiStepDrag;
+      if (!d || !d.dx) return;
+      const sign = Math.sign(d.dx);
+      const next = d.previewCount + sign;
+      if (next < 0 || next > 100) {
+        d.capHit = next > 100;
+        return;
+      }
+      const sizes = Math.max(1, (this.taskRatios || []).length);
+      let other = 0;
+      for (const fw of (this.taskFws || [])) {
+        if (fw.id !== d.fwId && fw.checked) other += Math.max(0, Math.floor(Number(fw.count) || 0));
+      }
+      if (sign > 0 && sizes * (other + next) > 100) {
+        d.capHit = true;
+        return;
+      }
+      d.capHit = false;
+      d.previewCount = next;
+    },
+
+    uiStepMove(f, ev) {
+      const d = this.uiStepDrag;
+      if (!d || d.fwId !== f.id || ev.pointerId !== d.pid) return;
+      const dx = ev.clientX - d.startX;
+      if (Math.abs(dx) < 10) {
+        d.dx = 0;
+        d.scaleX = 1;
+        return;
+      }
+      const restart = !d.dragging || Math.sign(dx) !== Math.sign(d.dx);
+      d.dragging = true;
+      d.dx = dx;
+      d.scaleX = this.uiReducedMotion() ? 1 : (1 + Math.min(Math.abs(dx) / 420, 0.14));
+      if (restart) {
+        clearInterval(this._uiStepTimer);
+        this.uiStepTick();
+        d.lastTick = Date.now();
+        this._uiStepTimer = setInterval(() => {
+          const cur = this.uiStepDrag;
+          if (!cur || !cur.dx) return;
+          const interval = Math.max(78, 410 - 2.9 * Math.abs(cur.dx));
+          if (Date.now() - cur.lastTick >= interval) {
+            this.uiStepTick();
+            cur.lastTick = Date.now();
+          }
+        }, 30);
+      }
+    },
+
+    uiStepUp(f, ev) {
+      if (!this.uiStepDrag || this.uiStepDrag.fwId !== f.id || ev.pointerId !== this.uiStepDrag.pid) return;
+      this.uiStepFinish(false);
+    },
+
+    uiStepCancel(f, ev) {
+      if (!this.uiStepDrag || this.uiStepDrag.fwId !== f.id) return;
+      if (ev && ev.pointerId != null && ev.pointerId !== this.uiStepDrag.pid) return;
+      this.uiStepFinish(true);
+    },
+
+    uiStepFinish(undo) {
+      const d = this.uiStepDrag;
+      if (!d) return;
+      this.uiStepDrag = null;
+      clearInterval(this._uiStepTimer);
+      if (d.inputEl && d.inputEl.hasPointerCapture && d.inputEl.hasPointerCapture(d.pid)) {
+        try { d.inputEl.releasePointerCapture(d.pid); } catch (e) {}
+      }
+      if (undo) return; /* 未改 f.count，直接撤回零请求 */
+      if (!d.dragging) {
+        /* 点击未拖动：进入直接键盘编辑模式 */
+        if (d.inputEl) {
+          d.inputEl.focus({ preventScroll: true });
+          if (d.inputEl.select) d.inputEl.select();
+        }
+        return;
+      }
+      /* 拖动结束：单次提交最终值，避免预检风暴 */
+      const f = d.fwRef;
+      if (f && d.previewCount !== d.startCount) {
+        f.count = d.previewCount;
+        this.taskClamp(f);
+      }
     },
   },
 };
