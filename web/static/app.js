@@ -144,7 +144,7 @@ const app = createApp({
       resSelMode: false, resSelected: [], resBusy: false,
       resRenameDlg: { open: false, prefix: "", find: "", replace: "", preview: "", busy: false, err: "" },
       _resRenameT: null,
-      taskList: [], taskSel: null, taskTab: "create", taskResults: [],
+      taskListRequest: 0, taskCancelling: {}, taskList: [], taskSel: null, taskTab: "create", taskResults: [],
       taskRequestedFw: null, taskResultsRequest: 0, taskResultsBusy: false,
       taskLogItem: null,
       taskStatusFilter: "all",
@@ -4622,8 +4622,10 @@ const app = createApp({
       } finally { this.taskStarting = false; }
     },
     async taskLoadList(silent = false) {
+      const request = ++this.taskListRequest;
       try {
         const d = await this.api("/api/tasks?limit=30");
+        if (request !== this.taskListRequest) return;
         this.taskError = "";
         const prev = this._taskStatusMap;
         this.taskList = d;
@@ -4659,6 +4661,7 @@ const app = createApp({
           this.taskSelect((this.taskTab === "q" ? this.taskFilteredList[0] : d[0]) || null);
         }
       } catch (e) {
+        if (request !== this.taskListRequest) return;
         /* P2-1：列表加载失败不能再静默成空态——错误横幅 + 重试替代队列空态 */
         this.taskError = this.errText(e, "无法加载任务，请重试。");
         if (!silent) this.showToast(this.taskError, "err");
@@ -4827,19 +4830,23 @@ const app = createApp({
       this.taskTab = "q";
     },
     async taskCancel(t) {
+      if (this.taskCancelling[t.id] || !["running", "pending"].includes(t.status)) return;
       const ok = await this.askConfirm({
         type: "warn", title: "取消任务",
         msg: "取消任务「<b>" + this.esc(t.name) + "</b>」？已完成的部分会保留。",
         okText: "确认取消",
       });
-      if (!ok) return;
+      if (!ok || this.taskCancelling[t.id]) return;
+      this.taskCancelling[t.id] = true;
       try {
-        await this.api("/api/tasks/" + t.id + "/cancel", { method: "POST" });
+        const reply = await this.api("/api/tasks/" + t.id + "/cancel", { method: "POST" });
         const row = this.taskList.find(x => x.id === t.id);
-        if (row) row.status = row.status === "running" ? "cancelling" : "cancelled";
-        this.showToast(row && row.status === "cancelling" ? "正在取消…" : "已取消", "ok");
+        if (row && reply?.status && ["pending", "running"].includes(row.status)) row.status = reply.status;
+        const status = row?.status || reply?.status;
+        this.showToast(status === "cancelling" ? "正在取消…" : status === "cancelled" ? "已取消" : "任务状态已变化，正在刷新");
         await this.taskLoadList(true);
       } catch (e) { this.showToast(this.errText(e), "err"); }
+      finally { delete this.taskCancelling[t.id]; }
     },
     async taskOpenFolder(t) {
       try { await this.api("/api/tasks/" + t.id + "/results/open", { method: "POST" }); }

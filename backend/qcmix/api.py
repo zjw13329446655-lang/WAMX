@@ -1887,7 +1887,9 @@ def task_cancel(tid: int):
             # 正在渲染：先置中间态，渲染循环检测后收尾（不被收尾的 done 覆盖）
             conn.execute("UPDATE tasks SET status='cancelling' WHERE id = ?", (tid,))
             conn.commit()
-        return ok()
+        # 以拿到写锁时的状态为准。确认框停留期间任务可能已经开始或完成。
+        status = {"pending": "cancelled", "running": "cancelling"}.get(t["status"], t["status"])
+        return ok({"status": status})
 
 
 @app.get("/api/tasks/{tid}/results")

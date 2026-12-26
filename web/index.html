@@ -1698,7 +1698,7 @@
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
                     </button>
                     <button v-if="t.status==='cancelling'" class="btn btn-sm btn-ghost" disabled aria-busy="true">正在取消…</button>
-                    <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" @click.stop="taskCancel(t)">取消</button>
+                    <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" :disabled="!!taskCancelling[t.id]" @click.stop="taskCancel(t)">取消</button>
                     <button v-else-if="t.status!=='interrupted'" class="btn btn-sm btn-ghost" @click.stop="taskOpenFolder(t)">打开文件夹</button>
                     <button v-if="!['pending','running','cancelling'].includes(t.status)" class="btn btn-sm btn-ghost task-rerun" :disabled="taskStarting" @click.stop="taskRerun(t)">重跑</button>
                   </div>
