@@ -470,7 +470,9 @@
             </button>
           </div>
           <div class="side-item" v-for="f in fwList" :key="'fw'+f.id" v-clickable
-               :class="{selected: fwCurrentId===f.id}" :aria-pressed="fwCurrentId===f.id" @click="fwSelect(f.id)">
+               :class="{selected: fwCurrentId===f.id}" :aria-pressed="fwCurrentId===f.id"
+               :title="f.name + ' · 双击或 F2 重命名'" aria-keyshortcuts="F2"
+               @click="fwSelect(f.id)" @dblclick="fwRename(f)" @keydown.f2.prevent="fwRename(f)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
             <span>{{f.name}}</span><em class="n">{{f.slot_count}}</em>
           </div>
@@ -835,6 +837,8 @@
           <template v-else-if="fwDetail">
             <div class="prod-header">
               <strong :title="fwDetail.name">{{fwDetail.name}}</strong>
+              <button type="button" class="btn btn-sm btn-ghost" aria-label="重命名框架"
+                      :disabled="fwRenaming || fwDetail.id!==fwCurrentId" @click="fwRename(fwDetail)">重命名</button>
               <small>{{fwDetail.slots.length}} 个槽位 · {{fwCandCount}} 个候选</small>
               <span class="flex1"></span>
               <button v-if="fwSlot" type="button" class="btn btn-sm btn-ghost" :aria-expanded="fwMatrixOpen" @click="fwMatrixOpen=!fwMatrixOpen">

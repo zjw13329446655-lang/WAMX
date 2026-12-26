@@ -79,7 +79,7 @@ const app = createApp({
       confirmDlg: { open: false, type: "danger", title: "", msg: "", okText: "", option: null, checked: false },
       confirmResolve: null,
       // 框架库（M2b）
-      fwList: [], fwCurrentId: null, fwDetail: null, fwSlotId: null,
+      fwList: [], fwCurrentId: null, fwDetail: null, fwSlotId: null, fwRenaming: false,
       fwMatrixOpen: true, fwSuggestionIndex: 0, fwCheckTarget: null, fwAssigning: false,
       fwCandSel: [], fwTab: "", fwTabQuiet: false, fwDragOverId: null, fwDragSlotId: null,
       picker: { open: false, items: [], selected: [], q: "", ratio: "", kind: "clip", tag: null },
@@ -788,7 +788,7 @@ const app = createApp({
           { label: "删除选中", keys: ["Delete"] },
         ] },
         { title: "框架库", rows: [
-          { label: "重命名槽位", keys: ["F2"] },
+          { label: "重命名聚焦的框架或槽位", keys: ["F2"] },
           { label: "槽位排序", keys: ["Alt", "↑/↓"] },
           { label: "文件夹 / 标签菜单", keys: ["Shift+F10"] },
         ] },
@@ -3715,6 +3715,8 @@ const app = createApp({
       this.$nextTick(() => this.fwScrollSlot());
     },
     async fwSelect(id) {
+      // 双击当前框架重命名时保留正在编辑的槽位、分组及候选勾选。
+      if (id === this.fwCurrentId && this.fwDetail?.id === id) return;
       if (id != null) this.fwCurrentId = id;
       this.fwSlotId = null;
       this.fwCandSel = [];
@@ -3731,6 +3733,33 @@ const app = createApp({
         await this.fwRefreshDetail();
         this.showToast("框架已创建", "ok");
       } catch (e) { this.showToast("无法创建框架：" + this.errText(e), "err"); }
+    },
+    async fwRename(frame) {
+      if (!frame || this.fwRenaming || this.nameDlg.open) return;
+      const { id, name: original } = frame;
+      const name = await this.askName({ title: "重命名框架", label: "框架名称", value: original, okText: "保存" });
+      if (!name || name === original) return;
+      this.fwRenaming = true;
+      try {
+        const path = "/api/frameworks/" + id;
+        // 0.9.12 的 PATCH 同时写入备注。取最新值，避免清空备注或覆盖别处的改名。
+        const current = await this.api(path);
+        const changed = current.name !== original;
+        const saved = changed ? current : await this.api(path, {
+          method: "PATCH", body: { name, note: current.note ?? "" },
+        });
+        // 只同步这个 ID 的名称；详情整页重载会清空候选选择。
+        for (const row of [this.fwDetail, this.fwList.find(f => f.id === id),
+                           this.taskFws.find(f => f.id === id), this._fwDetails?.[id]]) {
+          if (row?.id === id) row.name = saved.name;
+        }
+        if (changed) this.showToast("框架名称已变更，已显示最新名称，请重新编辑。", "info");
+        else this.showToast("框架已重命名", "ok");
+      } catch (e) {
+        this.showToast("无法重命名框架：" + this.errText(e), "err");
+      } finally {
+        this.fwRenaming = false;
+      }
     },
     async fwDelete() {
       const ok = await this.askConfirm({
