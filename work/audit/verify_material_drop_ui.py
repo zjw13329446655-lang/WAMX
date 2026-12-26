@@ -320,6 +320,47 @@ def exercise(p, lib, base, video_a, video_b):
     wait("v.total===8 && v.items.length>=5")
     assert not errors, errors
     print("PASS D09 翻页后底部卡片保持选中，总数与数据库一致，无页面异常")
+    close()
+
+    # 最近排序下，头部新增两项会把旧第 2、3 项挤到新第 4、5 项。
+    # 暂扣投递后实际刷新回包，再触发翻页。不得以旧 offset=3 越过刷新。
+    p.evaluate(f"async () => {{const v={VM}; v.pageSize=3; await v.loadMedia(); }}")
+    expect(cards).to_have_count(3)
+    cards.last.click()
+    selected = cards.last.get_attribute("data-id")
+    reads, pending_refresh = [], []
+
+    def delay_refresh(route):
+        params = parse_qs(urlsplit(route.request.url).query)
+        reads.append((int(params["offset"][0]), int(params["limit"][0])))
+        if len(reads) == 1:
+            pending_refresh.append(route)
+        else:
+            route.continue_()
+
+    p.route(MEDIA, delay_refresh)
+    before = len(posts)
+    with p.expect_request(MEDIA):
+        drag("drop", files="ab")
+    wait("v.uiIngest.busy && v.uiIngest.status==='done'")
+    route, = pending_refresh
+    response = route.fetch()
+    assert response.ok and response.json()["data"]["total"] == 10
+    body.locator(".lib-next").click()
+    expect(cards).to_have_count(3)
+    route.fulfill(response=response)
+    status("done")
+    wait("!v.loadingMore")
+    assert reads == [(0, 5), (5, 3)], reads
+    expect(cards).to_have_count(8)
+    expect(body.locator(f'.card.sel[data-id="{selected}"]')).to_have_count(1)
+    close()
+    body.locator(".lib-next").click()
+    expect(cards).to_have_count(10)
+    ids = cards.evaluate_all("cards=>cards.map(c=>Number(c.dataset.id))")
+    expected = [r[0] for r in rows("SELECT id FROM media ORDER BY created_at DESC, id DESC")]
+    assert ids == expected and len(posts) == before + 1 and not errors, (ids, expected, reads, errors)
+    print("PASS D09 慢刷新期间翻页等待新偏移，所选卡片保留，十项顺序与数据库一致，无重复与遗漏", reads)
 
 
 def main():
