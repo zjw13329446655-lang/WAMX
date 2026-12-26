@@ -1669,8 +1669,8 @@
               </div>
 
               <div v-show="taskTab==='q'" class="queue-list">
-                <div class="task-row" v-for="t in taskFilteredList" :key="t.id" v-clickable
-                     :class="{fail: t.status==='error' || t.status==='cancelled' || t.status==='interrupted', on: taskSel && taskSel.id===t.id, 'done-now': taskDoneNow===t.id}" :aria-pressed="!!(taskSel && taskSel.id===t.id)" @click="taskSelect(t)">
+                <div class="task-row ui-live-task" v-for="t in taskFilteredList" :key="t.id" v-clickable
+                     :class="['is-' + t.status, {fail: t.status==='error' || t.status==='cancelled' || t.status==='interrupted', on: taskSel && taskSel.id===t.id, 'done-now': taskDoneNow===t.id}]" :aria-pressed="!!(taskSel && taskSel.id===t.id)" @click="taskSelect(t)">
                   <img v-if="taskCover(t)" class="task-cover" :src="taskCover(t)" loading="lazy" alt="" @error="onImgError"/>
                   <span v-else class="t-status" :class="'is-' + t.status">
                     <svg v-if="t.status==='done' || t.status==='partial'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
@@ -1697,17 +1697,17 @@
                     <button type="button" class="btn btn-icon t-log" title="查看日志" :aria-label="'查看日志：' + t.name" @click.stop="openTaskLog(t)">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
                     </button>
-                    <button v-if="t.status==='cancelling'" class="btn btn-sm btn-ghost" disabled aria-busy="true">正在取消…</button>
-                    <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" :disabled="!!taskCancelling[t.id]" @click.stop="taskCancel(t)">取消</button>
+                    <button v-if="t.status==='cancelling' || taskCancelling[t.id]" class="btn btn-sm btn-ghost" disabled aria-busy="true">正在取消…</button>
+                    <button v-else-if="t.status==='pending' || t.status==='running'" class="btn btn-sm btn-ghost" @click.stop="uiTaskCancelSafe(t)">取消</button>
                     <button v-else-if="t.status!=='interrupted'" class="btn btn-sm btn-ghost" @click.stop="taskOpenFolder(t)">打开文件夹</button>
                     <button v-if="!['pending','running','cancelling'].includes(t.status)" class="btn btn-sm btn-ghost task-rerun" :disabled="taskStarting" @click.stop="taskRerun(t)">重跑</button>
                   </div>
                   <div class="t-foot">
                     <div class="t-progress">
-                      <div class="progress" :class="(t.status==='error' || t.status==='cancelled' || t.status==='interrupted') ? 'fail' : (t.status==='partial' ? 'partial' : (t.status==='cancelling' ? 'cancelling' : t.status))">
-                        <div class="fill" :style="{width: (t.progress*100)+'%'}"></div>
+                      <div class="progress" :class="[((t.status==='error' || t.status==='cancelled' || t.status==='interrupted') ? 'fail' : (t.status==='partial' ? 'partial' : (t.status==='cancelling' ? 'cancelling' : t.status))), {'is-indeterminate': ['pending','running','cancelling'].includes(t.status) && !uiTaskHasKnownTotal(t)}]">
+                        <div class="fill" :style="{width: ((['pending','running','cancelling'].includes(t.status) && !uiTaskHasKnownTotal(t)) ? 36 : (t.progress*100))+'%'}"></div>
                       </div>
-                      <span class="txt">{{Math.round(t.progress*100)}}%</span>
+                      <span class="txt" :class="{'is-stage': !uiTaskHasKnownTotal(t)}">{{uiTaskHasKnownTotal(t) ? Math.round(t.progress*100)+'%' : uiTaskStageText(t)}}</span>
                     </div>
                     <div class="t-regroup" v-if="['done','partial'].includes(t.status) && taskCanRegroup(t)" role="group" :aria-label="'换组再出：' + t.name">
                       <span class="rg-label" aria-hidden="true">换组再出</span>
@@ -3204,6 +3204,29 @@
           <video-player :url="'/api/results/'+taskPreviewItem.id+'/file'" label="成片预览" ref="pvVideo"
                         :segments="taskPreviewSegs" @segment="taskPreviewSegOn=$event"
                         @failed="showToast('无法播放成片，请检查结果文件','err')"></video-player>
+          <div class="ui-chapter-wrap" v-if="uiChapterItems.length">
+            <div class="ui-chapter-meta">
+              <span><strong>成片章节</strong> · {{taskPreviewSegs.length}} 段</span>
+              <span class="ui-chapter-est" v-if="taskPreviewSegs.some(s=>s.estimated)">旧记录估算坐标</span>
+              <span>{{videoClock(taskPreviewItem.duration)}}</span>
+            </div>
+            <div class="ui-chapter-bar" ref="uiChapterBar" role="group" aria-label="成片章节进度条" @mouseleave="uiChapterLeave">
+              <button type="button" class="ui-chapter-seg" v-for="ch in uiChapterItems" :key="ch.key"
+                      :style="{flexGrow: ch.widthPct, flexBasis: '0%'}"
+                      :class="{'is-active': !ch.isTail && taskPreviewSegOn===ch.index, 'is-tail': ch.isTail}"
+                      :aria-pressed="!ch.isTail ? String(taskPreviewSegOn===ch.index) : null"
+                      :aria-label="ch.slot + '，' + videoClock(ch.start) + ' 至 ' + videoClock(ch.end) + '，' + ch.name"
+                      @mouseenter="uiChapterEnter(ch, $event)" @focus="uiChapterEnter(ch, $event)" @blur="uiChapterLeave"
+                      @click="uiChapterClick(ch, $event)">
+                <span class="ui-chapter-seg-lbl">{{ch.slot}}</span>
+              </button>
+              <div class="ui-chapter-tip" v-if="uiChapterHover" :style="{left: uiChapterHover.left + 'px'}" aria-hidden="true">
+                <b>{{uiChapterHover.title}}</b>
+                <span>{{uiChapterHover.source}}</span>
+                <span>{{uiChapterHover.durText}}</span>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="preview-side">
           <button type="button" class="btn btn-ghost" ref="jyPreviewButton"
@@ -3548,7 +3571,7 @@
           <p class="note" v-if="clipExport.checking" role="status">正在检查来源和目标目录…</p>
           <template v-else-if="clipExport.preview">
             <p class="note">预计 {{clipExportSize(clipExport.preview.estimate)}} · 导出盘可用 {{clipExportSize(clipExport.preview.free)}}</p>
-            <p class="rename-err" v-if="!clipExport.preview.enough" role="alert">空间不足。请另留 {{fmtSize(clipExport.preview.reserve)}} 余量或更换目录。</p>
+            <p class="rename-err" v-if="!clipExport.preview.enough && !uiClipExportRecovery" role="alert">空间不足。请另留 {{fmtSize(clipExport.preview.reserve)}} 余量或更换目录。</p>
             <p class="note export-path"><template v-if="clipExport.preview.renamed">已有同名文件，</template>预计保存到 {{clipExport.preview.path}}</p>
             <p class="note" v-if="clipExport.preview.in_scan">该目录在扫描范围内，后续重扫可能会将导出文件收录到素材库。</p>
           </template>
@@ -3556,10 +3579,24 @@
           <div v-if="clipExportBusy" class="export-meter" role="progressbar" aria-label="导出进度" :aria-valuenow="clipExport.job?.percent || 0">
             <div :style="{width:(clipExport.job?.percent || 0)+'%'}"></div>
           </div>
-          <p class="rename-err" role="alert" v-if="clipExport.job?.error">{{clipExport.job.error}}。库中片段已保留。</p>
+          <!-- 09·23 出错原位恢复卡：标明失败环节、保原件承诺、重选目录与单次重试 -->
+          <div class="ui-recover-card" v-if="uiClipExportRecovery" role="alert">
+            <div class="ui-recover-head">
+              <span class="ui-recover-stage">{{uiClipExportRecovery.stage}}</span>
+              <span class="ui-recover-safe">库中已保存片段完好 · 任务默认目录不变</span>
+            </div>
+            <div class="ui-recover-msg">{{uiClipExportRecovery.msg}}</div>
+            <div class="ui-recover-actions">
+              <button type="button" class="btn btn-sm btn-ghost" :disabled="clipExport.picking" @click="uiExportRepickDir">重选目录</button>
+              <button type="button" class="btn btn-sm btn-primary" :disabled="clipExport.picking || clipExport.checking" @click="uiExportRecoverAction">
+                {{uiClipExportRecovery.canRetryDirect ? '立即重试导出' : '重新检查目录'}}
+              </button>
+            </div>
+          </div>
+          <p class="rename-err" role="alert" v-if="clipExport.job?.error && !uiClipExportRecovery">{{clipExport.job.error}}。库中片段已保留。</p>
         </template>
         <p class="rename-err" role="alert" v-if="clipExport.job?.warning">{{clipExport.job.warning}}</p>
-        <p class="rename-err" role="alert" v-if="clipExport.error">{{clipExport.error}}</p>
+        <p class="rename-err" role="alert" v-if="clipExport.error && !uiClipExportRecovery">{{clipExport.error}}</p>
       </div>
       <div class="modal-foot">
         <button type="button" class="btn btn-ghost" data-autofocus v-if="clipExportBusy"
@@ -3601,6 +3638,11 @@
             <div class="jy-summary">
               <strong>可用 {{jyUsable}} / {{jyCheck.items.length}} 条</strong>
               <span>预计占用 {{fmtSize(jyCheck.total_bytes)}} · 工作盘可用 {{fmtSize(jyCheck.free_bytes)}}</span>
+              <div class="ui-jy-check-chips" v-if="uiJyCheckCounts">
+                <span class="ui-jy-chip is-ok">可用 {{jyUsable}}</span>
+                <span class="ui-jy-chip is-warn" v-if="uiJyCheckCounts.warned">含警告 {{uiJyCheckCounts.warned}}</span>
+                <span class="ui-jy-chip is-block" v-if="uiJyCheckCounts.blocked">阻断不可发 {{uiJyCheckCounts.blocked}}</span>
+              </div>
               <p>剪映解包还需额外空间。请保留工程包，避免草稿素材离线。</p>
             </div>
             <p v-if="jyNoSpace" class="rename-err" role="alert">工作盘空间不足，请减少选择后再试。</p>
@@ -3772,6 +3814,14 @@
   <audio ref="auditionAudio" preload="none" class="audition-audio"
          @play="audioPaused=false" @pause="audioPaused=true" @loadedmetadata="onAudioMetadata"
          @timeupdate="onAudioTimeUpdate" @ended="onAudioEnded" @error="onAudioError"></audio>
+  <!-- G6 · 21 (09·21) 剪映后台派发收起态胶囊（关闭队列弹窗不取消任务，随时重开） -->
+  <button type="button" class="ui-jy-pill" v-if="jyJobs.length && !jyPanel" @click="jyQueue"
+          :aria-label="'打开剪映队列，本次会话待处理 ' + uiJySummary.pending + ' 条'">
+    <span class="ui-jy-dot" :class="{'is-active': uiJySummary.pending > 0, 'is-warn': !uiJySummary.pending && uiJySummary.failed > 0}" aria-hidden="true"></span>
+    <span>{{ uiJySummary.pending > 0 ? ('剪映队列 · 待处理 ' + uiJySummary.pending + ' 条') : uiJySummary.failed > 0 ? ('剪映队列 · ' + uiJySummary.failed + ' 条待核对') : ('剪映队列 · 已发起 ' + uiJySummary.sent + ' 条') }}</span>
+    <span class="ui-jy-pill-sub" v-if="uiJySummary.pending > 0 && uiJySummary.sent > 0">已发起 {{uiJySummary.sent}}</span>
+    <span class="ui-jy-pill-open">查看队列</span>
+  </button>
   <!-- v4.64：临时通知统一进黑卡；黑卡被弹窗 / 全屏抽屉遮挡或筛选栏收起时，同一通知浮在黑卡位置 -->
   <div class="bc-notice" ref="bcNotice" v-if="bcFloat" :class="[bcFloatKind, { dock: dockMode, stack: bcFloatStack }]" role="status" aria-live="polite">
     <svg v-if="bcFloatKind==='ok'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>

@@ -1684,3 +1684,353 @@ html[data-motion="reduce"] .stepper.ui-drag-stepper input[data-pull="1"] {
     transform: none !important;
   }
 }
+
+/* ============================================================
+   G6 · 任务与交付 (20-23)
+   20 (06·05) 实时任务 · 21 (09·21) 后台任务
+   22 (09·23) 出错恢复 · 23 (11·28) 章节进度
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   G6 · 20 (06·05) 实时任务 (live-tasks)
+   稳定六态指示 + 无总量不定态阶段条（不伪造百分比）
+   ------------------------------------------------------------ */
+.task-row.ui-live-task {
+  position: relative;
+  border-left: 3px solid transparent;
+  transition: border-color 180ms ease, background var(--t-fast);
+}
+.task-row.ui-live-task.is-running {
+  border-left-color: var(--selection-edge);
+}
+.task-row.ui-live-task.is-pending {
+  border-left-color: var(--line-3);
+}
+.task-row.ui-live-task.is-cancelling {
+  border-left-color: var(--text-2);
+}
+.task-row.ui-live-task.is-partial {
+  border-left-color: color-mix(in srgb, var(--selection-edge) 72%, var(--text-2));
+}
+.task-row.ui-live-task.is-error,
+.task-row.ui-live-task.is-cancelled,
+.task-row.ui-live-task.is-interrupted {
+  border-left-color: var(--red);
+}
+.task-row.ui-live-task.is-done {
+  border-left-color: var(--selection-edge);
+}
+.task-row.ui-live-task .t-progress .progress.is-indeterminate {
+  position: relative;
+  overflow: hidden;
+}
+.task-row.ui-live-task .t-progress .progress.is-indeterminate .fill {
+  width: 34% !important;
+  background: var(--aurora-grad-h, var(--selection-edge));
+  animation: uiTaskIndet 1.5s ease-in-out infinite;
+}
+.task-row.ui-live-task .t-progress .txt.is-stage {
+  min-width: auto;
+  white-space: nowrap;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+@keyframes uiTaskIndet {
+  0%   { transform: translateX(0%); }
+  50%  { transform: translateX(194%); }
+  100% { transform: translateX(0%); }
+}
+
+/* ------------------------------------------------------------
+   G6 · 21 (09·21) 后台任务 (background-job)
+   剪映派发队列收起后的持久化轻浮胶囊 + 预检阻断/警告/可用分色摘要
+   ------------------------------------------------------------ */
+.ui-jy-pill {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 68;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 6px 14px 6px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--glass-chip-line);
+  background: var(--btn-black);
+  color: var(--on-black);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+  font: 500 var(--fs-12)/1.3 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(.22, 1.2, .36, 1), box-shadow 180ms ease;
+}
+.ui-jy-pill:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .3);
+}
+.ui-jy-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.ui-jy-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--brand-400, #68e6bd);
+}
+.ui-jy-dot.is-active {
+  animation: uiJyPulse 1.3s ease-in-out infinite;
+}
+.ui-jy-dot.is-warn {
+  background: #f4b740;
+}
+.ui-jy-pill-sub {
+  opacity: .76;
+  font-size: var(--fs-11);
+}
+.ui-jy-pill-open {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--on-black) 14%, transparent);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+@keyframes uiJyPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%      { transform: scale(1.38); opacity: .45; }
+}
+
+.ui-jy-check-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.ui-jy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ui-jy-chip.is-ok {
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+}
+.ui-jy-chip.is-warn {
+  background: var(--accent-bg);
+  color: var(--text-1);
+  border: 1px dashed var(--line-3);
+}
+.ui-jy-chip.is-block {
+  background: color-mix(in srgb, var(--red) 13%, transparent);
+  color: var(--red);
+}
+
+/* ------------------------------------------------------------
+   G6 · 22 (09·23) 出错恢复 (error-recover)
+   独立片段 MP4 导出失败原位恢复卡：标明失败环节、保原件、重选目录与重试
+   ------------------------------------------------------------ */
+.ui-recover-card {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-3, 12px);
+  border: 1px solid color-mix(in srgb, var(--red) 38%, var(--line-2));
+  background: color-mix(in srgb, var(--red) 6%, var(--bg-1));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-recover-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ui-recover-stage {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+  color: var(--red);
+  font-size: var(--fs-11);
+  font-weight: 650;
+}
+.ui-recover-safe {
+  font-size: var(--fs-12);
+  color: var(--selection-edge);
+  font-weight: 500;
+}
+.ui-recover-msg {
+  font-size: var(--fs-12);
+  color: var(--text-1);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ui-recover-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.ui-recover-actions .btn-primary {
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+  border: 1px solid color-mix(in srgb, var(--selection-edge) 45%, transparent);
+}
+.ui-recover-actions .btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--selection-edge) 22%, transparent);
+}
+
+/* ------------------------------------------------------------
+   G6 · 23 (11·28) 章节进度 (chapter-bar)
+   成片预览播放器下方按时长比例分段条：悬停看来源与时长、点击定位、尾段不冒认
+   ------------------------------------------------------------ */
+.video-area:has(.ui-chapter-wrap) {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.video-area:has(.ui-chapter-wrap) > .video-player {
+  height: calc(60vh - 60px);
+  min-height: 220px;
+}
+.ui-chapter-wrap {
+  position: relative;
+  flex: none;
+  padding: 10px 12px 8px;
+  background: var(--bg-1);
+  border-top: 1px solid var(--line-1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-chapter-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.ui-chapter-meta strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.ui-chapter-est {
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent-bg);
+  color: var(--text-2);
+  font-size: 10px;
+}
+.ui-chapter-bar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 22px;
+  width: 100%;
+  user-select: none;
+}
+.ui-chapter-seg {
+  position: relative;
+  min-width: 6px;
+  height: 100%;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--text-2);
+  font: 500 10px/1 var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease, color 140ms ease;
+}
+.ui-chapter-seg:hover {
+  border-color: var(--selection-edge);
+  color: var(--text-1);
+  transform: scaleY(1.12);
+  z-index: 2;
+}
+.ui-chapter-seg:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  z-index: 3;
+}
+.ui-chapter-seg.is-active {
+  background: var(--selection-fill);
+  border-color: var(--selection-edge);
+  color: var(--selection-edge);
+  font-weight: 650;
+}
+.ui-chapter-seg.is-tail {
+  background: repeating-linear-gradient(-45deg, var(--accent-bg), var(--accent-bg) 4px, transparent 4px, transparent 8px);
+  border-style: dashed;
+  color: var(--text-3);
+}
+.ui-chapter-seg-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-chapter-tip {
+  position: absolute;
+  bottom: calc(100% + 84px);
+  left: 0;
+  z-index: 30;
+  max-width: 300px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(16, 20, 22, .94);
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  font-size: var(--fs-11);
+  line-height: 1.45;
+  pointer-events: none;
+}
+.ui-chapter-tip b {
+  display: block;
+  font-size: var(--fs-12);
+  color: #fff;
+}
+.ui-chapter-tip span {
+  display: block;
+  color: rgba(245, 245, 247, .82);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-motion="reduce"] .task-row.ui-live-task .t-progress .progress.is-indeterminate .fill,
+html[data-motion="reduce"] .ui-jy-pill,
+html[data-motion="reduce"] .ui-jy-dot.is-active,
+html[data-motion="reduce"] .ui-chapter-seg {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-row.ui-live-task .t-progress .progress.is-indeterminate .fill,
+  .ui-jy-pill,
+  .ui-jy-dot.is-active,
+  .ui-chapter-seg {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}

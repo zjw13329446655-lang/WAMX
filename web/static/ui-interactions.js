@@ -52,6 +52,10 @@ const uiInteractions = {
       /* G5 · 19 (07·35) 任务框架计数器横拉加速暂存态（拖动时不触发预检风暴） */
       uiStepEdit: null,
       uiStepDrag: null,  /* { fwId, pid, startX, startCount, startChecked, dx, dragging, previewCount, capHit, scaleX, lastTick } */
+      /* G6 · 20 实时任务防连点取消锁 */
+      uiTaskCancelLock: {},
+      /* G6 · 23 成片章节进度悬停提示 */
+      uiChapterHover: null, /* { idx, left, title, source, durText, isTail, estimated } */
     };
   },
 
@@ -327,6 +331,117 @@ const uiInteractions = {
       }
       return { base, sizes, total: base * sizes };
     },
+
+    /* G6 · 21 (09·21) 剪映后台队列摘要与预检阻断/警告统计 */
+    uiJySummary() {
+      let total = 0, sent = 0, failed = 0, cancelled = 0;
+      for (const job of (this.jyJobs || [])) {
+        for (const it of (job.items || [])) {
+          total++;
+          if (it.state === "sent") sent++;
+          else if (it.state === "failed" || job.lost || it.state === "unknown") failed++;
+          else if (it.state === "cancelled") cancelled++;
+        }
+      }
+      return { total, pending: this.jyPending || 0, sent, failed, cancelled };
+    },
+
+    uiJyCheckCounts() {
+      const items = (this.jyCheck && this.jyCheck.items) || [];
+      let blocked = 0, warned = 0, clean = 0;
+      for (const it of items) {
+        if (it.error) blocked++;
+        else if (it.warnings && it.warnings.length) warned++;
+        else clean++;
+      }
+      return { blocked, warned, clean };
+    },
+
+    /* G6 · 22 (09·23) 片段独立导出失败环节与恢复态 */
+    uiClipExportRecovery() {
+      const d = this.clipExport;
+      if (!d || d.job?.state === "done" || this.clipExportBusy) return null;
+      if (d.lost) {
+        return {
+          stage: "状态同步中断",
+          msg: d.error || "暂时无法确认导出状态，请先核对目标目录。",
+          canRetryDirect: false,
+        };
+      }
+      if (d.job && (d.job.state === "failed" || d.job.error)) {
+        return {
+          stage: "编码导出失败",
+          msg: d.job.error || "导出中断，请检查磁盘空间或更换保存目录。",
+          canRetryDirect: false,
+        };
+      }
+      if (d.preview && d.preview.enough === false) {
+        const res = d.preview.reserve ? ("请另留 " + this.fmtSize(d.preview.reserve) + " 余量或更换目录。") : "建议更换目录后重新检查。";
+        return {
+          stage: "目标磁盘空间不足",
+          msg: "空间不足。" + res,
+          canRetryDirect: false,
+        };
+      }
+      if (d.error) {
+        return {
+          stage: d.preview ? "提交导出失败" : "目录预检失败",
+          msg: d.error,
+          canRetryDirect: !!(d.preview && d.preview.enough),
+        };
+      }
+      return null;
+    },
+
+    /* G6 · 23 (11·28) 成片章节比例分段数据（尾段片尾/空白独立标记，绝不冒认来源） */
+    uiChapterItems() {
+      const item = this.taskPreviewItem;
+      const segs = this.taskPreviewSegs || [];
+      if (!item || !segs.length) return [];
+      const lastEnd = segs.reduce((m, s) => Math.max(m, Number(s.cumEnd) || 0), 0);
+      const totalDur = Math.max(Number(item.duration) || 0, lastEnd, 0.01);
+      const out = segs.map((s, idx) => {
+        const start = Math.max(0, Number(s.cumStart) || 0);
+        const end = Math.max(start, Number(s.cumEnd) || start);
+        const dur = Math.max(0.01, end - start);
+        const widthPct = Math.max(0.5, (dur / totalDur) * 100);
+        const sourceRangeTxt = (s.start != null || s.trim_in != null)
+          ? ("来源 #" + (s.source_id ?? s.media_id) + " · " + this.videoClock(s.start ?? s.trim_in) + "–" + this.videoClock(s.end ?? s.trim_out))
+          : (s.name || "片段");
+        return {
+          key: "ch_" + idx,
+          index: idx,
+          slot: s.slot || ("片段 " + (idx + 1)),
+          name: s.name || "",
+          letter: s.letter || "",
+          start,
+          end,
+          dur,
+          widthPct,
+          estimated: !!s.estimated,
+          sourceRangeTxt,
+          isTail: false,
+        };
+      });
+      if (totalDur - lastEnd > 0.08) {
+        const tailDur = totalDur - lastEnd;
+        out.push({
+          key: "ch_tail",
+          index: -1,
+          slot: "片尾 / 空白",
+          name: "无对应槽位来源",
+          letter: "",
+          start: lastEnd,
+          end: totalDur,
+          dur: tailDur,
+          widthPct: Math.max(1, (tailDur / totalDur) * 100),
+          estimated: false,
+          sourceRangeTxt: "片尾 CTA 或音轨静音尾段",
+          isTail: true,
+        });
+      }
+      return out;
+    },
   },
 
   watch: {
@@ -369,6 +484,9 @@ const uiInteractions = {
     },
     taskTab(v) {
       if (v !== "create") { this.uiStepFinish(true); this.uiStepEdit = null; }
+    },
+    taskPreviewItem() {
+      this.uiChapterHover = null;
     },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
@@ -1851,6 +1969,105 @@ const uiInteractions = {
         f.count = d.previewCount;
         this.taskClamp(f);
       }
+    },
+
+    /* ----------------------------------------------------------
+       G6 · 20 (06·05) 实时任务：防无总量伪造百分比 + 防重复取消
+       ---------------------------------------------------------- */
+    uiTaskHasKnownTotal(t) {
+      if (!t) return false;
+      if (t.status === "pending") return false;
+      if (t.status === "done" || t.status === "partial") return true;
+      const planned = typeof this.taskPlanned === "function" ? this.taskPlanned(t) : Number(t.total || t.planned || 0);
+      const prog = Number(t.progress || 0);
+      return planned > 0 && prog > 0;
+    },
+
+    uiTaskStageText(t) {
+      if (!t) return "";
+      if (t.status === "pending") return "等待排队";
+      if (t.status === "cancelling") return "正在停止…";
+      if (t.status === "running") return "准备与合成中…";
+      if (t.status === "error") return "未完成";
+      if (t.status === "cancelled") return "已取消";
+      if (t.status === "interrupted") return "已中断";
+      return Math.round((Number(t.progress) || 0) * 100) + "%";
+    },
+
+    async uiTaskCancelSafe(t) {
+      if (!t || t.status === "cancelling" || this.uiTaskCancelLock[t.id]) return;
+      this.uiTaskCancelLock[t.id] = true;
+      try {
+        await this.taskCancel(t);
+      } finally {
+        delete this.uiTaskCancelLock[t.id];
+      }
+    },
+
+    /* ----------------------------------------------------------
+       G6 · 22 (09·23) 独立导出失败原位恢复：重选目录 / 单次重试
+       ---------------------------------------------------------- */
+    uiExportRepickDir() {
+      if (!this.clipExport || this.clipExportBusy || this.clipExport.picking) return;
+      if (this.canPickExportFolder) {
+        this.pickExportFolder();
+        return;
+      }
+      const el = document.getElementById("export-path");
+      if (el) { el.focus(); el.select && el.select(); }
+    },
+
+    uiExportRecoverAction() {
+      const rec = this.uiClipExportRecovery;
+      if (!rec || this.clipExportBusy || this.clipExport.picking || this.clipExport.checking) return;
+      if (rec.canRetryDirect) this.startClipExport();
+      else this.previewClipExport(0);
+    },
+
+    /* ----------------------------------------------------------
+       G6 · 23 (11·28) 成片章节条悬停提示与点击精准定位
+       ---------------------------------------------------------- */
+    uiChapterEnter(ch, ev) {
+      const bar = this.$refs && this.$refs.uiChapterBar;
+      const btn = ev && ev.currentTarget;
+      if (!bar || !btn) return;
+      const br = bar.getBoundingClientRect();
+      const sr = btn.getBoundingClientRect();
+      const center = (sr.left - br.left) + sr.width / 2;
+      const tipW = 240;
+      const left = Math.max(0, Math.min(Math.max(0, br.width - tipW), center - tipW / 2));
+      this.uiChapterHover = {
+        idx: ch.index,
+        left: Math.round(left),
+        title: ch.isTail ? ch.slot : (ch.slot + (ch.letter ? " · " + ch.letter.toUpperCase() + " 组" : "")),
+        source: ch.isTail ? ch.sourceRangeTxt : (ch.sourceRangeTxt && ch.sourceRangeTxt !== ch.name ? (ch.name + " · " + ch.sourceRangeTxt) : (ch.name || ch.sourceRangeTxt)),
+        durText: this.videoClock(ch.start) + " – " + this.videoClock(ch.end) + "（时长 " + this.videoClock(ch.dur) + "）" + (ch.estimated ? " · 估算" : ""),
+        isTail: ch.isTail,
+      };
+    },
+
+    uiChapterLeave() {
+      this.uiChapterHover = null;
+    },
+
+    uiChapterClick(ch, ev) {
+      const vp = this.$refs && this.$refs.pvVideo;
+      if (ch.isTail) {
+        if (vp) vp.seek(ch.start);
+        this.taskPreviewSegOn = -1;
+        return;
+      }
+      /* 鼠标点击按段内比例定位，键盘触发定位到章节起点 */
+      let target = ch.start;
+      if (ev && ev.detail > 0 && ev.currentTarget) {
+        const r = ev.currentTarget.getBoundingClientRect();
+        if (r.width > 12) {
+          const frac = Math.max(0, Math.min(0.98, (ev.clientX - r.left) / r.width));
+          target = ch.start + frac * ch.dur;
+        }
+      }
+      if (vp) vp.seek(target);
+      this.taskPreviewSegOn = ch.index;
     },
   },
 };
