@@ -10,14 +10,73 @@ function videoClock(seconds) {
     two(Math.floor(cs / 6000) % 60) + ":" + two(Math.floor(cs / 100) % 60) + "." + two(cs % 100);
 }
 
+// 悬停只使用独立、始终暂停的解码器。连续移动只排最后一个位置，慢盘也不堆积 seek。
+function createScrubReader(mediaId) {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  const canvas = document.createElement("canvas");
+  let pending, active, timer, timeout, disposed = false, nextAt = 0;
+  function dispose() {
+    disposed = true;
+    clearTimeout(timer);
+    clearTimeout(timeout);
+    pending = active = null;
+    video.onerror = video.onseeked = video.onloadedmetadata = video.onloadeddata = null;
+    video.removeAttribute("src");
+    video.load();
+    canvas.width = canvas.height = 0;
+  }
+  function draw() {
+    if (!active || video.seeking || video.readyState < 2) return;
+    clearTimeout(timeout);
+    if (!pending && video.videoWidth && video.videoHeight) {
+      try {
+        const scale = Math.min(1, 300 / video.videoWidth, 180 / video.videoHeight);
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        active.render(canvas.toDataURL("image/jpeg", .78));
+      } catch { /* 解码或画布不可用时保留当前时间。 */ }
+    }
+    active = null;
+    schedule();
+  }
+  function schedule() {
+    if (disposed || !pending || active || timer || video.readyState < 1) return;
+    timer = setTimeout(() => {
+      timer = null;
+      active = pending;
+      pending = null;
+      nextAt = performance.now() + 90;
+      clearTimeout(timeout);
+      timeout = setTimeout(dispose, 3000);
+      try {
+        video.currentTime = Math.max(0, Math.min(active.sec, video.duration - .001));
+        draw();
+      } catch { dispose(); }
+    }, Math.max(0, nextAt - performance.now()));
+  }
+  video.onerror = dispose;
+  video.onloadedmetadata = schedule;
+  video.onloadeddata = video.onseeked = draw;
+  timeout = setTimeout(dispose, 3000);
+  video.src = "/api/media/" + mediaId + "/file";
+  return { mediaId, dispose, get disposed() { return disposed; }, request(sec, render) {
+    pending = { sec, render };
+    schedule();
+  }};
+}
+
 // 在子组件内更新时间。正文、网格与侧栏只接收换段事件，播放时不逐帧更新。
 const VideoPlayer = {
   template: "#video-player-tpl",
   props: {
     url: String, label: String, poster: String, autoplay: Boolean, silent: Boolean,
-    start: { type:Number, default:0 }, end: Number, initial: Number, segments: Array,
+    start: { type:Number, default:0 }, end: Number, initial: Number, segments: Array, scrub: Object,
   },
-  emits: ["failed", "segment"],
+  emits: ["failed", "segment", "scrub-move", "scrub-leave", "position"],
   data() {
     return { t:0, duration:null, playing:false, muted:this.silent, volume:1, fullscreen:false, expanded:false,
       stopAt:null, currentSegment:-1, ready:false };
@@ -27,6 +86,7 @@ const VideoPlayer = {
     length() { return this.limit == null ? null : Math.max(0, this.limit - this.start); },
     elapsed() { return Math.min(this.length ?? Infinity, Math.max(0, this.t - this.start)); },
   },
+  watch: { t(value) { if (this.scrub) this.$emit("position", value); } },
   mounted() {
     this._initial = this.initial ?? this.start;
     this.$refs.video.muted = this.silent;
@@ -303,7 +363,7 @@ const videoWorkspace = {
       }
       if (!this.trimDlg.open || this.trimDlg.busy || this.confirmDlg.open || this.relinkDlg ||
           this.destination || this.clipExport || editable || e.metaKey || e.ctrlKey || e.altKey ||
-          e.target.closest("button,a,[role=button]")) return false;
+          e.target.closest("button:not([role=slider]),a,[role=button]") || this.uiTrimDrag) return false;
       const key = e.key.toLowerCase();
       if (![" ", "i", "o"].includes(key)) return false;
       if (!e.repeat) {
@@ -315,7 +375,7 @@ const videoWorkspace = {
     groupText(letter) { return letter ? letter.toUpperCase() + " 组" : "未分配"; },
     async saveTrim(more, allowDuplicate = false) {
       const d = this.trimDlg;
-      if (d.busy || d.finished || !this.trimRange || this.reviewFailed || this.trimReason(d.media)) return;
+      if (d.busy || d.finished || this.uiTrimDrag || !this.trimRange || this.reviewFailed || this.trimReason(d.media)) return;
       this.$refs.detailVideo?.pause();
       const body = { media_id:d.media.id, ...this.trimRange, to_end:d.toEnd, allow_duplicate:allowDuplicate };
       if (d.slot) body.slot_id = d.slot.id;
