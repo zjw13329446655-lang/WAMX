@@ -1,5 +1,6 @@
 """0.9.13 投递 D01–D06。临时 v8 库、合成媒体、真实 FastAPI/SQLite/FFmpeg。"""
 import errno
+import gc
 import io
 import os
 import sqlite3
@@ -7,7 +8,7 @@ import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import chdir, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -201,6 +202,71 @@ def exercise(root):
     assert not p0.residue(db.LIBRARY_ROOT)
     print("PASS D05 空间、权限、探测、关联、已有 ID、提交失败与提交后异常，无假成功及孤立关联")
 
+    def using_root(path):
+        return patch.multiple(db, LIBRARY_ROOT=path, DB_PATH=path / "library.db",
+                              UPLOAD_DIR=path / "media", THUMB_DIR=path / ".thumbs")
+
+    def check_committed_copy(name):
+        row, = query("SELECT id, abs_path, thumb FROM media WHERE name=?", (name,))
+        assert Path(row[1]) == db.UPLOAD_DIR.resolve() / (name + ".mp4")
+        assert Path(row[1]).read_bytes() == a and (db.LIBRARY_ROOT / row[2]).is_file()
+        assert query("SELECT tag_id FROM media_tags WHERE media_id=?", (row[0],)) == [(1,)]
+
+    with chdir(root), using_root(Path("library")):
+        assert post(("相对正常.mp4", a, "video/mp4"), tag_id=1)["status"] == "done"
+        with patch.object(db, "connect", side_effect=flaky):
+            reply = post(("相对路径.mp4", a, "video/mp4"), tag_id=1)
+    assert reply["status"] == "unknown"
+    check_committed_copy("相对正常")
+    check_committed_copy("相对路径")
+    print("PASS D05 相对库根在提交后抛错仍保留绝对路径视频、相对封面及标签")
+
+    # 回滚期间目标已被其他文件替换，必须保留对方的文件。
+    def replace_then_fail(conn):
+        latest = Path(conn.execute("SELECT abs_path FROM media ORDER BY id DESC LIMIT 1").fetchone()[0])
+        latest.rename(root / "本次副本.mp4")
+        latest.write_bytes(b)
+        raise sqlite3.OperationalError("before commit")
+
+    with patch.object(BadCommit, "commit", replace_then_fail), patch.object(db, "connect", side_effect=flaky):
+        reply = post(("他人替换.mp4", a, "video/mp4"))
+    assert reply["status"] == "unknown" and (db.UPLOAD_DIR / "他人替换.mp4").read_bytes() == b
+    assert not query("SELECT id FROM media WHERE name='他人替换'")
+    print("PASS D05 回滚时落盘文件已被替换，不删新文件")
+
+    alias = root / "库链接"
+    try:
+        alias.symlink_to(db.LIBRARY_ROOT, target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or exc.winerror != 1314:
+            raise
+        print("SKIP D05 Windows 当前账户无创建目录符号链接权限")
+    else:
+        with using_root(alias):
+            assert post(("链接正常.mp4", a, "video/mp4"), tag_id=1)["status"] == "done"
+            with patch.object(db, "connect", side_effect=flaky):
+                reply = post(("链接路径.mp4", a, "video/mp4"), tag_id=1)
+        assert reply["status"] == "unknown"
+        check_committed_copy("链接正常")
+        check_committed_copy("链接路径")
+
+        other = root / "另一库"
+        other.mkdir()
+
+        def switch_then_fail(conn):
+            sqlite3.Connection.commit(conn)
+            alias.rename(root / "旧链接")
+            alias.symlink_to(other, target_is_directory=True)
+            raise sqlite3.OperationalError("after commit")
+
+        with using_root(alias), patch.object(BadCommit, "commit", switch_then_fail), \
+                patch.object(db, "connect", side_effect=flaky):
+            reply = post(("切换前.mp4", a, "video/mp4"), ("切换后.mp4", b, "video/mp4"), tag_id=1)
+        assert [x["status"] for x in reply["items"]] == ["unknown", "failed"], reply
+        check_committed_copy("切换前")
+        assert not list(other.iterdir())
+        print("PASS D05 符号链接库根保留已提交视频，回滚时改指向不在另一库建表、清理或续传")
+
     image, audio = root / "图.png", root / "音频.m4a"
     utils.run([utils.ffmpeg(), "-v", "error", "-i", str(first), "-frames:v", "1", str(image)])
     utils.run([utils.ffmpeg(), "-v", "error", "-i", str(first), "-i", str(image),
@@ -218,4 +284,7 @@ def exercise(root):
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="wamx-material-drop-") as directory:
-        exercise(Path(directory).resolve())
+        try:
+            exercise(Path(directory).resolve())
+        finally:
+            gc.collect()  # Windows: 先释放 SQLite 循环引用，再移除临时库。

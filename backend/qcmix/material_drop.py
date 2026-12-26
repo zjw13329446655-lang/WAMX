@@ -11,6 +11,7 @@ import uuid
 from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
+from typing import NamedTuple
 
 from . import db, library, media_paths, utils
 
@@ -88,18 +89,45 @@ def _publish(src, dst, owned):
     src.unlink(missing_ok=True)
 
 
-def _cleanup(owned):
+class _Location(NamedTuple):
+    root: Path
+    database: Path
+    device: int
+    inode: int
+
+
+def _location():
+    # 整批固定到打开时的实体库。允许库根用相对路径或链接，拒绝中途改指向其他库。
+    root = db.LIBRARY_ROOT.resolve(strict=True)
+    path = db.DB_PATH.resolve(strict=True)
+    info = path.stat()
+    return _Location(root, path, info.st_dev, info.st_ino)
+
+
+def _check_location(location):
+    if _location() != location:
+        raise ValueError("资源库路径已变化，请核对后再投递")
+
+
+def _cleanup(owned, location):
     """回滚后重新获取写锁。若提交已生效、文件已替换或无法核对，保留文件。"""
     uncertain = False
     try:
+        _check_location(location)
         with closing(db.connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            _check_location(location)
             for path, before in owned.items():
+                # 入库保存的是解析后的绝对媒体路径和相对封面路径，核查必须使用相同口径。
+                canonical = path.resolve()
+                if canonical != path or not location.inode:
+                    uncertain = True
+                    continue
                 if conn.execute(
                     "SELECT 1 FROM media WHERE abs_path=? COLLATE NOCASE OR thumb=? COLLATE NOCASE "
                     "UNION ALL SELECT 1 FROM media_pending_paths WHERE target=? COLLATE NOCASE "
                     "UNION ALL SELECT 1 FROM results WHERE abs_path=? COLLATE NOCASE LIMIT 1",
-                    (str(path), str(path.relative_to(db.LIBRARY_ROOT)), str(path), str(path)),
+                    (str(canonical), str(path.relative_to(location.root)), str(canonical), str(canonical)),
                 ).fetchone():
                     uncertain = True
                     continue
@@ -111,23 +139,32 @@ def _cleanup(owned):
                         or before.st_size != now.st_size or before.st_mtime_ns != now.st_mtime_ns):
                     uncertain = True
                     continue
+                _check_location(location)
                 path.unlink()
         if uncertain:
             raise Uncertain
-    except (OSError, sqlite3.Error, ValueError) as exc:
+    except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
         raise Uncertain from exc
 
 
-def _store(file, kind, folder, tag_id):
-    db.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+def _store(file, kind, folder, tag_id, location):
+    _check_location(location)
+    root = location.root
+    uploads = root / db.UPLOAD_DIR.relative_to(db.LIBRARY_ROOT)
+    thumbs = root / db.THUMB_DIR.relative_to(db.LIBRARY_ROOT)
+    uploads.mkdir(parents=True, exist_ok=True)
+    if uploads.resolve() != uploads or thumbs.resolve() != thumbs:
+        raise ValueError("素材或封面目录包含链接，请核对资源库")
     owned = {}
-    with tempfile.TemporaryDirectory(prefix=".upload-", dir=db.UPLOAD_DIR, ignore_cleanup_errors=True) as staging:
+    with tempfile.TemporaryDirectory(prefix=".upload-", dir=uploads, ignore_cleanup_errors=True) as staging:
         name, temp, thumb, meta = _stage(file, Path(staging))
         try:
+            _check_location(location)
             with closing(db.connect()) as conn, media_paths.writing(conn):
+                _check_location(location)
                 _target(conn, folder, tag_id)
                 for _ in range(10):
-                    dest = library.unique_media_path(db.UPLOAD_DIR, name, conn)
+                    dest = library.unique_media_path(uploads, name, conn)
                     try:
                         _publish(temp, dest, owned)
                         break
@@ -140,16 +177,17 @@ def _store(file, kind, folder, tag_id):
                     raise ValueError("探测期间文件已变化，请核对原件")
                 meta["identity"].update(final)
                 if thumb:
-                    cover = db.THUMB_DIR / (uuid.uuid4().hex + ".jpg")
+                    cover = thumbs / (uuid.uuid4().hex + ".jpg")
                     _publish(thumb, cover, owned)
-                    meta["thumb"] = str(cover.relative_to(db.LIBRARY_ROOT))
+                    meta["thumb"] = str(cover.relative_to(root))
                 mid = library.persist_media(conn, dest, meta, kind=kind, folder_id=folder,
                                             name=Path(name).stem, require_new=True)
                 if tag_id is not None:
                     conn.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)", (mid, tag_id))
+                _check_location(location)
         except Exception:
             if owned:
-                _cleanup(owned)
+                _cleanup(owned, location)
             raise
     return mid
 
@@ -171,7 +209,9 @@ def upload(files, kind, folder, tag_id, batch_id):
         raise ValueError("kind 只能是 video（成片）或 clip（片段）")
     if batch_id is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", batch_id):
         raise ValueError("无效的投递批次")
+    location = _location()
     with closing(db.connect()) as conn:
+        _check_location(location)
         _target(conn, folder, tag_id)
     if batch_id:
         with _lock:
@@ -183,7 +223,7 @@ def upload(files, kind, folder, tag_id, batch_id):
         for index, file in enumerate(files):
             item = {"index": index, "name": file.filename or ""}
             try:
-                mid = _store(file, kind, folder, tag_id)
+                mid = _store(file, kind, folder, tag_id, location)
             except Exception as exc:
                 if isinstance(exc, Uncertain):
                     item.update(status="unknown", reason="投递结果待核对，请刷新素材库后确认")

@@ -1,4 +1,5 @@
 """音乐拖入并发重名、保留缺失路径、回滚与重试。仅合成静音和隔离库。"""
+import gc
 import io
 import os
 import sqlite3
@@ -69,4 +70,8 @@ def run(root):
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="wamx-music-drop-") as folder:
-        run(Path(folder))
+        try:
+            run(Path(folder))
+        finally:
+            # Windows 删除临时库前先释放 SQLite 循环引用。
+            gc.collect()
