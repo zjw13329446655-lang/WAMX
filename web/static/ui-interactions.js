@@ -41,6 +41,11 @@ const uiInteractions = {
       uiSortBusy: false,
       /* G3 · 02·13 框架候选分组活动下划线几何 */
       uiFwTabBar: { x: 0, w: 0, ready: false },
+      /* G4 · 14/15/16 共用精裁双手柄、游标下拉精调与悬停预览 */
+      uiTrimDrag: null,       /* { which, pid, vCs, oldCs, oldToEnd, startX, startY, lastX, dy, scale } */
+      uiTrimPeek: { show: false, left: 0, sec: 0, rate: "", img: "", hoverLinePct: 0, dragging: false },
+      uiTrimStatus: "",
+      uiVpPeek: { show: false, left: 0, sec: 0, img: "" },
     };
   },
 
@@ -211,6 +216,60 @@ const uiInteractions = {
         opacity: b.ready && b.w > 0 ? 1 : 0,
       };
     },
+
+    /* G4 · 14 (07·29) 共用精裁双手柄百分比与刻度 */
+    uiTrimMaxCs() {
+      return Math.max(50, this.videoCs(this.trimDur || 0));
+    },
+
+    uiTrimInCs() {
+      const v = Number(this.trimDlg && this.trimDlg.inVal);
+      if (!Number.isFinite(v)) return 0;
+      return Math.max(0, Math.min(this.uiTrimMaxCs, this.videoCs(v)));
+    },
+
+    uiTrimOutCs() {
+      if (this.trimDlg && this.trimDlg.toEnd) return this.uiTrimMaxCs;
+      const v = Number(this.trimDlg && this.trimDlg.outVal);
+      if (!Number.isFinite(v)) return this.uiTrimMaxCs;
+      return Math.max(0, Math.min(this.uiTrimMaxCs, this.videoCs(v)));
+    },
+
+    uiTrimInPct() {
+      return (this.uiTrimInCs / this.uiTrimMaxCs) * 100;
+    },
+
+    uiTrimOutPct() {
+      return (this.uiTrimOutCs / this.uiTrimMaxCs) * 100;
+    },
+
+    uiTrimTicks() {
+      const dur = Number(this.trimDur || 0);
+      if (!(dur > 0)) return ["00:00.00", "00:00.00"];
+      const count = 6;
+      const out = [];
+      for (let i = 0; i <= count; i++) {
+        out.push(this.videoClock((dur * i) / count));
+      }
+      return out;
+    },
+
+    uiTrimPlayheadPct() {
+      const dur = Number(this.trimDur || 0);
+      if (!(dur > 0)) return 0;
+      const vp = this.$refs && this.$refs.detailVideo;
+      const t = vp && Number.isFinite(vp.t) ? vp.t : (this.trimDlg && this.trimDlg.initial || 0);
+      return Math.max(0, Math.min(100, (t / dur) * 100));
+    },
+
+    uiVernierRateLabel() {
+      if (!this.uiTrimDrag) return "";
+      const s = this.uiTrimDrag.scale;
+      if (s <= 0.11) return "1/10× 精调";
+      if (s <= 0.26) return "1/4× 精调";
+      if (s <= 0.51) return "1/2× 精调";
+      return "1× 原速";
+    },
   },
 
   watch: {
@@ -231,6 +290,20 @@ const uiInteractions = {
     fwSlotId() { this.uiScheduleFwTabBar(); },
     fwMatrixOpen() { this.uiScheduleFwTabBar(); },
     fwDetail() { this.uiScheduleFwTabBar(); },
+    "trimDlg.open"(open) {
+      if (!open) {
+        this.uiCancelTrimDrag(false);
+        this.uiHideTrimPeek();
+        this.uiHideVpPeek();
+      }
+    },
+    reviewMedia(m, old) {
+      if ((m && m.id) !== (old && old.id)) {
+        this.uiCancelTrimDrag(false);
+        this.uiHideTrimPeek();
+        this.uiHideVpPeek();
+      }
+    },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
     detailRename() { this.uiDetailRenameErr = ""; this.uiRenameComposing = false; this.uiDetailRenameBusy = false; },
@@ -255,6 +328,9 @@ const uiInteractions = {
         this.uiTilt[k].tilt = 0;
       }
       this.uiClearIngestHover();
+      this.uiCancelTrimDrag(true);
+      this.uiHideTrimPeek();
+      this.uiHideVpPeek();
     };
     const preventNavigation = ev => {
       if (Array.from(ev.dataTransfer?.types || []).includes("Files")) ev.preventDefault();
@@ -266,22 +342,45 @@ const uiInteractions = {
       window.removeEventListener("dragover", preventNavigation, true);
     });
     const onGlobalDragReset = () => this.uiClearIngestHover();
+    /* 捕获阶段拦截 Esc：精裁手柄拖动中只撤回本次拖动，绝不关闭裁剪弹窗 */
+    const onCaptureEsc = (ev) => {
+      if (ev.key === "Escape" && this.uiTrimDrag) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        this.uiCancelTrimDrag(true);
+      }
+    };
     const onGlobalKeyEsc = (ev) => {
       if (ev.key === "Escape" && this.uiIngest.over) this.uiClearIngestHover();
       if (ev.key === "Escape" && this.uiSortDrag) this.uiSortDragEnd();
     };
+    let _lastWinW = window.innerWidth, _lastWinH = window.innerHeight;
     const onWinResize = () => {
       if (this.nav === "fw") this.uiScheduleFwTabBar();
+      if (window.innerWidth !== _lastWinW || window.innerHeight !== _lastWinH) {
+        _lastWinW = window.innerWidth;
+        _lastWinH = window.innerHeight;
+        if (!this.uiTrimDrag) this.uiHideTrimPeek();
+        this.uiHideVpPeek();
+      }
     };
+    this._uiScrubSeq = 0;
+    this._uiVpScrubSeq = 0;
+    this._uiScrubLastTs = 0;
+    this._uiVpScrubLastTs = 0;
+    this.uiInitVpScrubPreview();
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("dragend", onGlobalDragReset);
     window.addEventListener("drop", onGlobalDragReset);
+    window.addEventListener("keydown", onCaptureEsc, true);
     window.addEventListener("keydown", onGlobalKeyEsc);
     window.addEventListener("resize", onWinResize, { passive: true });
     this._uiCleanupFns.push(() => {
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("dragend", onGlobalDragReset);
       window.removeEventListener("drop", onGlobalDragReset);
+      window.removeEventListener("keydown", onCaptureEsc, true);
       window.removeEventListener("keydown", onGlobalKeyEsc);
       window.removeEventListener("resize", onWinResize);
       clearTimeout(this._uiFormTimer);
@@ -1246,6 +1345,272 @@ const uiInteractions = {
       if (this.uiFwTabBar.x !== nextX || this.uiFwTabBar.w !== nextW || !this.uiFwTabBar.ready) {
         this.uiFwTabBar = { x: nextX, w: nextW, ready: true };
       }
+    },
+
+    /* ----------------------------------------------------------
+       G4 · 14/15/16 共用精裁：双手柄区间 + 下拉游标精调 + 悬停帧预览
+       ---------------------------------------------------------- */
+    uiVernierScale(dy) {
+      if (dy < 24) return 1;
+      if (dy < 55) return 0.5;
+      if (dy < 86) return 0.25;
+      return 0.1;
+    },
+
+    uiVernierRateText(scale) {
+      if (scale <= 0.11) return "1/10×";
+      if (scale <= 0.26) return "1/4×";
+      if (scale <= 0.51) return "1/2×";
+      return "1×";
+    },
+
+    uiClampTrimCs(which, rawCs) {
+      const maxCs = this.uiTrimMaxCs;
+      if (which === "inVal") {
+        const hi = Math.max(0, this.uiTrimOutCs - 50);
+        return Math.max(0, Math.min(hi, rawCs));
+      }
+      const lo = Math.min(maxCs, this.uiTrimInCs + 50);
+      return Math.max(lo, Math.min(maxCs, rawCs));
+    },
+
+    uiTrimTrackTimeAt(ev) {
+      const track = this.$refs && this.$refs.uiTrimTrack;
+      if (!track) return 0;
+      const r = track.getBoundingClientRect();
+      if (!r.width) return 0;
+      const ratio = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      return ratio * (this.trimDur || 0);
+    },
+
+    uiTrimTrackDown(ev) {
+      if (ev.button !== 0 || this.trimDlg.busy || this.trimDlg.finished || this.uiTrimDrag) return;
+      /* 手柄优先：手柄自身有独立 pointerdown 并 stopPropagation */
+      if (ev.target && ev.target.closest(".ui-trim-handle")) return;
+      const sec = this.uiTrimTrackTimeAt(ev);
+      if (this.$refs && this.$refs.detailVideo) {
+        this.$refs.detailVideo.seek(sec);
+      }
+      this.uiTrimStatus = "定位到 " + this.videoClock(sec) + "（入点与出点保持不变）";
+      this.uiHideTrimPeek();
+    },
+
+    uiTrimHandleDown(which, ev) {
+      if (ev.button !== 0 || this.trimDlg.busy || this.trimDlg.finished || this.uiTrimDrag) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const handle = ev.currentTarget;
+      if (handle && handle.focus) handle.focus({ preventScroll: true });
+      const track = this.$refs && this.$refs.uiTrimTrack;
+      if (track && track.setPointerCapture) {
+        try { track.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      const curCs = which === "inVal" ? this.uiTrimInCs : this.uiTrimOutCs;
+      this.uiTrimDrag = {
+        which,
+        pid: ev.pointerId,
+        vCs: curCs,
+        oldCs: curCs,
+        oldToEnd: !!this.trimDlg.toEnd,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        lastX: ev.clientX,
+        dy: 0,
+        scale: 1,
+      };
+      this.uiUpdateTrimPeek(curCs / 100, "1×", true);
+      this.uiTrimStatus = (which === "inVal" ? "入点 " : "出点 ") + this.videoClock(curCs / 100) + " · 按住向下拉可减速精调，Esc 撤回";
+    },
+
+    uiTrimTrackMove(ev) {
+      const track = this.$refs && this.$refs.uiTrimTrack;
+      if (!track) return;
+      if (!this.uiTrimDrag) {
+        if (ev.pointerType === "touch") return;
+        const sec = this.uiTrimTrackTimeAt(ev);
+        this.uiUpdateTrimPeek(sec, "", false);
+        return;
+      }
+      const d = this.uiTrimDrag;
+      if (ev.pointerId !== d.pid) return;
+      const r = track.getBoundingClientRect();
+      if (!r.width) return;
+      const dy = Math.max(0, ev.clientY - d.startY);
+      const scale = this.uiVernierScale(dy);
+      const dx = ev.clientX - d.lastX;
+      d.lastX = ev.clientX;
+      d.dy = dy;
+      d.scale = scale;
+
+      /* 增量累积（保留小数余量）：纯垂直下拉 dx=0 不改变时间值，切档与松手不跳值 */
+      if (dx !== 0) {
+        const deltaCs = (dx / r.width) * this.uiTrimMaxCs * scale;
+        d.vCs = this.uiClampTrimCs(d.which, d.vCs + deltaCs);
+        const rounded = Math.round(d.vCs);
+        const curCs = d.which === "inVal" ? this.uiTrimInCs : this.uiTrimOutCs;
+        if (rounded !== curCs) {
+          this.setTrimCs(d.which, rounded, true);
+        }
+      }
+      const shownCs = Math.round(d.vCs);
+      const rateTxt = this.uiVernierRateText(scale);
+      const atMin = (this.uiTrimOutCs - this.uiTrimInCs) <= 50;
+      this.uiUpdateTrimPeek(shownCs / 100, rateTxt, true);
+      this.uiTrimStatus = (d.which === "inVal" ? "入点 " : "出点 ") + this.videoClock(shownCs / 100) +
+        " · " + (scale === 1 ? "原速" : rateTxt + " 精调") + (atMin ? " · 已到最短 0.50 秒" : "");
+    },
+
+    uiTrimTrackUp(ev) {
+      if (!this.uiTrimDrag || ev.pointerId !== this.uiTrimDrag.pid) return;
+      this.uiCancelTrimDrag(false);
+    },
+
+    uiTrimTrackLost(ev) {
+      if (!this.uiTrimDrag) return;
+      if (ev && ev.pointerId != null && ev.pointerId !== this.uiTrimDrag.pid) return;
+      this.uiCancelTrimDrag(true);
+    },
+
+    uiCancelTrimDrag(revert) {
+      const d = this.uiTrimDrag;
+      if (!d) return;
+      this.uiTrimDrag = null;
+      const track = this.$refs && this.$refs.uiTrimTrack;
+      if (track && track.hasPointerCapture && track.hasPointerCapture(d.pid)) {
+        try { track.releasePointerCapture(d.pid); } catch (e) {}
+      }
+      if (revert) {
+        if (d.which === "outVal" && d.oldToEnd) {
+          this.setTrimCs("outVal", this.uiTrimMaxCs, true);
+        } else {
+          this.setTrimCs(d.which, d.oldCs, true);
+        }
+        this.uiTrimStatus = "本次拖动已撤回";
+      } else {
+        const finalCs = d.which === "inVal" ? this.uiTrimInCs : this.uiTrimOutCs;
+        this.uiTrimStatus = (d.which === "inVal" ? "入点已调到 " : "出点已调到 ") + this.videoClock(finalCs / 100);
+      }
+      this.uiHideTrimPeek();
+    },
+
+    uiTrimHandleKey(which, ev) {
+      if (this.uiTrimDrag || this.trimDlg.busy || this.trimDlg.finished) return;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(ev.key)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const sign = (ev.key === "ArrowRight" || ev.key === "ArrowUp") ? 1 : -1;
+      const step = ev.shiftKey ? 10 : 1;
+      const cur = which === "inVal" ? this.uiTrimInCs : this.uiTrimOutCs;
+      const next = this.uiClampTrimCs(which, cur + sign * step);
+      this.setTrimCs(which, next, true);
+      this.uiTrimStatus = (which === "inVal" ? "入点 " : "出点 ") + this.videoClock(next / 100);
+    },
+
+    uiUpdateTrimPeek(sec, rate, dragging) {
+      const track = this.$refs && this.$refs.uiTrimTrack;
+      if (!track || !(this.trimDur > 0)) return;
+      const pct = Math.max(0, Math.min(1, sec / this.trimDur));
+      const boxW = this.uiTrimPeek.img ? 156 : 108;
+      const left = Math.max(0, Math.min(track.clientWidth - boxW, pct * track.clientWidth - boxW / 2));
+      this.uiTrimPeek.show = true;
+      this.uiTrimPeek.sec = sec;
+      this.uiTrimPeek.rate = rate || "";
+      this.uiTrimPeek.dragging = !!dragging;
+      this.uiTrimPeek.hoverLinePct = pct * 100;
+      this.uiTrimPeek.left = Math.round(left);
+      this.uiRequestPreviewFrame("trim", this.reviewMedia && this.reviewMedia.id, sec);
+    },
+
+    uiHideTrimPeek() {
+      this._uiScrubSeq = (this._uiScrubSeq || 0) + 1;
+      this.uiTrimPeek.show = false;
+      this.uiTrimPeek.img = "";
+      this.uiTrimPeek.rate = "";
+    },
+
+    /* Codex 独立取帧挂点（限频 + 丢弃过期帧，失败静默退回纯时间戳） */
+    uiRequestPreviewFrame(target, mediaId, sec) {
+      if (!mediaId || typeof window.WAMX_FRAME_PROVIDER !== "function") {
+        if (target === "trim") this.uiTrimPeek.img = "";
+        else this.uiVpPeek.img = "";
+        return;
+      }
+      const now = Date.now();
+      const lastKey = target === "trim" ? "_uiScrubLastTs" : "_uiVpScrubLastTs";
+      if (now - (this[lastKey] || 0) < 75) return;
+      this[lastKey] = now;
+      const seqKey = target === "trim" ? "_uiScrubSeq" : "_uiVpScrubSeq";
+      const seq = ++this[seqKey];
+      Promise.resolve(window.WAMX_FRAME_PROVIDER(mediaId, sec, seq)).then((url) => {
+        if (this[seqKey] !== seq) return;
+        const activeId = this.reviewMedia && this.reviewMedia.id;
+        if (activeId !== mediaId) return;
+        if (target === "trim") {
+          if (this.uiTrimPeek.show) this.uiTrimPeek.img = typeof url === "string" ? url : "";
+        } else {
+          if (this.uiVpPeek.show) this.uiVpPeek.img = typeof url === "string" ? url : "";
+        }
+      }).catch(() => {
+        if (this[seqKey] !== seq) return;
+        if (target === "trim") this.uiTrimPeek.img = "";
+        else this.uiVpPeek.img = "";
+      });
+    },
+
+    /* 快速查看与精裁共享播放器进度条悬停预览（零侵入 video.js 业务逻辑） */
+    uiInitVpScrubPreview() {
+      const root = document.getElementById("app") || document.body;
+      const onMove = (ev) => {
+        const wrap = ev.target && ev.target.closest && ev.target.closest(".review .video-controls .ui-vp-progress");
+        if (!wrap || ev.pointerType === "touch") return;
+        const inp = wrap.querySelector('input[aria-label="视频进度"]');
+        if (!inp) return;
+        const max = Number(inp.max);
+        if (!(max > 0)) return;
+        const r = wrap.getBoundingClientRect();
+        if (!r.width) return;
+        const pct = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+        const sec = pct * max;
+        const peekEl = wrap.querySelector(".ui-vp-peek");
+        const boxW = (peekEl && peekEl.offsetWidth) || 96;
+        const left = Math.max(0, Math.min(r.width - boxW, pct * r.width - boxW / 2));
+        this.uiVpPeek.show = true;
+        this.uiVpPeek.sec = sec;
+        this.uiVpPeek.left = Math.round(left);
+        if (peekEl) {
+          peekEl.hidden = false;
+          peekEl.style.left = this.uiVpPeek.left + "px";
+          const tm = peekEl.querySelector(".ui-vp-peek-t");
+          if (tm) tm.textContent = this.videoClock(sec);
+          const im = peekEl.querySelector("img");
+          if (im) {
+            if (this.uiVpPeek.img) { im.src = this.uiVpPeek.img; im.hidden = false; }
+            else im.hidden = true;
+          }
+        }
+        const baseStart = (this.trimDlg && this.trimDlg.open) ? 0 : (this.reviewMedia && this.reviewMedia.clip_in) || 0;
+        this.uiRequestPreviewFrame("vp", this.reviewMedia && this.reviewMedia.id, baseStart + sec);
+      };
+      const onOut = (ev) => {
+        const wrap = ev.target && ev.target.closest && ev.target.closest(".review .video-controls .ui-vp-progress");
+        if (!wrap) return;
+        if (ev.relatedTarget && wrap.contains(ev.relatedTarget)) return;
+        this.uiHideVpPeek(wrap);
+      };
+      root.addEventListener("pointermove", onMove, true);
+      root.addEventListener("pointerout", onOut, true);
+      this._uiCleanupFns.push(() => {
+        root.removeEventListener("pointermove", onMove, true);
+        root.removeEventListener("pointerout", onOut, true);
+      });
+    },
+
+    uiHideVpPeek(wrap) {
+      this._uiVpScrubSeq = (this._uiVpScrubSeq || 0) + 1;
+      this.uiVpPeek.show = false;
+      this.uiVpPeek.img = "";
+      const scope = wrap || document;
+      scope.querySelectorAll(".ui-vp-peek").forEach(el => { el.hidden = true; });
     },
   },
 };

@@ -2815,32 +2815,68 @@
               <strong>选段 {{trimRange ? videoClock(trimRange.end-trimRange.start) : '—'}}</strong>
               <span v-if="trimRange">{{videoClock(trimRange.start)}} 至 {{videoClock(trimRange.end)}}</span>
               <span v-else role="alert">请输入有效范围，至少 0.50 秒，最多两位小数</span>
+              <span class="ui-vernier-badge" v-if="uiTrimDrag">{{uiVernierRateLabel}}</span>
               <span class="flex1"></span>
               <button class="btn btn-sm btn-ghost" @click="trimWhole">恢复整段</button>
               <button class="btn btn-sm btn-ghost" @click="previewTrim(trimRange)" :disabled="!trimRange || reviewFailed">预览选段</button>
             </div>
-            <div class="clip-endpoint" v-for="p in [{key:'inVal',name:'入点',hotkey:'I'},{key:'outVal',name:'出点',hotkey:'O'}]" :key="p.key">
-              <span>{{p.name}}</span>
-              <input type="range" class="trim-range" :aria-label="p.name+'滑杆'" :aria-valuetext="videoClock(trimDlg[p.key])"
-                     min="0" :max="(videoCs(trimDur)/100).toFixed(2)" step="0.01" :value="trimDlg[p.key]"
-                     @input="setTrimCs(p.key,videoCs($event.target.value))"/>
-              <div class="clip-step">
-                <template v-for="n in [-1,1]" :key="n">
-                  <input v-if="n===1" class="input" type="text" inputmode="decimal" :aria-label="p.name+'（秒）'"
-                         :value="trimDlg[p.key]" @input="setTrim(p.key,$event.target.value,false)" @change="trimInput(p.key)"
-                         @keydown="trimFieldKey($event,p.key)"/>
-                  <button class="btn btn-ghost btn-sm" :aria-label="p.name+(n===1 ? '增加' : '减少')+'0.01秒'"
-                          @pointerdown="holdTrimStep($event,p.key,n)" @lostpointercapture="stopTrimStep"
-                          @pointerup="stopTrimStep" @pointercancel="stopTrimStep" @click="!$event.detail && stepTrim(p.key,n)">
-                    {{n===1 ? '+' : '−'}}0.01
-                  </button>
-                </template>
+            <!-- 统一双手柄精裁轴（07·29 区间滑块 + 04·01 下拉游标精调 + 11·29 悬停预览） -->
+            <div class="ui-trim-strip-wrap">
+              <div class="ui-trim-ticks" aria-hidden="true">
+                <span v-for="(tk, idx) in uiTrimTicks" :key="idx">{{tk}}</span>
               </div>
-              <button class="btn btn-sm btn-ghost" @click="trimPoint(p.key)" :aria-keyshortcuts="p.hotkey">设为{{p.name}} <kbd>{{p.hotkey}}</kbd></button>
+              <div class="ui-trim-track" ref="uiTrimTrack" role="group" aria-label="裁剪时间轴：拖动左右手柄调入出点，按住向下拉可减速精调"
+                   @pointerdown="uiTrimTrackDown" @pointermove="uiTrimTrackMove"
+                   @pointerup="uiTrimTrackUp" @pointercancel="uiTrimTrackLost" @lostpointercapture="uiTrimTrackLost"
+                   @pointerleave="!uiTrimDrag && uiHideTrimPeek()">
+                <div class="ui-trim-shade ui-trim-shade-l" :style="{width: uiTrimInPct + '%'}"></div>
+                <div class="ui-trim-shade ui-trim-shade-r" :style="{width: Math.max(0, 100 - uiTrimOutPct) + '%'}"></div>
+                <div class="ui-trim-band" :style="{left: uiTrimInPct + '%', width: Math.max(0, uiTrimOutPct - uiTrimInPct) + '%'}"></div>
+                <div class="ui-trim-playhead" :style="{left: uiTrimPlayheadPct + '%'}" aria-hidden="true"></div>
+                <div class="ui-trim-hoverline" v-if="uiTrimPeek.show && !uiTrimPeek.dragging" :style="{left: uiTrimPeek.hoverLinePct + '%'}" aria-hidden="true"></div>
+                <button type="button" class="ui-trim-handle is-in" data-name="入点" role="slider" aria-label="入点滑杆"
+                        :aria-valuemin="0" :aria-valuemax="Math.max(0, (uiTrimOutCs - 50) / 100)" :aria-valuenow="uiTrimInCs / 100"
+                        :aria-valuetext="videoClock(uiTrimInCs / 100)" :aria-grabbed="uiTrimDrag && uiTrimDrag.which==='inVal' ? 'true' : null"
+                        :style="{left: uiTrimInPct + '%'}"
+                        @pointerdown="uiTrimHandleDown('inVal', $event)" @keydown="uiTrimHandleKey('inVal', $event)"></button>
+                <button type="button" class="ui-trim-handle is-out" data-name="出点" role="slider" aria-label="出点滑杆"
+                        :aria-valuemin="Math.min(trimDur, (uiTrimInCs + 50) / 100)" :aria-valuemax="trimDur" :aria-valuenow="uiTrimOutCs / 100"
+                        :aria-valuetext="videoClock(uiTrimOutCs / 100)" :aria-grabbed="uiTrimDrag && uiTrimDrag.which==='outVal' ? 'true' : null"
+                        :style="{left: uiTrimOutPct + '%'}"
+                        @pointerdown="uiTrimHandleDown('outVal', $event)" @keydown="uiTrimHandleKey('outVal', $event)"></button>
+                <div class="ui-vernier-guide" v-if="uiTrimDrag && uiTrimDrag.dy >= 24"
+                     :style="{left: (uiTrimDrag.which==='inVal' ? uiTrimInPct : uiTrimOutPct) + '%', height: Math.min(96, uiTrimDrag.dy) + 'px'}" aria-hidden="true"></div>
+                <div class="ui-scrub-peek" v-if="uiTrimPeek.show" :style="{left: uiTrimPeek.left + 'px'}" aria-hidden="true">
+                  <img v-if="uiTrimPeek.img" :src="uiTrimPeek.img" alt=""/>
+                  <span class="ui-scrub-peek-row">
+                    <span>{{videoClock(uiTrimPeek.sec)}}</span>
+                    <span class="ui-scrub-peek-rate" v-if="uiTrimPeek.rate">{{uiTrimPeek.rate}}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-trim-controls">
+              <div class="ui-trim-ctl-group" v-for="p in [{key:'inVal',name:'入点',hotkey:'I'},{key:'outVal',name:'出点',hotkey:'O'}]" :key="p.key">
+                <span>{{p.name}}</span>
+                <div class="clip-step">
+                  <template v-for="n in [-1,1]" :key="n">
+                    <input v-if="n===1" class="input" type="text" inputmode="decimal" :aria-label="p.name+'（秒）'"
+                           :value="trimDlg[p.key]" @input="setTrim(p.key,$event.target.value,false)" @change="trimInput(p.key)"
+                           @keydown="trimFieldKey($event,p.key)"/>
+                    <button class="btn btn-ghost btn-sm" :aria-label="p.name+(n===1 ? '增加' : '减少')+'0.01秒'"
+                            @pointerdown="holdTrimStep($event,p.key,n)" @lostpointercapture="stopTrimStep"
+                            @pointerup="stopTrimStep" @pointercancel="stopTrimStep" @click="!$event.detail && stepTrim(p.key,n)">
+                      {{n===1 ? '+' : '−'}}0.01
+                    </button>
+                  </template>
+                </div>
+                <button class="btn btn-sm btn-ghost" @click="trimPoint(p.key)" :aria-keyshortcuts="p.hotkey">设为{{p.name}} <kbd>{{p.hotkey}}</kbd></button>
+              </div>
+              <span class="flex1"></span>
+              <button class="link-btn" @click="setTrimCs('outVal',videoCs(trimDur))">{{trimDlg.toEnd ? '✓ 已取到片尾' : '取到片尾'}}</button>
             </div>
             <div class="clip-tip">
-              <span>空格 播放 / 暂停　·　↑ ↓ 微调 0.01 秒　·　Shift + ↑ ↓ 调整 0.10 秒</span>
-              <button class="link-btn" @click="setTrimCs('outVal',videoCs(trimDur))">{{trimDlg.toEnd ? '✓ 已取到片尾' : '取到片尾'}}</button>
+              <span role="status">{{uiTrimStatus || '拖动左右手柄调裁点，按住向下拉减速至 1/2× / 1/4× / 1/10× · Esc 撤回本次拖动 · ↑↓ 微调 0.01 秒'}}</span>
             </div>
           </fieldset>
         </div>
@@ -3774,9 +3810,15 @@
         <svg viewBox="0 0 24 24"><path :d="playing ? 'M8 5v14M16 5v14' : 'M6 4l13 8-13 8z'"/></svg>
       </button>
       <time class="video-now">{{videoClock(elapsed)}}</time>
-      <input type="range" aria-label="视频进度" :aria-valuetext="videoClock(elapsed)+' / '+videoClock(length)"
-             min="0" :max="length || 0" step="0.01" :value="elapsed" :disabled="!ready"
-             @input="seek(start + Number($event.target.value))"/>
+      <span class="ui-vp-progress">
+        <input type="range" aria-label="视频进度" :aria-valuetext="videoClock(elapsed)+' / '+videoClock(length)"
+               min="0" :max="length || 0" step="0.01" :value="elapsed" :disabled="!ready"
+               @input="seek(start + Number($event.target.value))"/>
+        <span class="ui-vp-peek" hidden aria-hidden="true">
+          <img hidden alt=""/>
+          <span class="ui-vp-peek-t"></span>
+        </span>
+      </span>
       <time class="video-total">{{videoClock(length)}}</time>
       <button type="button" :aria-label="muted ? '取消静音' : '静音'" :title="muted ? '取消静音' : '静音'"
               @click="$refs.video.muted = !muted">

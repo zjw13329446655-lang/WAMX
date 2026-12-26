@@ -1193,3 +1193,300 @@ html[data-motion="reduce"] .cand-tabs .seg.ui-underline-tabs .ui-ul-bar {
     animation: none !important;
   }
 }
+
+/* ============================================================
+   G4 · 共用精裁 (14-16)
+   14 (07·29) 区间滑块 · 15 (04·01) 游标滑块 · 16 (11·29) 拖动预览
+   ============================================================ */
+
+/* 统一精裁时间轴：双手柄 + 游标下拉精调 + 悬停预览 */
+.clip-range {
+  position: relative;
+  z-index: 8;
+}
+.ui-trim-strip-wrap {
+  position: relative;
+  padding: 18px 16px 18px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ui-trim-ticks {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  font: 500 11px/1.2 var(--font-num, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  pointer-events: none;
+}
+.ui-trim-track {
+  position: relative;
+  height: 44px;
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--text-1) 5%, var(--bg-2)) 0px,
+      color-mix(in srgb, var(--text-1) 5%, var(--bg-2)) 58px,
+      var(--line-1) 58px,
+      var(--line-1) 60px
+    );
+  border: 1px solid var(--line-2);
+  cursor: crosshair;
+  touch-action: none;
+}
+.ui-trim-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, #0b1114 48%, transparent);
+  pointer-events: none;
+}
+.ui-trim-shade-l { left: 0; border-radius: 7px 0 0 7px; }
+.ui-trim-shade-r { right: 0; border-radius: 0 7px 7px 0; }
+.ui-trim-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-block: 2.5px solid var(--selection-edge);
+  background: color-mix(in srgb, var(--selection-edge) 12%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+.ui-trim-playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #ff7c4c;
+  box-shadow: 0 0 3px rgba(0, 0, 0, .45);
+  pointer-events: none;
+  z-index: 3;
+}
+.ui-trim-playhead::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  border-top: 6px solid #ff7c4c;
+  border-inline: 5px solid transparent;
+}
+.ui-trim-hoverline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--text-1);
+  opacity: .75;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 入点 / 出点双手柄（禁止倾斜气泡，采用稳定垂直游标手柄） */
+.ui-trim-handle {
+  position: absolute;
+  top: -3px;
+  height: calc(100% + 6px);
+  width: 16px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--selection-edge) 75%, #000);
+  background: var(--aurora-grad, var(--selection-edge));
+  color: var(--selection-ink, #0f241e);
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 4;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
+  transition: box-shadow 140ms ease, filter 140ms ease;
+}
+.ui-trim-handle.is-in {
+  transform: translateX(-100%);
+  border-radius: 6px 0 0 6px;
+}
+.ui-trim-handle.is-out {
+  border-radius: 0 6px 6px 0;
+}
+.ui-trim-handle::before {
+  content: "";
+  display: block;
+  width: 3px;
+  height: 16px;
+  border-inline: 1.5px solid currentColor;
+  opacity: .72;
+}
+.ui-trim-handle::after {
+  content: attr(data-name);
+  position: absolute;
+  top: calc(100% + 4px);
+  font: 500 11px/1.1 var(--font-ui);
+  color: var(--text-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ui-trim-handle:hover {
+  filter: brightness(1.04);
+}
+.ui-trim-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  z-index: 6;
+}
+.ui-trim-handle[aria-grabbed="true"] {
+  z-index: 7;
+  box-shadow: 0 0 0 3px var(--selection-fill), 0 3px 10px rgba(0, 0, 0, .28);
+}
+
+/* 游标下拉牵引线（按住手柄向下拉出精调档位时可见） */
+.ui-vernier-guide {
+  position: absolute;
+  top: 100%;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: linear-gradient(to bottom, var(--selection-edge), transparent);
+  pointer-events: none;
+  z-index: 5;
+}
+.ui-vernier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font: 600 var(--fs-11)/1.35 var(--font-num, var(--font-ui));
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+  border: 1px solid color-mix(in srgb, var(--selection-edge) 35%, transparent);
+}
+
+/* 悬停 / 拖动预览浮卡（精裁时间轴与视频播放器进度条共用视觉语言） */
+.ui-scrub-peek {
+  position: absolute;
+  bottom: calc(100% + 22px);
+  left: 0;
+  z-index: 30;
+  min-width: 96px;
+  max-width: 168px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: rgba(16, 20, 22, .94);
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  text-align: center;
+  pointer-events: none;
+  font: 600 12px/1.3 var(--font-num, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+}
+.ui-scrub-peek img {
+  display: block;
+  width: 144px;
+  height: 81px;
+  object-fit: cover;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  background: #0d1012;
+}
+.ui-scrub-peek-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ui-scrub-peek-rate {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--brand-400, #68e6bd) 24%, transparent);
+  color: var(--brand-300, #84f4cf);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+/* 精裁下方紧凑数值与快捷键行（适配 1024×700 与 1366×800 零溢出） */
+.ui-trim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.ui-trim-ctl-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.ui-trim-ctl-group > span:first-child {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.ui-trim-ctl-group kbd {
+  font: var(--fs-11) var(--font-ui);
+  color: var(--text-2);
+}
+
+/* 视频播放器进度条悬停预览封装（保护音量条固定 58px 宽） */
+.video-controls .ui-vp-progress {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.video-controls .ui-vp-progress input[type="range"] {
+  width: 100%;
+  flex: 1;
+}
+.video-controls > input[aria-label="视频音量"] {
+  flex: none;
+  width: 58px;
+}
+.ui-vp-peek {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 0;
+  z-index: 35;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(16, 20, 22, .94);
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  font: 600 12px/1.3 var(--font-num, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ui-vp-peek img {
+  display: block;
+  width: 140px;
+  height: 78px;
+  object-fit: cover;
+  border-radius: 5px;
+  margin-bottom: 4px;
+  background: #0d1012;
+}
+
+@media (max-width: 1120px) {
+  .ui-trim-track { height: 36px; }
+  .ui-trim-strip-wrap { padding: 15px 16px 15px; }
+  .ui-trim-controls { gap: 6px 8px; }
+  .ui-trim-controls .clip-step .input { width: 68px; }
+  .ui-trim-controls .btn-sm { padding-inline: 6px; }
+}
+html[data-motion="reduce"] .ui-trim-handle {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-trim-handle {
+    transition: none !important;
+  }
+}
