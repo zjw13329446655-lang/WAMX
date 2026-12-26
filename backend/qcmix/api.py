@@ -251,9 +251,13 @@ def music_upload(files: list[UploadFile] = File(...)):
     with db.connect() as conn:
         for f in files:
             try:
-                data = f.file.read()
-            except Exception:
-                data = b""
+                if f.size is not None and f.size > music_mod.MAX_MUSIC_BYTES:
+                    errors.append({"name": f.filename or "", "reason": "音乐不能超过 50MB"})
+                    continue
+                data = f.file.read(music_mod.MAX_MUSIC_BYTES + 1)
+            except OSError as e:
+                errors.append({"name": f.filename or "", "reason": library._human_error(e)})
+                continue
             try:
                 m = music_mod.save_music(conn, f.filename or "", data)
                 ids.append(m["id"])

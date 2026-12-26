@@ -11,13 +11,15 @@
 from __future__ import annotations
 
 import base64
+import os
+import unicodedata
 import subprocess
 import uuid
 from array import array
 from functools import lru_cache
 from pathlib import Path
 
-from . import db, naming, utils
+from . import db, library, naming, utils
 
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac"}
 MAX_MUSIC_BYTES = 50 * 1024 * 1024
@@ -140,29 +142,35 @@ def save_music(conn, filename: str, data: bytes) -> dict:
     db.MUSIC_DIR.mkdir(parents=True, exist_ok=True)
     # 先落临时文件让 ffprobe 探测（探测失败不留垃圾），通过后再改名进库。
     tmp = db.MUSIC_DIR / f".upload-{uuid.uuid4().hex}{ext}"
+    def key(value):
+        return unicodedata.normalize("NFC", value.casefold())
+
+    published = created = False
     try:
-        tmp.write_bytes(data)
+        with tmp.open("xb") as f:
+            created = True
+            f.write(data)
         meta = _probe_audio(tmp)
         base = naming.sanitize_stem(Path(original).stem, fallback="音乐")
-        n = 0
-        while True:
-            n += 1
+        # 探测结束才拿写锁。防止两份同时投递相互覆盖，缺失文件也保留原有名称。
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        reserved = {key(row[0]) for row in conn.execute("SELECT path FROM music")}
+        before = tmp.lstat()
+        for n in range(1, 1001):
             stem = base if n == 1 else f"{base}-{n}"
             path = db.MUSIC_DIR / f"{stem}{ext}"
             rel = path.relative_to(db.LIBRARY_ROOT).as_posix()
-            dup = conn.execute("SELECT 1 FROM music WHERE path = ?", (rel,)).fetchone()
-            if not path.exists() and dup is None:
-                break
-            if n > 999:
-                raise ValueError("同名音乐过多，请先清理音乐库")
-        tmp.replace(path)
-    except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-    try:
+            if key(rel) in reserved:
+                continue
+            try:
+                library.publish_exclusive(tmp, path)
+            except FileExistsError:
+                continue
+            published = True
+            break
+        else:
+            raise ValueError("同名音乐过多，请先清理音乐库")
         cur = conn.execute(
             "INSERT INTO music (name, path, duration, size_bytes, sample_rate, channels) "
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -170,11 +178,27 @@ def save_music(conn, filename: str, data: bytes) -> dict:
         )
         conn.commit()
     except Exception:
+        # 已提交但连接中断时不能反删文件。回滚后在写锁内只清理仍属于本次上传的副本。
+        conn.rollback()
+        if published:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                now = path.lstat()
+                if (before.st_ino and os.path.samestat(before, now) and before.st_size == now.st_size
+                        and before.st_mtime_ns == now.st_mtime_ns
+                        and not conn.execute("SELECT 1 FROM music WHERE path=?", (rel,)).fetchone()):
+                    path.unlink()
+            except OSError:
+                pass
+            finally:
+                conn.rollback()
+        raise
+    finally:
         try:
-            path.unlink(missing_ok=True)
+            if created:
+                tmp.unlink(missing_ok=True)
         except OSError:
             pass
-        raise
     return get_music(conn, cur.lastrowid)
 
 
