@@ -556,9 +556,16 @@ html[data-motion="reduce"] .ui-tilt-bubble {
   background: none;
   box-shadow: none;
   padding: 0;
+  min-width: 0;
+}
+.lib-sheet.auto-grid .loading-grid .sk-card {
+  width: 100%;
+  max-width: max(110px, calc((50cqh - 52px) * .5625));
+  justify-self: center;
 }
 .lib-sheet .loading-grid .sk-info {
-  padding: 7px 3px 0;
+  /* 卡片标题与元信息共 43px，骨架文字上下留白。 */
+  padding: 10px 3px 3px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -579,8 +586,9 @@ html[data-motion="reduce"] .ui-tilt-bubble {
 .ui-loading-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 4px;
+  gap: 2px;
+  /* .lib-cols 表头 32px，第一行上边距 2px。 */
+  padding-top: 34px;
 }
 .ui-sk-row {
   display: grid;
@@ -716,6 +724,9 @@ html[data-motion="reduce"] .ui-tilt-bubble {
   width: 100%;
   min-width: 0;
 }
+.lib-sheet .card-info .name:has(.ui-inline-edit-wrap) {
+  overflow: visible;
+}
 .rename-inline {
   width: 100%;
   min-width: 0;
@@ -745,19 +756,24 @@ html[data-motion="reduce"] .ui-tilt-bubble {
   color: var(--red);
   font-weight: 500;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 .review-head .ui-detail-rename-box {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   pointer-events: auto;
+  min-width: 0;
 }
 .review-head .ui-detail-rename-box .ui-rename-err {
   background: var(--bg-1);
   border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
   padding: 2px 8px;
   border-radius: var(--r-pill);
+  max-width: 45%;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ------------------------------------------------------------

@@ -53,7 +53,8 @@
   display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--tile-min)),1fr));
   padding:0; gap:14px;
 }
-.lib-sheet:not(.listing) .content-body { container-type:size; }
+.lib-sheet:not(.listing) .content-body,
+.lib-sheet.listing .content-body:has(> .ui-ingest-overlay) { container-type:size; }
 .lib-sheet.auto-grid .grid .card {
   width:100%; max-width:max(110px,calc((50cqh - 52px) * .5625)); justify-self:center;
 }
@@ -188,7 +189,13 @@ html[data-transparency="solid"] :is(.lib-switch,.review-head .btn-icon) { backgr
 }
 
 /* 当前槽位的占用和本轮选择分别表达。 */
-.lib-origin select { font-size:var(--fs-12); height:30px; padding-block:0; }
+.lib-origin select { font-size:var(--fs-12); height:30px; padding-block:0;
+  background-repeat:no-repeat; background-position:right 10px center; }
+.lib-sheet .content-body:has(> .ui-ingest-panel) > .empty { min-height:0; padding:12px 0; }
+.lib-sheet .empty ~ .ui-ingest-panel { position:relative; bottom:auto; }
+.lib-sheet .ui-ingest-panel :is(.ui-dropzone-target, .ui-ingest-choice button),
+.lib-sheet .ui-dropzone, .lib-sheet .ui-ingest-overlay-card { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.lib-sheet .ui-ingest-choice button { height:auto; min-height:30px; }
 [aria-labelledby="picker-title"] .modal-box { max-height:92vh; display:flex; flex-direction:column; }
 #picker-title, [aria-labelledby="picker-title"] .modal-foot .left {
   min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;

@@ -71,6 +71,76 @@ const libraryWorkspace = {
     clearTimeout(this.searchTimer);
   },
   methods: {
+    async submitIngest(rows, checkOnly = false) {
+      const state = this.uiIngest;
+      if (state.busy || !state.snapshot) return;
+      if (!rows.length) { state.status = "error"; return; }
+      this.importBusy = state.busy = true;
+      state.status = checkOnly ? "processing" : "uploading";
+      this.importPercent = state.percent = 0;
+      this.importTotal = rows.length;
+      this.importError = null;
+      this.bcClearReceipt();
+      if (!checkOnly) {
+        state.batchId = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+        rows.forEach((row, index) => Object.assign(row, { batch: state.batchId, index, status: "uploading" }));
+      }
+      const id = state.batchId;
+      const valid = data => data?.batchId === id && Array.isArray(data.items) &&
+        data.items.length === rows.length && data.items.every((x, index) => x.index === index);
+      let data, rejected;
+      try {
+        if (!checkOnly) {
+          try { data = await this.uploadFiles(rows.map(row => row.file), state.snapshot, id); }
+          catch (e) {
+            // 只有明确拒绝整个请求时，才能断言没有写入。
+            if ([400, 413, 422].includes(e.status)) rejected = this.errText(e);
+          }
+        }
+        if (!rejected && !valid(data)) {
+          state.status = "processing";
+          try { data = await this.api("/api/upload/status?batch_id=" + encodeURIComponent(id)); }
+          catch { data = null; }
+        }
+        const results = valid(data) ? data.items : [];
+        rows.forEach((row, index) => {
+          const result = results[index];
+          if (result?.status === "done" && Number.isSafeInteger(result.mediaId) && result.mediaId > 0) {
+            Object.assign(row, { status: "ok", mediaId: result.mediaId, reason: "已入库", file: null });
+          } else if (rejected || result?.status === "failed") {
+            Object.assign(row, { status: "err", reason: rejected || result.reason || "入库失败" });
+          } else {
+            row.status = "unknown";
+            row.reason = data?.status === "processing" ? "服务仍在处理，请稍后核对" : "结果待核对";
+          }
+        });
+        const n = state.items.filter(x => x.status === "ok").length;
+        const unknown = state.items.some(x => x.status === "unknown");
+        state.status = unknown ? "unknown" : n === state.items.length ? "done" : n ? "partial" : "error";
+        state.percent = unknown ? 0 : 100;
+        if (n) this.bcSetReceipt("已入库 " + n + " 项 · " + state.targetLabel, "lib", n === state.items.length ? "ok" : "info");
+        if (n || unknown) await this.refreshIngest();
+      } finally {
+        state.busy = this.importBusy = false;
+        this.importPercent = 0;
+      }
+    },
+    checkIngestReceipt() {
+      const state = this.uiIngest;
+      if (state.status === "unknown") return this.submitIngest(state.items.filter(x => x.batch === state.batchId), true);
+    },
+    async refreshIngest() {
+      const state = this.uiIngest;
+      const batch = state.batchId;
+      const loads = [this.loadStats(), this.loadFolders(), this.loadTags()];
+      // 用户正在审片、翻页或切换筛选时，不能用旧页结果覆盖新请求。
+      if (this.detail) this.refreshOnClose = true;
+      else if (this.loading || this.loadingMore) this.refreshAfterRead = true;
+      else loads.push(this.loadMedia(false, true,
+        state.items.filter(item => item.status === "ok" || item.status === "unknown").length));
+      const result = await Promise.allSettled(loads);
+      if (batch === state.batchId) state.refreshError = result.some(x => x.status === "rejected" || x.value === false);
+    },
     pathLabel(m) {
       return { missing:"文件失效", review:"待核对", offline:"暂不可用" }[m.status] || "";
     },

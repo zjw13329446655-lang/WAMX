@@ -937,6 +937,9 @@ fn main() {
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
+            // 由 WebView 以 DOM File 交付素材与音乐。WebView2 的 Tauri 拖放处理器
+            // 会截获 HTML5 drop，且路径事件不应用作第二个导入入口。
+            .disable_drag_drop_handler()
             .title(WINDOW_TITLE)
             .inner_size(win_w, win_h)
             .min_inner_size(min_w, min_h);

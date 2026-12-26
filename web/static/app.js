@@ -52,7 +52,7 @@ const app = createApp({
       folder: null, tag: null, kind: "", status: "", q: "", unfiled: false,
       stats: { media: 0, clips: 0, missing: 0, unfiled: 0 },
       statsView: { media: 0, clips: 0, missing: 0, unfiled: 0 },
-      loading: false, loadError: "",
+      loading: true, loadError: "",
       loadingMore: false, noMore: false,
       enterIds: [], enterDelays: {}, enterTimer: null,
       settingsOpen: false, themeMode: "system",
@@ -1963,10 +1963,13 @@ const app = createApp({
 
     // ---------- 素材库 ----------
     async loadStats() {
+      const request = this._statsRequest = (this._statsRequest || 0) + 1;
       try {
-        this.stats = await this.api("/api/stats");
+        const stats = await this.api("/api/stats");
+        if (request !== this._statsRequest) return;
+        this.stats = stats;
         this.rollStats();
-      } catch (e) {}
+      } catch (e) { return false; }
     },
     rollStats() {
       const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1988,12 +1991,18 @@ const app = createApp({
       requestAnimationFrame(step);
     },
     async loadFolders() {
-      try { this.folders = await this.api("/api/folders"); }
-      catch (e) { console.warn("加载文件夹失败", e); this.folders = []; }
+      const request = this._foldersRequest = (this._foldersRequest || 0) + 1;
+      try {
+        const result = await this.api("/api/folders");
+        if (request === this._foldersRequest) this.folders = result;
+      } catch (e) { console.warn("加载文件夹失败", e); return false; }
     },
     async loadTags() {
-      try { this.tags = await this.api("/api/tags"); }
-      catch (e) { console.warn("加载素材标签失败", e); this.tags = []; }
+      const request = this._tagsRequest = (this._tagsRequest || 0) + 1;
+      try {
+        const result = await this.api("/api/tags");
+        if (request === this._tagsRequest) this.tags = result;
+      } catch (e) { console.warn("加载素材标签失败", e); return false; }
     },
     async loadMusicTags() {
       try { this.musicTags = await this.api("/api/tags?scope=music"); }
@@ -2039,6 +2048,7 @@ const app = createApp({
         } else this.markEnter(d.items, append);
       } catch (e) {
         if (request !== this.libRequest) return;
+        if (keep && !this.loading) return false;
         if (append) {
           this.showToast(this.errText(e, "加载更多素材失败，请重试。"), "err");
         } else {
@@ -2047,6 +2057,10 @@ const app = createApp({
         }
       }
       this.loading = false; this.loadingMore = false;
+      if (this.refreshAfterRead) {
+        this.refreshAfterRead = false;
+        if (!this.loadError) await this.refreshIngest();
+      }
     },
     resetAndLoad() {
       clearTimeout(this.searchTimer);
@@ -2116,9 +2130,15 @@ const app = createApp({
       this._segObs = new MutationObserver(sync);
       this._segObs.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
     },
-    pickImport() {
+    pickImport(targeted = false) {
       const el = this.$refs.importInput;
-      if (el) el.click();
+      if (!el || !this.canReceiveFiles) return;
+      // 只有明示目标的投递区自动归类，工具栏、菜单和快捷键仍普通复制。
+      this._importTarget = Object.freeze(targeted === true
+        ? { ...this.uiIngestTarget }
+        : { mode: "library", kind: this.importKind, shortLabel: "复制到资源库" });
+      this._importBack = document.activeElement;
+      el.click();
     },
     enterDelay(id) { return this.enterDelays[id] || 0; },
 
@@ -2290,55 +2310,35 @@ const app = createApp({
         this.scanRoots = this.scanRoots.filter(x => x.id !== r.id);
       } catch (e) { this.showToast("移除失败：" + this.errText(e), "err"); }
     },
-    async upload(ev) {
-      const files = ev.target.files;
-      if (!files.length || this.importBusy) { ev.target.value = ""; return; }
-      /* 先拷贝成数组再清空 input，否则 value="" 会把 live FileList 一起清掉 */
-      const list = Array.from(files);
+    upload(ev) {
+      const files = Array.from(ev.target.files || []);
       ev.target.value = "";
-      const kindLabel = this.importKind === "clip" ? "片段" : "文件";
-      this.importError = null;
-      this.bcClearReceipt();
-      this.importBusy = true;
-      this.importTotal = list.length;
-      this.importPercent = 0;
-      const fd = new FormData();
-      list.forEach(f => fd.append("files", f));
-      try {
-        const d = await this.uploadFiles(fd);
-        const errs = d.errors || [];
-        if (errs.length) {
-          console.warn("[upload] 失败明细", errs);
-          this.importError = {
-            title: errs.length + " 个" + kindLabel + "未导入",
-            reason: ((errs[0].name || "") + (errs[0].name ? " · " : "") + (errs[0].reason || "未知原因")).slice(0, 120),
-          };
-        } else {
-          this.bcSetReceipt("已导入 " + (d.ids ? d.ids.length : list.length) + " 个" + kindLabel, "lib");
-        }
-        this.loadMedia(); this.loadStats();
-      } catch (e) {
-        this.importError = { title: "导入失败", reason: this.errText(e) };
-      } finally {
-        this.importBusy = false;
-        this.importPercent = 0;
-      }
+      const target = this._importTarget;
+      this._importTarget = null;
+      if (target && files.length && this.canReceiveFiles) return this.uiStartIngest(files, target);
     },
-    /* v4.35：XHR 上传，把进度交给黑卡（fetch 拿不到上传进度） */
-    uploadFiles(fd) {
+    uploadFiles(files, snap, batchId) {
+      const params = new URLSearchParams({ kind: snap.kind, batch_id: batchId });
+      if (snap.mode === "folder") params.set("folder", snap.folderId);
+      if (snap.mode === "tag") params.set("tag_id", snap.tagId);
+      const fd = new FormData();
+      files.forEach(f => fd.append("files", f));
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/upload?kind=" + this.importKind);
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) this.importPercent = Math.min(99, Math.round((e.loaded / e.total) * 100));
+        xhr.open("POST", "/api/upload?" + params);
+        xhr.upload.onprogress = e => {
+          if (e.lengthComputable && e.total) {
+            this.importPercent = this.uiIngest.percent = Math.min(99, Math.round(100 * e.loaded / e.total));
+          }
         };
+        xhr.upload.onload = () => { this.uiIngest.status = "processing"; };
         xhr.onload = () => {
-          let body = {};
-          try { body = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
-          if (xhr.status >= 200 && xhr.status < 300) resolve(body.data || {});
-          else reject(new Error(body.detail || xhr.statusText || "上传失败"));
+          let body;
+          try { body = JSON.parse(xhr.responseText); } catch { return reject(new Error("未收到回执")); }
+          if (xhr.status === 200) resolve(body.data);
+          else reject(Object.assign(new Error(body.detail || "导入失败"), { status: xhr.status }));
         };
-        xhr.onerror = () => reject(new Error("无法连接本地服务"));
+        xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(new Error("未收到回执"));
         xhr.send(fd);
       });
     },
@@ -2582,6 +2582,12 @@ const app = createApp({
       return true;
     },
     onDocKeydown(e) {
+      if (e.key === "Escape" && this.nav === "lib" && !this.dialogDepth &&
+          (this.uiIngest.over || this.uiIngest.status === "ambiguous")) {
+        if (this.uiIngest.over) this.uiClearIngestHover();
+        else this.uiCloseIngestPanel();
+        return;
+      }
       if (this.uiComposing(e)) return;             /* 中文输入法组合中不触发快捷键 */
       if (this.upd.open) {
         if (e.key === "Escape") { e.preventDefault(); this.closeUpdate(); }

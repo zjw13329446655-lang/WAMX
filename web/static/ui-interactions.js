@@ -31,7 +31,7 @@ const uiInteractions = {
         percent: 0,
         targetLabel: "",
         snapshot: null,   /* { kind, mode, folderId, tagId, targetLabel } */
-        pendingFiles: [], /* 歧义目标等待确认的 File[] */
+        batchId: "", refreshError: false,
         items: [],        /* [{ id, name, file, status: 'pending'|'uploading'|'ok'|'err', reason }] */
         hasDirWarning: false,
       },
@@ -181,11 +181,17 @@ const uiInteractions = {
 
     /* 是否展示常驻投递区（仅全库空 / 单一空文件夹 / 单一空标签；搜索或组合条件查空展示 10·15） */
     uiLibPermanentDrop() {
-      if (!this.uiLibNoOtherFilters) return false;
+      if (!this.uiLibNoOtherFilters || this.loading || this.loadError || this.total || this.items.length) return false;
       if (this.folder !== null && this.tag !== null) return false;
       return true;
     },
 
+    canReceiveFiles() {
+      return this.nav === "lib" && !this.dialogDepth && !this.settingsOpen && !this.onboard.open &&
+        !this.license.gate && !this.license.overlay && !this.upd.open && !this.loading && !this.loadError &&
+        !this.importBusy && !this.uiIngest.busy && this.uiIngest.status !== "ambiguous" &&
+        this.uiIngest.status !== "unknown";
+    },
     uiIngestFailedCount() {
       return (this.uiIngest.items || []).filter(x => x.status === "err" && x.file).length;
     },
@@ -200,7 +206,7 @@ const uiInteractions = {
     "taskMusic.fade_in"(v) { this.uiSyncTiltValue("fadeIn", v, 0, 5); },
     "taskMusic.fade_out"(v) { this.uiSyncTiltValue("fadeOut", v, 0, 5); },
     gridSize(v) { this.uiSyncTiltValue("gridSize", v, 108, 244); },
-    nav(v) { if (v !== "lib") this.uiClearIngestHover(); },
+    canReceiveFiles(v) { if (!v) this.uiClearIngestHover(); },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
     detailRename() { this.uiDetailRenameErr = ""; this.uiRenameComposing = false; this.uiDetailRenameBusy = false; },
@@ -225,6 +231,15 @@ const uiInteractions = {
       }
       this.uiClearIngestHover();
     };
+    const preventNavigation = ev => {
+      if (Array.from(ev.dataTransfer?.types || []).includes("Files")) ev.preventDefault();
+    };
+    window.addEventListener("drop", preventNavigation, true);
+    window.addEventListener("dragover", preventNavigation, true);
+    this._uiCleanupFns.push(() => {
+      window.removeEventListener("drop", preventNavigation, true);
+      window.removeEventListener("dragover", preventNavigation, true);
+    });
     const onGlobalDragReset = () => this.uiClearIngestHover();
     const onGlobalKeyEsc = (ev) => {
       if (ev.key === "Escape" && this.uiIngest.over) this.uiClearIngestHover();
@@ -706,9 +721,9 @@ const uiInteractions = {
     },
 
     uiOnThumbLoad(m, ev) {
-      if (!m || m.id == null) return;
-      if (this.uiThumbState[m.id] === "err") return;
-      if (ev && ev.target && typeof PLACEHOLDER !== "undefined" && ev.target.src === PLACEHOLDER) {
+      if (!m || m.id == null || !ev.target.isConnected) return;
+      // 占位图的 load 不能冒认成功。同一 ID 在重查或重新关联后仍可恢复。
+      if (ev.target.src === PLACEHOLDER) {
         this.uiThumbState[m.id] = "err";
         return;
       }
@@ -716,6 +731,7 @@ const uiInteractions = {
     },
 
     uiOnThumbError(m, ev) {
+      if (!ev.target.isConnected || ev.target.src === PLACEHOLDER) return;
       if (m && m.id != null) this.uiThumbState[m.id] = "err";
       if (typeof this.onImgError === "function") this.onImgError(ev);
     },
@@ -726,10 +742,9 @@ const uiInteractions = {
       grid.querySelectorAll(".card[data-id] .thumb img").forEach(img => {
         const card = img.closest(".card[data-id]");
         const id = card && Number(card.getAttribute("data-id"));
-        if (!id || this.uiThumbState[id]) return;
-        if (img.complete && img.naturalWidth > 0) {
-          this.uiThumbState[id] = "ok";
-        }
+        if (!id || img.src === PLACEHOLDER) return;
+        if (img.complete && img.naturalWidth > 0) this.uiThumbState[id] = "ok";
+        else delete this.uiThumbState[id];
       });
     },
 
@@ -754,7 +769,7 @@ const uiInteractions = {
        IME 组合态保护 + Enter/blur 单次提交 + Esc 还原 + 失败留场修正
        ---------------------------------------------------------- */
     uiIsImeEvent(ev) {
-      return !!(this.uiRenameComposing || (ev && (ev.isComposing || ev.keyCode === 229)));
+      return this.uiRenameComposing || this.uiComposing(ev);
     },
 
     uiCancelCardRename() {
@@ -770,7 +785,10 @@ const uiInteractions = {
 
     async uiCommitCardRename(m, source, ev) {
       if (source === "enter" && this.uiIsImeEvent(ev)) return;
+      if (source === "enter") ev.preventDefault();
       if (this.renamingId !== m.id || this.uiRenameBusy) return;
+      // 失焦后可以开始下一条编辑。旧请求只更新自身的媒体，不关掉新的编辑框。
+      const current = () => this.renamingId === m.id && ev.target.isConnected;
       const v = (this.renameValue || "").trim();
       if (!v) {
         if (source === "blur") {
@@ -789,22 +807,24 @@ const uiInteractions = {
       try {
         const d = await this.patchMedia(m.id, { name: v });
         m.name = (d && d.name) || v;
+        if (!current()) return;
         this.renamingId = null;
         this.renameValue = "";
-        if (this.q || this.libSort === "name") this.loadMedia();
+        if (this.q || this.libSort === "name") await this.loadMedia(false, true);
         this.showToast("已重命名为「" + m.name + "」（仅软件内）", "ok");
         this.$nextTick(() => {
-          if (typeof this.focusMedia === "function") this.focusMedia(m.id);
+          if (source === "enter" && !this.renamingId && this.nav === "lib" && !this.dialogDepth) this.focusMedia(m.id);
         });
       } catch (e) {
         /* 失败保留原位可修正状态与用户输入，不丢稿 */
+        if (!current()) return this.showToast(this.errText(e), "err");
         this.uiRenameErr = this.errText ? this.errText(e, "重命名失败，请重试") : "重命名失败，请重试";
         this.$nextTick(() => {
           const inp = document.querySelector('.card[data-id="' + m.id + '"] .rename-inline');
-          if (inp) inp.focus({ preventScroll: true });
+          if (inp && current()) inp.focus({ preventScroll: true });
         });
       } finally {
-        this.uiRenameBusy = false;
+        if (current()) this.uiRenameBusy = false;
       }
     },
 
@@ -817,8 +837,10 @@ const uiInteractions = {
 
     async uiCommitDetailRename(source, ev) {
       if (source === "enter" && this.uiIsImeEvent(ev)) return;
+      if (source === "enter") ev.preventDefault();
       const m = this.detail;
       if (!m || !this.detailRename || this.uiDetailRenameBusy) return;
+      const current = () => this.detail === m && this.detailRename && ev.target.isConnected;
       const v = (this.detailRenameValue || "").trim();
       if (!v) {
         if (source === "blur") { this.uiCancelDetailRename(); return; }
@@ -834,16 +856,20 @@ const uiInteractions = {
       try {
         const d = await this.patchMedia(m.id, { name: v });
         m.name = (d && d.name) || v;
-        this.detailRename = false;
-        this.refreshOnClose = true;
+        if (current()) this.detailRename = false;
+        if (this.q || this.libSort === "name") {
+          if (this.detail) this.refreshOnClose = true;
+          else await this.loadMedia(false, true);
+        }
         this.showToast("已重命名为「" + m.name + "」（仅软件内）", "ok");
       } catch (e) {
+        if (!current()) return this.showToast(this.errText(e), "err");
         this.uiDetailRenameErr = this.errText ? this.errText(e, "重命名失败，请重试") : "重命名失败，请重试";
         this.$nextTick(() => {
-          if (this.$refs && this.$refs.reviewName) this.$refs.reviewName.focus({ preventScroll: true });
+          if (current()) this.$refs.reviewName?.focus({ preventScroll: true });
         });
       } finally {
-        this.uiDetailRenameBusy = false;
+        if (current()) this.uiDetailRenameBusy = false;
       }
     },
 
@@ -852,14 +878,13 @@ const uiInteractions = {
        外部文件精准识别 + 目标快照冻结 + 歧义目标确认 + 逐项进度与失败重试
        ---------------------------------------------------------- */
     uiIsExternalFileDrag(ev) {
-      if (window.__WAMX_INTERNAL_DRAG) return false;
-      if (this.nav !== "lib") return false;
-      if (this.dialogDepth > 0 || this.settingsOpen || this.detail || (this.trimDlg && this.trimDlg.open)) return false;
-      if (this.loading || this.loadError || this.importBusy || this.uiIngest.busy) return false;
-      const dt = ev && ev.dataTransfer;
-      if (!dt || !dt.types) return false;
-      const types = Array.from(dt.types);
-      return types.includes("Files");
+      if (!this.canReceiveFiles || this.dragRow || this.fwDragSlotId || window.__WAMX_INTERNAL_DRAG) return false;
+      const dt = ev.dataTransfer;
+      if (!Array.from(dt?.types || []).includes("Files")) return false;
+      // 类型不明时只能在落下后检查。悬停期间绝不访问内容或路径。
+      const entries = Array.from(dt.items || []).filter(item => item.kind === "file");
+      return ev.type === "drop" || !entries.length ||
+        entries.some(item => !item.type || /^(video\/|application\/octet-stream)/i.test(item.type));
     },
 
     uiClearIngestHover() {
@@ -884,10 +909,8 @@ const uiInteractions = {
     uiOnLibDragLeave(ev) {
       if (!this.uiIngest.over) return;
       const body = this.$refs && this.$refs.libBody;
-      this._uiIngestDepth = Math.max(0, (this._uiIngestDepth || 1) - 1);
-      if (this._uiIngestDepth === 0 || (body && !body.contains(ev.relatedTarget))) {
-        this.uiClearIngestHover();
-      }
+      if (ev.relatedTarget && body?.contains(ev.relatedTarget)) return;
+      this.uiClearIngestHover();
     },
 
     uiOnLibDrop(ev) {
@@ -896,69 +919,29 @@ const uiInteractions = {
       if (!valid) return;
       ev.preventDefault();
       ev.stopPropagation();
-
+      this._importBack = document.activeElement;
       const dt = ev.dataTransfer;
-      const entries = dt && dt.items ? Array.from(dt.items) : [];
-      let hasDir = false;
-      for (const it of entries) {
-        if (it.webkitGetAsEntry) {
-          const entry = it.webkitGetAsEntry();
-          if (entry && entry.isDirectory) hasDir = true;
-        }
-      }
-      const files = dt && dt.files ? Array.from(dt.files) : [];
-      if (!files.length && !hasDir) return;
-
-      const target = this.uiIngestTarget;
-      this.uiIngest.hasDirWarning = hasDir;
-      if (hasDir && !files.some(f => this.uiIsVideoFile(f))) {
-        this.uiIngest.status = "error";
-        this.uiIngest.targetLabel = target.shortLabel;
-        this.uiIngest.items = [{ id: "dir", name: "检测到系统文件夹", file: null, status: "err", reason: "请使用「扫描文件夹」保留原件，不默认递归复制" }];
-        return;
-      }
-
-      /* 文件夹与标签同时激活时，防静默双写：先由用户明确选择一个目标或取消 */
-      if (target.mode === "ambiguous") {
-        this.uiIngest.status = "ambiguous";
-        this.uiIngest.targetLabel = target.label;
-        this.uiIngest.snapshot = { ...target };
-        this.uiIngest.pendingFiles = files;
-        this.uiIngest.items = files.map((f, i) => ({ id: "p" + i, name: f.name, file: f, status: "pending", reason: "" }));
-        return;
-      }
-
-      this.uiStartIngest(files, {
-        mode: target.mode,
-        kind: target.kind,
-        kindText: target.kindText,
-        folderId: target.folderId,
-        tagId: target.tagId,
-        targetLabel: target.shortLabel,
-      });
+      const entries = Array.from(dt.items || []).filter(item => item.kind === "file");
+      const files = entries.length ? entries.map((item, index) => {
+        const entry = item.webkitGetAsEntry?.();
+        if (entry?.isDirectory) return { directory: true, name: entry.name };
+        return item.getAsFile?.() || dt.files[index];
+      }).filter(Boolean) : Array.from(dt.files || []);
+      if (files.length) this.uiStartIngest(files, this.uiIngestTarget);
     },
 
     uiResolveAmbiguousIngest(choice) {
-      const snap = this.uiIngest.snapshot;
-      const files = this.uiIngest.pendingFiles || [];
-      if (!snap || !files.length || choice === "cancel") {
-        this.uiCloseIngestPanel();
-        return;
-      }
-      const frozen = {
-        mode: choice,
-        kind: snap.kind,
-        kindText: snap.kindText,
+      const state = this.uiIngest;
+      if (state.status !== "ambiguous" || state.busy) return;
+      if (!["folder", "tag"].includes(choice)) return this.uiCloseIngestPanel();
+      const snap = state.snapshot;
+      state.snapshot = Object.freeze({
+        ...snap, mode: choice,
         folderId: choice === "folder" ? snap.folderId : null,
         tagId: choice === "tag" ? snap.tagId : null,
-        targetLabel: choice === "folder"
-          ? "归入文件夹「" + snap.folderName + "」"
-          : choice === "tag"
-            ? "添加标签「" + snap.tagName + "」"
-            : "复制到资源库",
-      };
-      this.uiIngest.pendingFiles = [];
-      this.uiStartIngest(files, frozen);
+      });
+      state.targetLabel = choice === "folder" ? "归入文件夹「" + snap.folderName + "」" : "添加标签「" + snap.tagName + "」";
+      this.submitIngest(state.items.filter(item => item.status === "pending"));
     },
 
     uiIsVideoFile(file) {
@@ -967,125 +950,45 @@ const uiInteractions = {
       return /\.(mp4|mov|m4v|mkv|avi|flv|webm|ts)$/i.test(file.name || "");
     },
 
-    async uiStartIngest(files, frozenSnapshot) {
-      const items = files.map((f, idx) => {
-        const okType = this.uiIsVideoFile(f);
-        return {
-          id: "ing_" + Date.now() + "_" + idx,
-          name: f.name || ("未命名_" + (idx + 1)),
-          file: f,
-          status: okType ? "pending" : "err",
-          reason: okType ? "" : "不支持的视频格式",
-        };
+    uiStartIngest(files, target) {
+      if (!this.canReceiveFiles || !files.length) return;
+      const state = this.uiIngest;
+      state.snapshot = Object.freeze({ ...target });
+      state.targetLabel = target.shortLabel;
+      state.refreshError = false;
+      state.hasDirWarning = files.some(f => f.directory);
+      state.items = files.map((file, i) => {
+        const reason = file.directory ? "文件夹请使用原位扫描" :
+          this.uiIsVideoFile(file) ? "" : "请选择视频文件，音乐请到音乐库导入";
+        return { id: i, name: file.name, file: reason ? null : file, status: reason ? "err" : "pending", reason };
       });
-      this.uiIngest.snapshot = frozenSnapshot;
-      this.uiIngest.targetLabel = frozenSnapshot.targetLabel;
-      this.uiIngest.items = items;
-      this.uiIngest.percent = 0;
-
-      const validItems = items.filter(x => x.status === "pending");
-      if (!validItems.length) {
-        this.uiIngest.status = "error";
+      if (target.mode === "ambiguous") {
+        state.status = "ambiguous";
+        this.$nextTick(() => this.$refs.ingestPanel?.querySelector(".ui-ingest-choice button")?.focus());
         return;
       }
-
-      this.uiIngest.busy = true;
-      this.uiIngest.status = "uploading";
-      validItems.forEach(x => { x.status = "uploading"; });
-
-      /* 抛出意图事件供 Codex / Tauri 原生桥去重或接管 */
-      try {
-        window.dispatchEvent(new CustomEvent("wamx:ingest-intent", {
-          detail: { snapshot: frozenSnapshot, count: validItems.length },
-        }));
-      } catch (e) {}
-
-      try {
-        let data;
-        if (typeof window.WAMX_INGEST_HANDLER === "function") {
-          data = await window.WAMX_INGEST_HANDLER(frozenSnapshot, validItems.map(x => x.file), (pct) => {
-            this.uiIngest.percent = Math.min(99, Math.max(0, Math.round(pct)));
-          });
-        } else {
-          data = await this.uiUploadIngestBatch(validItems.map(x => x.file), frozenSnapshot);
-        }
-        const errs = (data && data.errors) || [];
-        const errMap = new Map(errs.map(e => [e.name, e.reason || "入库失败"]));
-        for (const it of validItems) {
-          if (errMap.has(it.name)) {
-            it.status = "err";
-            it.reason = errMap.get(it.name);
-          } else {
-            it.status = "ok";
-            it.reason = "已入库";
-          }
-        }
-        const okCount = items.filter(x => x.status === "ok").length;
-        const errCount = items.filter(x => x.status === "err").length;
-        this.uiIngest.percent = 100;
-        this.uiIngest.status = errCount === 0 ? "done" : (okCount > 0 ? "partial" : "error");
-        if (okCount > 0) {
-          this.bcSetReceipt("已投递 " + okCount + " 项 · " + frozenSnapshot.targetLabel, "lib", errCount ? "info" : "ok");
-          this.loadMedia();
-          this.loadStats();
-          this.loadFolders();
-          this.loadTags();
-        }
-      } catch (e) {
-        const msg = this.errText ? this.errText(e, "投递失败") : "投递失败";
-        for (const it of validItems) {
-          if (it.status === "uploading") { it.status = "err"; it.reason = msg; }
-        }
-        this.uiIngest.status = items.some(x => x.status === "ok") ? "partial" : "error";
-      } finally {
-        this.uiIngest.busy = false;
-      }
-    },
-
-    uiUploadIngestBatch(files, snap) {
-      return new Promise((resolve, reject) => {
-        const params = new URLSearchParams({ kind: snap.kind || "video" });
-        if (snap.mode === "folder" && snap.folderId != null) params.set("folder", String(snap.folderId));
-        if (snap.mode === "tag" && snap.tagId != null) params.set("tag_id", String(snap.tagId));
-        const fd = new FormData();
-        files.forEach(f => fd.append("files", f));
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/upload?" + params.toString());
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const p = Math.round((e.loaded / e.total) * 100);
-            this.uiIngest.percent = Math.min(99, p);
-            if (p >= 100) this.uiIngest.status = "processing";
-          }
-        };
-        xhr.onload = () => {
-          let body = {};
-          try { body = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
-          if (xhr.status >= 200 && xhr.status < 300) resolve(body.data || {});
-          else reject(new Error(body.detail || xhr.statusText || "上传失败"));
-        };
-        xhr.onerror = () => reject(new Error("无法连接本地服务"));
-        xhr.send(fd);
-      });
+      return this.submitIngest(state.items.filter(item => item.status === "pending"));
     },
 
     uiRetryIngestFailed() {
-      if (this.uiIngest.busy || !this.uiIngest.snapshot) return;
-      const retryFiles = (this.uiIngest.items || [])
-        .filter(x => x.status === "err" && x.file && this.uiIsVideoFile(x.file))
-        .map(x => x.file);
-      if (!retryFiles.length) return;
-      this.uiStartIngest(retryFiles, this.uiIngest.snapshot);
+      if (!this.canReceiveFiles || !this.uiIngest.snapshot) return;
+      const failed = this.uiIngest.items.filter(it => it.status === "err" && it.file);
+      if (failed.length) return this.submitIngest(failed);
     },
 
     uiCloseIngestPanel() {
       if (this.uiIngest.busy) return;
       this.uiIngest.status = "";
       this.uiIngest.items = [];
-      this.uiIngest.pendingFiles = [];
       this.uiIngest.snapshot = null;
       this.uiIngest.percent = 0;
       this.uiIngest.hasDirWarning = false;
+      const back = this._importBack;
+      this._importBack = null;
+      this.$nextTick(() => {
+        const target = back?.isConnected && back !== document.body ? back : this.$refs.libSearch;
+        target?.focus({ preventScroll: true });
+      });
     },
   },
 };
