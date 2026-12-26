@@ -335,7 +335,7 @@ const app = createApp({
       return check;
     },
     taskCanStart() {
-      return !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
+      return !this.uiStepDrag && !this.uiStepEdit && !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
         && !this.taskCheck.busy && !this.taskCheck.error && !this.taskCheck.blocked
         && this.taskCheck.ready > 0 && !this.invalidMusic.length && !this.clipMusicIssue && !this.nameRuleIssue;
     },
@@ -2775,6 +2775,7 @@ const app = createApp({
       return dur ? Math.min(100, Math.max(0, this.musicPlayerPos * 100 / dur)) : 0;
     },
     stopAudition() {
+      this.uiWaveDrag = this.uiWaveHover.show = false;
       const a = this.$refs.auditionAudio;
       if (a) { try { a.pause(); } catch (e) {} }
       this.audioId = null; this.audioCtx = ""; this.audioPos = 0; this.audioTrimOut = null;
@@ -2868,7 +2869,7 @@ const app = createApp({
     },
     onAudioTimeUpdate() {
       const a = this.$refs.auditionAudio;
-      if (!a || !this.audioCtx) return;
+      if (!a || !this.audioCtx || a.readyState < 1 || a.currentSrc !== a.src) return;
       this.audioPos = a.currentTime || 0;
       if (this.audioTrimOut != null && a.currentTime >= this.audioTrimOut - 0.01) {
         const wasTrim = this.audioCtx === "trim";
@@ -2877,7 +2878,7 @@ const app = createApp({
       }
     },
     onAudioEnded() {
-      this.stopAudition();
+      if (this.$refs.auditionAudio?.ended) this.stopAudition();
     },
     onAudioError() {
       if (!this.audioCtx) return;

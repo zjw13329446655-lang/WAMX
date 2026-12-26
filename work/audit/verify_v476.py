@@ -164,6 +164,7 @@ def select_framework(pg) -> None:
     row.locator(".fw-pick").click()
     with pg.expect_response("**/api/tasks/preview") as preview:
         row.locator(".stepper input").fill("3")
+        row.locator(".stepper input").press("Tab")
     plan = preview.value.json()["data"]
     assert not plan["blocked"] and plan["total"] - plan["skipped"] == 3, plan
 

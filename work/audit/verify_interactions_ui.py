@@ -317,6 +317,7 @@ def task(page, reduced, writes):
     page.locator(".rail [aria-label=任务后台]").click()
     switch(page, "允许其他比例素材（自动填充）")
     page.locator(".config-col .fw-row .stepper input").fill("1")
+    page.locator(".config-col .fw-row .stepper input").press("Tab")
     page.locator(".task-next").click()
     switch(page, "统一响度")
     page.locator('[aria-label="命名预设"]').select_option("custom")

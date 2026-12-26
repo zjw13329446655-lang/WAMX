@@ -220,6 +220,11 @@ def check_naming(page, token):
 
 def exercise(page, root, cfg, bgm, output):
     count = page.locator(".config-col .fw-row", has_text=FW).locator(".stepper input")
+
+    def set_count(value):
+        count.fill(value)
+        count.press("Tab")
+
     groups = page.locator(".swap-head-group button")
     modes = page.locator(".swap-card")
     row = page.locator(".plan-row").first
@@ -229,7 +234,7 @@ def exercise(page, root, cfg, bgm, output):
     expect(groups.first).to_have_attribute("aria-pressed", "true")
     expect(modes.first).to_have_attribute("aria-pressed", "true")
     expect(modes.first).to_contain_text("组合去重")
-    data = checked_preview(page, lambda: count.fill("36"))
+    data = checked_preview(page, lambda: set_count("36"))
     r = data["rows"][0]
     assert (r["group_scope"], r["swap_mode"], r["capacity"], r["distinct"], r["repeated"]) == ("a","unique",36,36,0)
     expect(row).to_contain_text("1 × 4 × 3 × 3")
@@ -317,7 +322,7 @@ def exercise(page, root, cfg, bgm, output):
     expect(count).to_have_value("8")
     expect(page.locator(".check-plan")).to_have_text("16 条成片")
     checked_preview(page, square.click)
-    data = checked_preview(page, lambda: count.fill("50"))
+    data = checked_preview(page, lambda: set_count("50"))
     assert data["blocked"] and data["rows"][0]["overflow"] == 14
     expect(row).to_contain_text("14 条")
     shot(page, "overflow")
@@ -333,12 +338,12 @@ def exercise(page, root, cfg, bgm, output):
     refreshed = checked_preview(page, page.locator(".plan-shuffle").click)
     assert not refreshed["blocked"] and refreshed["rows"][0]["repeated"] == 14
     assert refreshed["items"][0]["selection_seed"] != data["items"][0]["selection_seed"]
-    data = checked_preview(page, lambda: count.fill("49"))
+    data = checked_preview(page, lambda: set_count("49"))
     assert data["blocked"]
-    count.fill("101")
+    set_count("101")
     expect(page.locator(".check-card")).to_contain_text("100 条")
     page.locator(".task-next").press("Control+Enter")
-    checked_preview(page, lambda: count.fill("50"))
+    checked_preview(page, lambda: set_count("50"))
     checked_preview(page, page.locator(".plan-reduce").click)
     expect(count).to_have_value("36")
     print("PASS 四种模式与范围独立，换一批，迟到响应，分尺寸超量、调整及重复授权失效")
@@ -373,7 +378,7 @@ def exercise(page, root, cfg, bgm, output):
     expect(modes.first).to_have_attribute("aria-pressed", "true")
     print("PASS 409 实际拒绝且保留草稿，挂起提交时连击只发一条，成功后重置")
 
-    checked_preview(page, lambda: count.fill("9"))
+    checked_preview(page, lambda: set_count("9"))
     queue.click()
     def replay(name, selector=".task-rerun"):
         button = page.locator(".task-row", has=page.get_by_text(name, exact=True)).locator(selector)

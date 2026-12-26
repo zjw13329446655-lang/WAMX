@@ -50,6 +50,7 @@ const uiInteractions = {
       uiWaveHover: { show: false, pct: 0, sec: 0 },
       uiWaveDrag: false,
       /* G5 · 19 (07·35) 任务框架计数器横拉加速暂存态（拖动时不触发预检风暴） */
+      uiStepEdit: null,
       uiStepDrag: null,  /* { fwId, pid, startX, startCount, startChecked, dx, dragging, previewCount, capHit, scaleX, lastTick } */
     };
   },
@@ -367,7 +368,7 @@ const uiInteractions = {
       this.uiWaveDrag = false;
     },
     taskTab(v) {
-      if (v !== "create" && this.uiStepDrag) this.uiStepFinish(true);
+      if (v !== "create") { this.uiStepFinish(true); this.uiStepEdit = null; }
     },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
@@ -397,6 +398,8 @@ const uiInteractions = {
       this.uiHideTrimPeek();
       this.uiHideVpPeek();
       this.uiStepFinish(true);
+      this.uiWaveDrag = false;
+      this.uiWaveHover.show = false;
     };
     const preventNavigation = ev => {
       if (Array.from(ev.dataTransfer?.types || []).includes("Files")) ev.preventDefault();
@@ -1690,7 +1693,7 @@ const uiInteractions = {
     uiStepValue(f) {
       const d = this.uiStepDrag;
       if (d && d.fwId === f.id && d.dragging) return d.previewCount;
-      return f.count;
+      return this.uiStepEdit?.id === f.id ? this.uiStepEdit.value : f.count;
     },
 
     uiStepIsPulling(f) {
@@ -1704,9 +1707,22 @@ const uiInteractions = {
     },
 
     uiStepInput(f, ev) {
-      const raw = ev && ev.target ? ev.target.value : "";
-      if (raw === "") { f.count = 0; this.taskClamp(f); return; }
-      f.count = Math.min(100, Math.max(0, Math.floor(Number(raw) || 0)));
+      this.uiStepEdit = { id: f.id, value: ev.target.value, invalid: ev.target.validity.badInput };
+    },
+
+    uiFinishStepEdit(f, undo = false) {
+      const draft = this.uiStepEdit;
+      if (draft?.id !== f.id) return;
+      this.uiStepEdit = null;
+      if (undo) return;
+      const value = Number(draft.value);
+      if (draft.invalid || !Number.isSafeInteger(value) || value < 0) {
+        this.showToast("请输入非负整数，已保留原条数", "err");
+        return;
+      }
+      // 保留用户输入的超限数以显示整单阻断，避免把 101 悄悄变成可以创建的 100。
+      if (value === f.count && (!value || f.checked)) return;
+      f.count = value;
       this.taskClamp(f);
     },
 
@@ -1715,6 +1731,7 @@ const uiInteractions = {
       const inp = ev.currentTarget;
       if (document.activeElement === inp) return; /* 正在编辑时保留原生光标选择 */
       ev.preventDefault();
+      if (this.uiStepEdit) document.activeElement?.blur();
       if (inp.setPointerCapture) {
         try { inp.setPointerCapture(ev.pointerId); } catch (e) {}
       }
@@ -1740,7 +1757,7 @@ const uiInteractions = {
       if (!d || !d.dx) return;
       const sign = Math.sign(d.dx);
       const next = d.previewCount + sign;
-      if (next < 0 || next > 100) {
+      if (next < 0 || (sign > 0 && next > 100)) {
         d.capHit = next > 100;
         return;
       }

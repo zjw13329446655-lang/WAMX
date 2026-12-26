@@ -1304,7 +1304,8 @@
               <input type="range" class="music-seek" min="0" :max="musicCurrent.duration" step=".01" :value="musicPlayerPos"
                      :aria-valuetext="fmtDur(musicPlayerPos) + ' / ' + fmtDur(musicCurrent.duration)" aria-label="试听进度"
                      :style="{'--played': musicProgressPct() + '%'}"
-                     @pointerdown="uiWaveDrag=true" @pointerup="uiWaveDrag=false" @pointercancel="uiWaveDrag=false"
+                     @pointerdown="uiWaveDrag=true" @pointerup="uiWaveDrag=false" @pointercancel="uiWaveDrag=false; uiOnWaveLeave()"
+                     @lostpointercapture="uiWaveDrag=false; uiOnWaveLeave()"
                      @input="seekLibTrack($event.target.value)"/>
               <span class="ui-wave-tip" v-if="uiWaveHover.show" :style="{left: uiWaveHover.pct + '%'}" aria-hidden="true">{{fmtDur(uiWaveHover.sec)}}</span>
             </div>
@@ -1410,7 +1411,9 @@
                       </button>
                       <input type="number" min="0" max="100" aria-label="出片条数" title="点击直接输入，或按住左右拖动加速调节（Esc 撤回）"
                              :value="uiStepValue(f)" :data-pull="uiStepIsPulling(f) ? '1' : null" :style="uiStepInputStyle(f)"
-                             @input="uiStepInput(f, $event)"
+                             @input="uiStepInput(f, $event)" @blur="uiFinishStepEdit(f)"
+                             @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+                             @keydown.esc.prevent="uiFinishStepEdit(f,true); $event.target.blur()"
                              @pointerdown="uiStepDown(f, $event)" @pointermove="uiStepMove(f, $event)"
                              @pointerup="uiStepUp(f, $event)" @pointercancel="uiStepCancel(f, $event)" @lostpointercapture="uiStepCancel(f, $event)"/>
                       <button type="button" @click="taskStep(f, 1)" :disabled="f.count >= 100 || uiStepIsPulling(f)" aria-label="增加 1 条">

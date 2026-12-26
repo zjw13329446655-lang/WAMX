@@ -57,6 +57,7 @@ def exercise(page, port):
     task.click()
     expect(task_names).to_have_text([other["name"], original["name"]])
     page.locator(".fw-row", has_text=original["name"]).locator(".stepper input").fill("3")
+    page.locator(".fw-row", has_text=original["name"]).locator(".stepper input").press("Tab")
     wide.click()
     portrait.click()
     select(original["name"])
