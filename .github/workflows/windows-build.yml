@@ -15,6 +15,7 @@ on:
       - 'web/**'
       - 'work/audit/verify_*.py'
       - 'work/audit/fixtures/legacy_media.sql'
+      - 'work/audit/fixtures/webview_selection.js'
       - 'WAMX.spec'
       - 'run_wamx.py'
       - 'pyproject.toml'

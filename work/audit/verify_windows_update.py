@@ -419,89 +419,78 @@ def check_payload(root, archive, version, head, *, nsis=False):
     print(f"PASS {version} installed payload, model and BUILD-INFO {head}", flush=True)
 
 
-def exercise_webview(page, data):
-    """安装版渲染与真实导入。授权走项目测试夹具，拖放使用 DOM File，不代表资源管理器手拖。"""
+def webview_fixture(web, origin):
+    """给临时页面副本添加测试入口。只监听本机，回执限本轮页面和随机路径。"""
     import base64
-    from playwright.sync_api import expect
+    import secrets
+    from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    page.add_init_script("window.__WAMX_LICENSE_FAKE__={status:{status:'licensed'}}")
-    page.reload()
-    page.locator("#splash").wait_for(state="hidden")
-    page.locator(".onboard-start").click()
-    posts = []
-    page.on("request", lambda req: posts.append(req.url) if "/api/upload?" in req.url else None)
+    route = "/" + secrets.token_hex(16)
+    receipts = []
+
+    class Receipt(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if self.path != route or self.headers.get("Origin") != origin or not 0 < n <= 4096:
+                self.send_error(403)
+                return
+            receipts.append(json.loads(self.rfile.read(n)))
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.end_headers()
+
+    endpoint = HTTPServer(("127.0.0.1", 0), Receipt)
+    endpoint.timeout = 0.5
     videos = [base64.b64encode((ROOT / "samples" / name).read_bytes()).decode() for name in ("sA.mp4", "sB.mp4")]
-    page.locator(".ui-dropzone").evaluate("""(el, videos) => {
-        const dt = new DataTransfer();
-        [...videos, "YWJj"].forEach((s,i) => dt.items.add(new File(
-            [Uint8Array.from(atob(s),c=>c.charCodeAt(0))], "输入"+i+".mp4", {type:"video/mp4"})));
-        for (const type of ["dragenter","dragover","drop","drop"])
-            el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
-    }""", videos)
-    panel = page.locator(".ui-ingest-panel")
-    expect(panel.locator(".is-ok")).to_have_count(2, timeout=30000)
-    expect(panel.locator(".is-err")).to_have_count(1)
-    panel.get_by_role("button", name="关闭", exact=True).click()
-    cards = page.locator(".media-collection .card")
-    expect(cards).to_have_count(2)
-    assert len(posts) == 1
-    cards.first.click()
-    cards.last.click(modifiers=["ControlOrMeta"])
-    dock = page.get_by_role("toolbar", name="多选操作")
-    expect(dock.get_by_role("button")).to_have_count(7)
-    more = dock.get_by_role("button", name="更多操作")
-    more.click()
-    expect(page.locator(".lib-popup")).to_be_visible()
-    page.keyboard.press("Escape")
-    expect(more).to_be_focused()
-    dock.get_by_role("button", name="设为五星").click()
-    expect(dock).to_be_hidden()
-    with closing(sqlite3.connect(data / "library/library.db")) as db:
-        assert db.execute("SELECT rating FROM media").fetchall() == [(5,), (5,)]
-    print("PASS UI (test license fixture): DOM drop twice, 1 POST, 2 valid + 1 invalid, "
-          "Ctrl/Cmd select, 7 tools, Esc focus and 2 ratings saved. Explorer drag not tested.", flush=True)
+    config = dict(videos=videos + ["YWJj"], report=f"http://127.0.0.1:{endpoint.server_port}{route}")
+    fixture = (Path(__file__).parent / "fixtures/webview_selection.js").read_text(encoding="utf-8")
+    with (web / "static/wamx-ui-check.js").open("x", encoding="utf-8") as script:
+        script.write("window.wamxUiTest=" + json.dumps(config) + ";\n" + fixture)
+    index = web / "index.html"
+    html = index.read_bytes()
+    marker = b'<script src="/static/theme.js">'
+    assert html.count(marker) == 1
+    index.write_bytes(html.replace(marker, b'<script src="/static/wamx-ui-check.js"></script>' + marker))
+    return endpoint, receipts
 
 
 def webview_ui(dest, data):
     runner = isolated_runner(dest)
     assert data.resolve().is_relative_to(runner)
     data.mkdir()
-    from playwright.sync_api import sync_playwright
-
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        env = smoke_env(data)
+    resources = data / "resources"
+    for folder in ("server", "models", "tools"):
+        shutil.copytree(dest / folder, resources / folder, copy_function=os.link)
+    shutil.copytree(dest / "web", resources / "web")
+    env = smoke_env(data)
     env.pop("WAMX_SHELL_SMOKE")
-    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-        f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}")
-    base = f"http://127.0.0.1:{env['WAMX_PORT']}/?shell=tauri&"
-    with subprocess.Popen([dest / "WAMX.exe"], cwd=dest, env=env) as client:
+    env["WAMX_RESOURCE_ROOT"] = str(resources)
+    origin = f"http://127.0.0.1:{env['WAMX_PORT']}"
+    endpoint, receipts = webview_fixture(resources / "web", origin)
+    with endpoint, subprocess.Popen([dest / "WAMX.exe"], cwd=dest, env=env) as client:
         try:
-            deadline = time.monotonic() + 90
-            while True:
-                assert client.poll() is None and time.monotonic() < deadline, "WebView2 page unavailable"
-                try:
-                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as conn:
-                        conn.request("GET", "/json/list")
-                        if any(t["url"].startswith(base) for t in json.loads(conn.getresponse().read())):
-                            break
-                except (OSError, http.client.HTTPException):
-                    pass
-                time.sleep(0.25)
-            with sync_playwright() as pw:
-                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=20000)
-                page, = [p for p in browser.contexts[0].pages if p.url.startswith(base)]
-                page.wait_for_load_state()
-                assert page.url.endswith("&v=" + VERSION) and page.evaluate("!!window.__TAURI__?.core")
-                print(f"WebView2 {browser.version} {page.url}", flush=True)
-                exercise_webview(page, data)
-                page.evaluate("() => { setTimeout(() => window.__TAURI__.core.invoke('quit_app'), 100); }")
-                assert client.wait(timeout=30) == 0
+            deadline = time.monotonic() + 180
+            while not receipts:
+                assert client.poll() is None and time.monotonic() < deadline, "No WebView2 UI receipt"
+                endpoint.handle_request()
+            result, = receipts
+            print("WebView2 receipt (installed shell, temporary test page)", result, flush=True)
+            assert client.wait(timeout=30) == 0
+            assert result["page"].startswith(origin + "/?shell=tauri&") and result["page"].endswith("&v=" + VERSION)
+            assert result.get("ok") and result["posts"] == 1
+            assert result["tools"] == ["快速查看", "添加标签", "移动到文件夹", "加入框架", "设为五星", "批量重命名", "更多操作"]
+            with closing(sqlite3.connect(data / "library/library.db")) as db:
+                assert db.execute("SELECT rating FROM media").fetchall() == [(5,), (5,)]
+            print("PASS UI (test license fixture): DOM drop twice, 1 POST, 2 valid + 1 invalid, "
+                  "Ctrl select, 7 tools, Esc focus and 2 ratings saved. Explorer drag not tested.", flush=True)
         finally:
             if client.poll() is None:
                 client.kill()
-    time.sleep(2)
+                client.wait(timeout=15)
+            time.sleep(5)  # WebView2 releases its cache after the shell exits.
 
 
 def install_v8(dest, out):
@@ -561,6 +550,7 @@ def install_v8(dest, out):
         assert (Path(tmp) / "library/library.db").is_file()
         print(f"PASS NSIS {VERSION} clean install path and new library", flush=True)
         webview_ui(dest, Path(tmp) / "webview-test")
+        check_payload(dest, candidate, VERSION, head, nsis=True)
         dest.rename(Path(tmp) / "checked-fresh")
 
 
