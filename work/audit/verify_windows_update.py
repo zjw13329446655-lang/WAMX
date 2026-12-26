@@ -45,6 +45,16 @@ def selection(file):
 
 
 class PrepareTests(unittest.TestCase):
+    def test_installer_scope(self):
+        # 即便在托管 runner 运行回归套件，也必须拒绝其他位置。
+        other = ROOT / "not-an-install-directory"
+        with self.assertRaises(RuntimeError):
+            seed_old(other)
+        with self.assertRaises(RuntimeError):
+            install_v8(other, ROOT)
+        with self.assertRaises(RuntimeError):
+            packaged(other, ROOT)
+
     def setUp(self):
         t = tempfile.TemporaryDirectory(prefix="WAMX 中文 目录 [2026] ")
         self.addCleanup(t.cleanup)
@@ -174,13 +184,25 @@ def legacy_archive():
     return Path(os.environ["RUNNER_TEMP"]) / "wamx-program-0.9.7.zip"
 
 
+def isolated_runner(dest: Path):
+    """历史安装和新装路径仅限托管 Windows 验收机的指定临时目录。"""
+    if (not __debug__ or sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
+        raise RuntimeError("仅可在隔离的 GitHub Windows runner 试装")
+    runner = Path(os.environ["RUNNER_TEMP"]).resolve()
+    if dest != runner / "wamx-install-check":
+        raise RuntimeError("试装路径不在指定的临时目录内")
+    return runner
+
+
 def seed_old(dest: Path):
     """Set up old files before the NSIS /D= test. Use only a fresh CI directory."""
-    assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
-    assert dest.parent == Path(os.environ["RUNNER_TEMP"]).resolve() and not dest.exists()
+    isolated_runner(dest)
+    if dest.exists():
+        raise RuntimeError("试装目录已存在")
     old = legacy_archive()
     url = update.DEFAULT_BASE_URL + "/releases/stable/0.9.7/" + old.name
-    subprocess.run(["curl.exe", "-fsSL", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
+    subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
     assert digest(old) == OLD_SHA
     with zipfile.ZipFile(old) as z:
         z.extractall(dest)
@@ -360,11 +382,9 @@ def check_payload(root, archive, version, head):
 
 def install_v8(dest, out):
     """先装固定的 0.9.12，再覆盖安装。限空白 Actions runner，同一安装路径做新装与历史用例。"""
-    if (not __debug__ or sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
-            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
-        raise RuntimeError("仅可在隔离的 GitHub Windows runner 试装")
-    runner = Path(os.environ["RUNNER_TEMP"]).resolve()
-    assert dest == runner / "wamx-install-check" and not dest.exists()
+    runner = isolated_runner(dest)
+    if dest.exists():
+        raise RuntimeError("试装目录已存在")
     assert not (Path(os.environ["LOCALAPPDATA"]) / "WAMX").exists()
     sys.path.insert(0, str(ROOT / "tools"))
     import release_pipeline as flow
@@ -421,7 +441,7 @@ def install_v8(dest, out):
 
 def packaged(installed: Path, candidate: Path):
     """Exercise the original installer path and the native updaters on temporary clients."""
-    assert os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+    isolated_runner(installed)
     assert candidate.name == f"wamx-program-{VERSION}.zip"
     for folder in ("library", "output"):
         assert (installed / folder / "keep.txt").read_bytes() == b"untouched"
@@ -433,7 +453,7 @@ def packaged(installed: Path, candidate: Path):
         with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
             old = Path(tmp) / f"wamx-program-{previous}.zip"
             url = update.DEFAULT_BASE_URL + f"/releases/stable/{previous}/" + old.name
-            subprocess.run(["curl.exe", "-fsSL", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
+            subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
             check_native_update(installed, candidate, old, previous, checksum)
 
 

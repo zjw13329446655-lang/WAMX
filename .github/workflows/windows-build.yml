@@ -27,7 +27,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -85,7 +85,9 @@ jobs:
             'verify_clip_journey', 'verify_clip_recovery'
             'verify_picker_clips_ui', 'verify_clips_ui', 'verify_clip_export_ui'
             'verify_framework_rename_ui', 'verify_interactions_ui'
-            'verify_material_drop', 'verify_material_drop_ui', 'verify_library_controls_ui', 'verify_release_journey'
+            'verify_material_drop', 'verify_material_drop_ui', 'verify_library_controls_ui', 'verify_order_ui'
+            'verify_trim_controls_ui', 'verify_music_drop', 'verify_music_task_ui'
+            'verify_jianying_ui', 'verify_delivery_ui', 'verify_release_journey'
           )
           $failed = @()
           foreach ($suite in $suites) {
@@ -121,7 +123,7 @@ jobs:
           git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
       - name: 0.9.12 完整安装与覆盖、旧助手启动失败回退、程序升级、v8 数据和全新安装
-        timeout-minutes: 30
+        timeout-minutes: 50
         run: |
           $out = "dist-release/$env:GITHUB_SHA/windows"
           $dest = Join-Path $env:RUNNER_TEMP 'wamx-install-check'
