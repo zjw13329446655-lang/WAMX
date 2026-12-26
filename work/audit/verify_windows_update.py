@@ -44,7 +44,28 @@ def selection(file):
                 program_sha256=digest(file))
 
 
+def failed_executable_launch(log):
+    # 故意写坏的临时 EXE 在 Windows 上可触发格式错误或机器类型不匹配。
+    _, start, attempt = log.rpartition(f"主程序已退出，开始安装 v{VERSION}")
+    failure, restored, _ = attempt.partition("已恢复原文件")
+    return bool(start and restored and any(
+        "更新失败" in line and ("(os error 193)" in line or "(os error 216)" in line)
+        for line in failure.splitlines()
+    ))
+
+
 class PrepareTests(unittest.TestCase):
+    def test_failed_executable_launch(self):
+        start = f"主程序已退出，开始安装 v{VERSION}\n"
+        restored = "\n已恢复原文件，重新启动旧版"
+        for code in (193, 216):
+            self.assertTrue(failed_executable_launch(start + f"更新失败 (os error {code})" + restored))
+        for other in ("更新失败 (os error 5)", "更新失败 (os error 2160)",
+                      "更新失败\n(os error 216)", "已恢复原文件\n更新失败 (os error 193)"):
+            self.assertFalse(failed_executable_launch(start + other + restored))
+        prior = start + "更新失败 (os error 216)" + restored
+        self.assertFalse(failed_executable_launch(prior + start + "更新失败 (os error 5)" + restored))
+
     def test_nsis_bundle_marker(self):
         raw = b"MZ__TAURI_BUNDLE_TYPE_VAR_UNK\0__TAURI_BUNDLE_TYPE_VAR_NSS"
         self.assertEqual(nsis_shell(raw), raw.replace(b"UNK", b"NSS"))
@@ -669,9 +690,6 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 assert code == 1
                 log = (root / "updates/update.log").read_text(encoding="utf-8")
                 print(log, flush=True)
-                assert "已恢复原文件" in log
-                if rollback == "launch":
-                    assert "os error 193" in log, "未到达预期的 Windows 非法可执行程序启动失败"
                 end = time.monotonic() + 90
                 while not state.is_file():
                     assert time.monotonic() < end, "rollback did not relaunch the previous version"
@@ -679,6 +697,9 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 time.sleep(5)
                 check_navigation(root, previous, env)
                 assert json.loads((root / "server/BUILD-INFO.json").read_bytes())["version"] == previous
+                assert "已恢复原文件" in log
+                if rollback == "launch":
+                    assert failed_executable_launch(log), "未到达预期的 Windows 非法可执行程序启动失败"
                 return
             assert code == 0
             assert json.loads((root / "server/BUILD-INFO.json").read_bytes())["build_id"] == build
