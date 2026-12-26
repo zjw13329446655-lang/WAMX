@@ -69,13 +69,15 @@ class Export:
     percent: int = 0
     error: str = ""
     warning: str = ""
+    failure_stage: str = ""
+    _stage: str = field(default="source", init=False, repr=False)
     path: Path | None = None
     size: int = 0
     process: subprocess.Popen | None = None
 
     def public(self):
         return dict(job_id=self.token, state=self.state, percent=self.percent,
-                    path=str(self.path or ""), bytes=self.size, error=self.error, warning=self.warning)
+                    path=str(self.path or ""), bytes=self.size, error=self.error, warning=self.warning, failure_stage=self.failure_stage)
 
 
 _RESERVE = 16 * 1024 * 1024
@@ -125,9 +127,11 @@ def _disk_id(path: Path) -> tuple:
 
 
 def _check(job: Export, *, check_space=True):
+    job._stage = "source"
     with closing(db.connect()) as conn:
         if _source(conn, job.media_id) != job.source:
             raise ValueError("来源或选段已变化，请核对后重试")
+    job._stage = "destination"
     if _disk_id(job.directory) != job.disk_id:
         raise ValueError("目标目录已移动或磁盘已更换，请重新选择")
     if check_space and shutil.disk_usage(job.directory).free < job.source.estimate() + _RESERVE:
@@ -191,6 +195,7 @@ def _encode(job: Export, output, args: list[str], offset: float):
         raise OSError(errno.ENOSPC, "导出盘空间不足")
     if rc:
         raise EncodingError
+    job._stage = "write"
     output.flush()
     os.fsync(output.fileno())
 
@@ -227,14 +232,17 @@ def _process(job: Export):
     error = ""
     try:
         _check(job)
+        job._stage = "write"
         with tempfile.NamedTemporaryFile(prefix=".wamx-", suffix=".part", dir=job.directory,
                                          delete=False) as output:
             temp = Path(output.name)
             identity = os.fstat(output.fileno())
             for fast in (True, False):
+                job._stage = "encode"
                 args, offset = cut.seek_input(job.source.path, job.source.start, fast=fast)
                 try:
                     _encode(job, output, args, offset)
+                    job._stage = "verify"
                     _verify(temp, job.source)
                     break
                 except EncodingError:
@@ -246,6 +254,7 @@ def _process(job: Export):
             final = os.fstat(output.fileno())
         with media_paths.SOURCE_LOCK, closing(db.connect()) as conn:
             _check(job, check_space=False)
+            job._stage = "publish"
             current = temp.lstat()
             if not os.path.samestat(final, current) or current.st_size != final.st_size:
                 raise ValueError("导出临时文件发生变化，请更换目录重试")
@@ -264,6 +273,8 @@ def _process(job: Export):
                 raise ValueError("目标文件名持续被占用，请修改文件名")
     except Exception as exc:
         error = _reason(exc)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EFBIG, getattr(errno, "EDQUOT", -1)):
+            job._stage = "write"
     finally:
         if temp:
             try:
@@ -280,7 +291,7 @@ def _process(job: Export):
             elif job.state == "cancelling":
                 job.state = "cancelled"
             else:
-                job.state, job.error = "failed", error
+                job.state, job.error, job.failure_stage = "failed", error, job._stage
 
 
 def _run():

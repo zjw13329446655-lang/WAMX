@@ -179,12 +179,14 @@ def exercise(api, root):
     space = shutil.disk_usage(target)
     with patch.object(ce.shutil, "disk_usage", return_value=space._replace(free=32)):
         assert not preview(api, mid, target, "不足")["enough"]
-        assert "空间" in run(api, test, "failed")["error"]
+        failure = run(api, test, "failed")
+        assert "空间" in failure["error"] and failure["failure_stage"] == "destination"
     test = preview(api, mid, target, "中途写满")
     with patch.object(ce.os, "fsync", side_effect=OSError(errno.ENOSPC, "full")):
-        assert "空间" in run(api, test, "failed")["error"]
+        failure = run(api, test, "failed")
+        assert "空间" in failure["error"] and failure["failure_stage"] == "write"
     with patch.object(ce, "_verify", side_effect=ce.EncodingError):
-        run(api, preview(api, mid, target, "成品损坏"), "failed")
+        assert run(api, preview(api, mid, target, "成品损坏"), "failed")["failure_stage"] == "verify"
     assert not list(target.glob(".wamx-*.part"))
     print("PASS 非法文件名/路径、预检过期、目标不可写、空间不足、写入中 ENOSPC 与成品损坏，失败均无残留")
 
@@ -223,7 +225,7 @@ def exercise(api, root):
     check = preview(api, mid, target, "掉线")
     displaced = portrait.with_suffix(".moving")
     portrait.rename(displaced)
-    run(api, check, "failed")
+    assert run(api, check, "failed")["failure_stage"] == "source"
     displaced.rename(portrait)
     check = preview(api, mid, target, "中途被替换")
     verify = ce._verify
