@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, StrictInt
 
 from . import cut, db, library, media_paths, naming, utils
+from .library import publish_exclusive as _publish
 
 
 class Preview(BaseModel):
@@ -141,21 +142,6 @@ def _reason(exc: Exception) -> str:
             return "导出盘空间不足或单个文件过大，请更换目标目录"
         return "无法读写本次文件，请检查素材、目标目录、权限和路径长度"
     return "无法导出 MP4，请检查原片是否可播放，并确认目标磁盘可写"
-
-
-def _publish(temp: Path, dest: Path):
-    """单步发布，系统必须在提交时检查重名。普通 POSIX rename 会覆盖同名文件。"""
-    if sys.platform == "win32":
-        temp.rename(dest)
-    elif sys.platform == "darwin":
-        # RENAME_EXCL。移动磁盘的文件系统未必支持硬链接。
-        import ctypes
-        rename = ctypes.CDLL(None, use_errno=True).renamex_np
-        if rename(os.fsencode(temp), os.fsencode(dest), 0x00000004):
-            code = ctypes.get_errno()
-            raise OSError(code, os.strerror(code))
-    else:
-        os.link(temp, dest)
 
 
 class EncodingError(Exception):

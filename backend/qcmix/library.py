@@ -12,7 +12,9 @@ import concurrent.futures
 
 import hashlib
 import json
+import os
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 
@@ -42,8 +44,11 @@ MEDIA_FIELDS = [
 def probe_media(path: Path) -> dict:
     info = utils.probe(path)
     streams = info.get("streams", [])
-    v = next((s for s in streams if s.get("codec_type") == "video"), None)
-    if v is None:
+    # FFprobe 也会把音频封面、单张图片报告为 video。
+    v = next((s for s in streams if s.get("codec_type") == "video"
+              and not s.get("disposition", {}).get("attached_pic")), None)
+    fmt = info.get("format", {}).get("format_name", "")
+    if v is None or fmt.endswith("_pipe") or fmt in {"image2", "image2pipe", "gif", "apng", "ico"}:
         raise ValueError(f"没有视频流: {path}")
     a = next((s for s in streams if s.get("codec_type") == "audio"), None)
     fps = 0.0
@@ -69,13 +74,14 @@ def _thumb_path_for(path: Path, content: str = "") -> Path:
     return db.THUMB_DIR / f"{digest}.jpg"
 
 
-def make_thumb(path: Path, duration: float | None = None, *, content: str = "") -> Path:
+def make_thumb(path: Path, duration: float | None = None, *, content: str = "",
+               output: Path | None = None) -> Path:
     """从视频 1 秒处抽一帧做缩略图。
 
     duration 已知时直接传入，省掉一次 ffprobe 子进程（扫描时每个文件省 1/3 的进程启动）。
     """
     db.THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    out = _thumb_path_for(path, content)
+    out = output or _thumb_path_for(path, content)
     if content and out.is_file() and out.stat().st_size:
         return out
     if duration is None:
@@ -84,7 +90,7 @@ def make_thumb(path: Path, duration: float | None = None, *, content: str = "") 
     cmd = [
         utils.ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
         "-ss", f"{t:.2f}", "-i", str(path),
-        "-frames:v", "1", "-vf", "scale=320:-2",
+        "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=320:-2",
         "-q:v", "4", str(out),
     ]
     utils.run(cmd)
@@ -118,6 +124,8 @@ def persist_media(
     tc_start: float | None = None,
     tc_end: float | None = None,
     name: str | None = None,
+    *,
+    require_new: bool = False,
 ) -> int:
     """把 probe_only 的结果写进库；同路径已存在则更新。返回 media id。"""
     abs_path = Path(abs_path).resolve()
@@ -144,6 +152,8 @@ def persist_media(
         "status": "ok",
     }
     if existing:
+        if require_new:
+            raise ValueError("目标已属于其他素材，请核对后重试")
         # 收录同一路径只刷新探测结果。名称、分组、人工分类与拆条关系均归用户所有。
         fields = (
             "duration=:duration, width=:width, height=:height, fps=:fps, "
@@ -189,6 +199,21 @@ def import_file(
         folder_id=folder_id, kind=kind, parent_id=parent_id,
         tc_start=tc_start, tc_end=tc_end, name=name,
     )
+
+
+def publish_exclusive(temp: Path, dest: Path):
+    """单步发布，系统必须在提交时检查重名。普通 POSIX rename 会覆盖同名文件。"""
+    if sys.platform == "win32":
+        temp.rename(dest)
+    elif sys.platform == "darwin":
+        # RENAME_EXCL。移动磁盘的文件系统未必支持硬链接。
+        import ctypes
+        rename = ctypes.CDLL(None, use_errno=True).renamex_np
+        if rename(os.fsencode(temp), os.fsencode(dest), 0x00000004):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+    else:
+        os.link(temp, dest)
 
 
 def unique_media_path(dir_path: Path, filename: str, conn=None) -> Path:

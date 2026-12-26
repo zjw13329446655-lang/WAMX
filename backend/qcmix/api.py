@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import uuid
-import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool, StrictInt, StrictFloat
 
 from . import assets as assets_mod
+from . import material_drop
 from . import music as music_mod
 from . import update as update_mod
 from . import clip_export, clips, db, edit_record, jianying, library, media_paths, naming, relink, results_ops, selection
@@ -769,53 +769,19 @@ async def thumb(media_id: int, request: Request, candidate_id: int | None = None
 # ---------- 入库 / 扫描 / 重扫 ----------
 
 @app.post("/api/upload")
-def upload(files: list[UploadFile] = File(...), folder: int | None = None, kind: str = "video"):
-    if kind not in ("video", "clip"):
-        raise err("kind 只能是 video（成片）或 clip（片段）")
-    db.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    ids: list[int] = []
-    errors: list[dict] = []
-    with db.connect() as conn:
-        for f in files:
-            if not f.filename:
-                continue
-            # A1：先写唯一临时文件 → 探测/写库成功 → 再换成正式唯一名。
-            # 旧实现直接写 UPLOAD_DIR/<原文件名>：同名导入会覆盖库内旧文件，
-            # 失败分支还会把旧文件删掉（但 DB 行仍在），是公测前修的 P0。
-            original = Path(f.filename).name
-            tmp = db.UPLOAD_DIR / f".upload-{uuid.uuid4().hex}.part"
-            final: Path | None = None
-            try:
-                with tmp.open("wb") as out:
-                    while chunk := f.file.read(1024 * 1024):
-                        out.write(chunk)
-                candidate = library.unique_media_path(db.UPLOAD_DIR, original, conn)
-                # 并发导入或用户刚恢复原件时，不能替换或在失败分支删除对方的文件。
-                with candidate.open("xb"):
-                    pass
-                final = candidate
-                os.replace(tmp, final)
-                ids.append(library.import_file(
-                    conn, final, folder_id=folder, kind=kind,
-                    name=Path(original).stem or final.stem,
-                ))
-                conn.commit()
-            except Exception as e:
-                # 失败的文件不留在库里，并把原因回给前端；只清理本次上传产生的东西
-                # （临时文件 / 刚起名的 final），绝不碰库内已存在的旧文件。
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                if final is not None:
-                    try:
-                        final.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                conn.rollback()
-                errors.append({"name": f.filename or "", "reason": library._human_error(e)})
-        conn.commit()
-    return ok({"ids": ids, "errors": errors})
+def upload(files: list[UploadFile] = File(...), folder: int | None = None, kind: str = "video",
+           tag_id: int | None = None, batch_id: str | None = None):
+    try:
+        return ok(material_drop.upload(files, kind, folder, tag_id, batch_id))
+    except material_drop.BatchConflict as exc:
+        err(str(exc), 409)
+    except ValueError as exc:
+        err(str(exc))
+
+
+@app.get("/api/upload/status")
+def upload_status(batch_id: str):
+    return ok(material_drop.status(batch_id))
 
 
 class ScanIn(BaseModel):
