@@ -45,6 +45,13 @@ def selection(file):
 
 
 class PrepareTests(unittest.TestCase):
+    def test_nsis_bundle_marker(self):
+        raw = b"MZ__TAURI_BUNDLE_TYPE_VAR_UNK\0__TAURI_BUNDLE_TYPE_VAR_NSS"
+        self.assertEqual(nsis_shell(raw), raw.replace(b"UNK", b"NSS"))
+        for invalid in (b"MZ", raw + raw, nsis_shell(raw)):
+            with self.assertRaises(AssertionError):
+                nsis_shell(invalid)
+
     def test_installer_scope(self):
         # 即便在托管 runner 运行回归套件，也必须拒绝其他位置。
         other = ROOT / "not-an-install-directory"
@@ -358,7 +365,15 @@ def check_v8(data, before):
         assert after[key] == expected, f"v8 数据发生变化 {key}"
 
 
-def check_program(root, archive, version, head):
+def nsis_shell(program):
+    # Tauri 制作 NSIS 时把唯一的 UNK 标记改为 NSS。严格限定替换位置，
+    # 只对安装器落盘的主程序生效，程序 ZIP 的替换与回退仍逐字节比对。
+    marker = b"__TAURI_BUNDLE_TYPE_VAR_UNK"
+    assert program.count(marker) == 1, "程序 ZIP 的 Tauri 包类型标记不唯一或缺失"
+    return program.replace(marker, b"__TAURI_BUNDLE_TYPE_VAR_NSS")
+
+
+def check_program(root, archive, version, head, *, nsis=False):
     """逐文件比对实际安装内容和同提交的程序 ZIP，包括两处构建记录。"""
     with zipfile.ZipFile(archive) as bundle:
         info = json.loads(bundle.read("server/BUILD-INFO.json"))
@@ -367,12 +382,15 @@ def check_program(root, archive, version, head):
         assert info["build_id"] == f"{version}+{head[:12]}"
         assert json.loads(bundle.read("server/_internal/BUILD-INFO.json")) == info
         for entry in bundle.infolist():
+            if nsis and entry.filename == "WAMX.exe":
+                assert (root / entry.filename).read_bytes() == nsis_shell(bundle.read(entry)), entry.filename
+                continue
             with bundle.open(entry) as src:
                 assert digest(root / entry.filename) == hashlib.file_digest(src, "sha256").hexdigest(), entry.filename
 
 
-def check_payload(root, archive, version, head):
-    check_program(root, archive, version, head)
+def check_payload(root, archive, version, head, *, nsis=False):
+    check_program(root, archive, version, head, nsis=nsis)
     for name, sha in model_files.FILES.items():
         assert digest(root / "models" / model_files.MODEL / name) == sha, name
     for exe in ("ffmpeg.exe", "ffprobe.exe"):
@@ -497,16 +515,16 @@ def install_v8(dest, out):
             assert file.stat().st_size == size and digest(file) == checksum, file.name
             print(f"PASS {url} {size} SHA256 {checksum}", flush=True)
         install(previous)
-        check_payload(dest, old, V8_VERSION, V8_COMMIT)
+        check_payload(dest, old, V8_VERSION, V8_COMMIT, nsis=True)
         launch(dest, dest, V8_VERSION, env)
         before = seed_v8(dest)
         launch(dest, dest, V8_VERSION, env)
         check_v8(dest, before)
         # 独立程序升级分支使用旧安装的模型和工具，完整覆盖分支仍从原始旧版开始。
         check_native_update(dest, candidate, old, V8_VERSION, V8_SHA)
-        check_payload(dest, old, V8_VERSION, V8_COMMIT)
+        check_payload(dest, old, V8_VERSION, V8_COMMIT, nsis=True)
         install(setup)
-        check_payload(dest, candidate, VERSION, head)
+        check_payload(dest, candidate, VERSION, head, nsis=True)
         check_v8(dest, before)
         for _ in range(2):
             launch(dest, dest, VERSION, env)
@@ -517,7 +535,7 @@ def install_v8(dest, out):
     with tempfile.TemporaryDirectory(dir=runner) as tmp:
         assert not dest.exists()
         install(setup)
-        check_payload(dest, candidate, VERSION, head)
+        check_payload(dest, candidate, VERSION, head, nsis=True)
         launch(dest, Path(tmp), VERSION, smoke_env(Path(tmp)))
         assert (Path(tmp) / "library/library.db").is_file()
         print(f"PASS NSIS {VERSION} clean install path and new library", flush=True)

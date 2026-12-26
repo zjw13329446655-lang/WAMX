@@ -139,7 +139,13 @@ def start_server(lib: Path, port: int) -> subprocess.Popen:
     env = dict(os.environ, QCMIX_LIBRARY_DIR=str(lib),
                QCMIX_DATA_ROOT=str(CACHE / "data"), QCMIX_OUTPUT_DIR=str(CACHE / "out"),
                QCMIX_BACKEND=str(BACKEND), QCMIX_PORT=str(port))
-    proc = subprocess.Popen([PY, "-c", SERVER_BOOT],
+    # 同 CPython multiprocessing 的 Windows venv 启动方式。直接持有服务进程，
+    # 避免 terminate / wait 只等到启动器退出，清理临时库时 SQLite 仍占用文件。
+    executable = PY
+    if sys.platform == "win32" and os.path.normcase(PY) != os.path.normcase(sys._base_executable):
+        executable = sys._base_executable
+        env["__PYVENV_LAUNCHER__"] = PY
+    proc = subprocess.Popen([executable, "-c", SERVER_BOOT],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     for _ in range(100):
         try:
@@ -150,6 +156,7 @@ def start_server(lib: Path, port: int) -> subprocess.Popen:
             pass
         time.sleep(0.1)
     proc.kill()
+    proc.wait(timeout=10)
     raise SystemExit("测试服务启动失败")
 
 
