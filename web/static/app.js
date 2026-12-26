@@ -81,7 +81,7 @@ const app = createApp({
       // 框架库（M2b）
       fwList: [], fwCurrentId: null, fwDetail: null, fwSlotId: null, fwRenaming: false,
       fwMatrixOpen: true, fwSuggestionIndex: 0, fwCheckTarget: null, fwAssigning: false,
-      fwCandSel: [], fwTab: "", fwTabQuiet: false, fwDragOverId: null, fwDragSlotId: null,
+      fwCandSel: [], fwTab: "", fwTabQuiet: false, fwGroupSelections: {},
       picker: { open: false, items: [], selected: [], q: "", ratio: "", kind: "clip", tag: null },
       taskVary: { speed: false, mirror: false, zoom: false, color: false },
       taskVaryLevels: { speed: "std", mirror: "half", zoom: "std", color: "std" },
@@ -158,7 +158,6 @@ const app = createApp({
       rowMenu: { open: false, type: "", id: null, name: "", count: 0, x: 0, y: 0 },
       // v4.35 导入进度进黑卡 + 文件夹/标签拖拽排序
       importBusy: false, importTotal: 0, importPercent: 0, importError: null,
-      dragRow: null, dragOverRow: null,
       // v4.36 输出目录（全局默认 + 每任务覆盖）
       outSettings: { path: "", defaultPath: "", resolved: "" },
       // 框架 / 任务页的加载与错误态
@@ -1815,7 +1814,8 @@ const app = createApp({
         this.openRowMenu(e, type, item, scope);
       } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault(); e.stopPropagation();
-        this.moveRowBy(type, item, e.key === "ArrowUp" ? -1 : 1, scope);
+        const key = type === "folder" ? type : scope === "music" ? "music-tag" : "media-tag";
+        this.uiSortKeyMove(key, item, e.key === "ArrowUp" ? -1 : 1);
       }
     },
     onRowMenuKey(e) {
@@ -1881,81 +1881,6 @@ const app = createApp({
       }
     },
 
-    /* ── v4.35 文件夹 / 标签拖拽排序 ── */
-    rowListFor(type, scope) {
-      if (type === "folder") return this.folders;
-      return scope === "music" ? this.musicTags : this.tags;
-    },
-    onRowDragStart(e, type, item, scope) {
-      this.dragRow = { type, id: item.id, scope: type === "tag" ? (scope === "music" ? "music" : "media") : "" };
-      this.dragOverRow = null;
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        try { e.dataTransfer.setData("text/plain", type + ":" + item.id); } catch (err) {}
-      }
-    },
-    onRowDragOver(e, type, item, scope) {
-      const oscope = type === "tag" ? (scope === "music" ? "music" : "media") : "";
-      if (!this.dragRow || this.dragRow.type !== type || this.dragRow.scope !== oscope || this.dragRow.id === item.id) return;
-      const r = e.currentTarget.getBoundingClientRect();
-      const after = e.clientY > r.top + r.height / 2;
-      if (!this.dragOverRow || this.dragOverRow.id !== item.id || this.dragOverRow.after !== after) {
-        this.dragOverRow = { type, id: item.id, scope: oscope, after };
-      }
-    },
-    onRowDragLeave(e, type, item, scope) {
-      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
-      const oscope = type === "tag" ? (scope === "music" ? "music" : "media") : "";
-      if (this.dragOverRow && this.dragOverRow.type === type
-          && this.dragOverRow.scope === oscope && this.dragOverRow.id === item.id) {
-        this.dragOverRow = null;
-      }
-    },
-    onRowDragEnd() {
-      this.dragRow = null;
-      this.dragOverRow = null;
-    },
-    async onRowDrop(e, type, item, scope) {
-      const drag = this.dragRow, over = this.dragOverRow;
-      this.dragRow = null; this.dragOverRow = null;
-      const oscope = type === "tag" ? (scope === "music" ? "music" : "media") : "";
-      if (!drag || drag.type !== type || drag.scope !== oscope || drag.id === item.id) return;
-      const list = this.rowListFor(type, oscope);
-      const from = list.findIndex(x => x.id === drag.id);
-      if (from < 0) return;
-      const [moved] = list.splice(from, 1);
-      let to = list.findIndex(x => x.id === item.id);
-      if (to < 0) { list.splice(from, 0, moved); return; }
-      if (over && over.after) to += 1;
-      list.splice(to, 0, moved);
-      this.$nextTick(() => this.updateSideInd(true));
-      await this.persistRowOrder(type, list.map(x => x.id), oscope);
-    },
-    async persistRowOrder(type, ids, scope) {
-      try {
-        await this.api("/api/" + (type === "folder" ? "folders" : "tags") + "/reorder",
-          { method: "POST", body: { ids } });
-      } catch (e) {
-        this.showToast(this.errText(e), "err");
-        if (type === "folder") await this.loadFolders();
-        else if (scope === "music") await this.loadMusicTags();
-        else await this.loadTags();
-      }
-    },
-    async moveRowBy(type, item, delta, scope) {
-      const oscope = type === "tag" ? (scope === "music" ? "music" : "media") : "";
-      const list = this.rowListFor(type, oscope);
-      const i = list.findIndex(x => x.id === item.id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= list.length) return;
-      const [moved] = list.splice(i, 1);
-      list.splice(j, 0, moved);
-      this.$nextTick(() => this.updateSideInd(true));
-      await this.persistRowOrder(type, list.map(x => x.id), oscope);
-      this.bcSetReceipt(
-        (type === "folder" ? "文件夹" : (oscope === "music" ? "音乐标签" : "标签")) + "顺序已更新 · " + moved.name,
-        oscope === "music" ? "music" : "lib");
-    },
     async openLibrary() {
       try { const d = await this.api("/api/library/open", { method: "POST" }); this.showToast("已在资源管理器打开库文件夹", "ok"); }
       catch (e) { this.showToast(this.errText(e), "err"); }
@@ -3737,6 +3662,7 @@ const app = createApp({
         this.fwTab = hole ? hole.key : this.fwSmartTab(d.slots[0]);
       }
       if (!this.fwSlotId) this.fwTab = "";
+      this.fwGroupSelections = {};
       this.fwCandSel = [];
       this.$nextTick(() => this.fwScrollSlot());
     },
@@ -3823,7 +3749,7 @@ const app = createApp({
       if (el) el.scrollIntoView({ block: "nearest" });
     },
     fwSelectCell(id, key) {
-      this.fwSelectSlot(id);
+      if (this.fwSlotId !== id) this.fwSelectSlot(id);
       this.fwTabSelect(key);
       this.$nextTick(() => {
         if (this.$refs.fwSuggestion) this.$refs.fwSuggestion.scrollIntoView({block: "nearest"});
@@ -3841,6 +3767,7 @@ const app = createApp({
       finally { this.fwAssigning = false; }
     },
     fwSelectSlot(id) {
+      this.fwGroupSelections = {};
       this.fwSuggestionIndex = 0;
       this.fwSlotId = id;
       this.fwCandSel = [];
@@ -3864,8 +3791,11 @@ const app = createApp({
     },
     fwTabSelect(key) {
       if (this.fwTab === key) return;
+      // 切组再回来恢复勾选。底部批量操作只能作用于当前组的可见候选。
+      this.fwGroupSelections[this.fwTab] = this.fwCandSel;
       this.fwTab = key;
-      this.fwCandSel = [];            /* 切 tab 清空选择，避免隐藏的卡仍处于选中态 */
+      const saved = new Set(this.fwGroupSelections[key]);
+      this.fwCandSel = this.fwGroupCands.filter(c => saved.has(c.id)).map(c => c.id);
       this.fwTabQuiet = true;         /* 切 tab 不重播候选卡交错入场 */
       clearTimeout(this._fwTabT);
       this._fwTabT = setTimeout(() => { this.fwTabQuiet = false; }, 320);
@@ -3905,35 +3835,6 @@ const app = createApp({
       if (!ok) return;
       await this.api("/api/slots/" + s.id, { method: "DELETE" });
       if (this.fwSlotId === s.id) this.fwSlotId = null;
-      await this.fwRefreshDetail();
-    },
-    fwDragStart(s) { this.fwDragSlotId = s.id; },
-    async fwMoveSlot(s, delta) {
-      /* v4.54：Alt+↑/↓ 键盘排序（与文件夹/标签的 Alt 排序同口径） */
-      if (!this.fwDetail) return;
-      const slots = this.fwDetail.slots || [];
-      const i = slots.findIndex(x => x.id === s.id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= slots.length) return;
-      const ids = slots.map(x => x.id);
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      try {
-        await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids } });
-        await this.fwRefreshDetail();
-        this.$nextTick(() => {
-          const el = document.querySelector('.slot-side[data-slot-id="' + s.id + '"]');
-          if (el) el.focus();
-        });
-      } catch (e) { this.showToast(this.errText(e), "err"); }
-    },
-    async fwDrop() {
-      const from = this.fwDragSlotId, over = this.fwDragOverId;
-      this.fwDragOverId = null;
-      if (!from || !over || from === over || !this.fwDetail) return;
-      const ids = this.fwDetail.slots.map(s => s.id);
-      ids.splice(ids.indexOf(from), 1);
-      ids.splice(ids.indexOf(over), 0, from);
-      await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids } });
       await this.fwRefreshDetail();
     },
     fwHasLetter(s, l) { return s.candidates.some(c => c.letter === l); },

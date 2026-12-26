@@ -365,12 +365,23 @@ def create_folder(body: FolderIn):
 
 class OrderIn(BaseModel):
     ids: list[int]
+    expected: list[int] | None = None
+
+
+def _check_order(conn, body: OrderIn, query: str, params=()):
+    current = [row[0] for row in conn.execute(query, params)]
+    if body.expected is not None and (current != body.expected or len(body.ids) != len(current)):
+        raise err("列表已有变化，请按最新顺序重试", 409)
+    if len(set(body.ids)) != len(body.ids) or not set(body.ids).issubset(current):
+        raise err("列表包含重复或失效的项目")
 
 
 @app.post("/api/folders/reorder")
 def folders_reorder(body: OrderIn):
     """v4.35：按给定 id 顺序写回 sort_order（侧栏拖拽排序）。"""
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_order(conn, body, "SELECT id FROM folders ORDER BY sort_order, name, id")
         for pos, fid in enumerate(body.ids):
             conn.execute("UPDATE folders SET sort_order = ? WHERE id = ?", (pos, fid))
         conn.commit()
@@ -472,6 +483,7 @@ def tags_reorder(body: OrderIn):
     if not ids:
         return ok()
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         marks = ",".join("?" for _ in ids)
         rows = conn.execute(f"SELECT id, scope FROM tags WHERE id IN ({marks})", ids).fetchall()
         if len(rows) != len(set(ids)):
@@ -479,6 +491,8 @@ def tags_reorder(body: OrderIn):
         scopes = {r["scope"] for r in rows}
         if len(scopes) > 1:
             raise err("标签顺序更新失败：不能混入不同标签域的标签")
+        _check_order(conn, body, "SELECT id FROM tags WHERE scope=? ORDER BY sort_order, name, id",
+                     (rows[0]["scope"],))
         for pos, tid in enumerate(ids):
             conn.execute("UPDATE tags SET sort_order = ? WHERE id = ?", (pos, tid))
         conn.commit()
@@ -1081,13 +1095,11 @@ def slot_delete(sid: int):
         return ok()
 
 
-class ReorderIn(BaseModel):
-    ids: list[int]
-
-
 @app.post("/api/frameworks/{fid}/slots/reorder")
-def slots_reorder(fid: int, body: ReorderIn):
+def slots_reorder(fid: int, body: OrderIn):
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_order(conn, body, "SELECT id FROM slots WHERE framework_id=? ORDER BY position, id", (fid,))
         for pos, sid in enumerate(body.ids):
             conn.execute(
                 "UPDATE slots SET position = ? WHERE id = ? AND framework_id = ?",

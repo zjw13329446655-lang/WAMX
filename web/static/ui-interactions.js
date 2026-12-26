@@ -224,7 +224,7 @@ const uiInteractions = {
     gridSize(v) { this.uiSyncTiltValue("gridSize", v, 108, 244); },
     canReceiveFiles(v) { if (!v) this.uiClearIngestHover(); },
     nav(v) {
-      if (v !== "lib") this.uiClearIngestHover();
+      this.uiSortDragEnd();
       if (v === "fw") this.uiScheduleFwTabBar();
     },
     fwTab() { this.uiScheduleFwTabBar(); },
@@ -249,6 +249,7 @@ const uiInteractions = {
     this.uiSyncTiltValue("gridSize", this.gridSize || 156, 108, 244);
 
     const onWindowBlur = () => {
+      this.uiSortDragEnd();
       for (const k of Object.keys(this.uiTilt)) {
         this.uiTilt[k].drag = false;
         this.uiTilt[k].tilt = 0;
@@ -299,6 +300,7 @@ const uiInteractions = {
   },
 
   beforeUnmount() {
+    this.uiSortDragEnd();
     for (const timer of this._uiSwTimers.values()) clearTimeout(timer);
     this._uiSwTimers.clear();
     clearTimeout(this._musicQT);
@@ -913,7 +915,7 @@ const uiInteractions = {
        外部文件精准识别 + 目标快照冻结 + 歧义目标确认 + 逐项进度与失败重试
        ---------------------------------------------------------- */
     uiIsExternalFileDrag(ev) {
-      if (!this.canReceiveFiles || this.dragRow || this.fwDragSlotId || window.__WAMX_INTERNAL_DRAG) return false;
+      if (!this.canReceiveFiles || this.uiSortDrag || window.__WAMX_INTERNAL_DRAG) return false;
       const dt = ev.dataTransfer;
       if (!Array.from(dt?.types || []).includes("Files")) return false;
       // 类型不明时只能在落下后检查。悬停期间绝不访问内容或路径。
@@ -1174,18 +1176,21 @@ const uiInteractions = {
       const list = this.uiSortListRef(listKey);
       const snapshot = list.slice();
       const ids = nextList.map(x => x.id);
+      const expected = snapshot.map(x => x.id);
+      const focus = document.activeElement;
       this.uiSortBusy = true;
       this.uiSnapFlipList(listKey, () => {
         list.splice(0, list.length, ...nextList);
       });
       try {
         if (listKey === "folder") {
-          await this.api("/api/folders/reorder", { method: "POST", body: { ids } });
+          await this.api("/api/folders/reorder", { method: "POST", body: { ids, expected } });
         } else if (listKey === "media-tag" || listKey === "music-tag") {
-          await this.api("/api/tags/reorder", { method: "POST", body: { ids } });
+          await this.api("/api/tags/reorder", { method: "POST", body: { ids, expected } });
         } else if (listKey === "fw-slot" && this.fwDetail) {
-          await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids } });
+          await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids, expected } });
         }
+        if (listKey === "fw-slot") list.forEach((slot, i) => { slot.position = i; });
         const labelMap = { folder: "文件夹", "media-tag": "标签", "music-tag": "音乐标签", "fw-slot": "槽位" };
         const pageMap = { folder: "lib", "media-tag": "lib", "music-tag": "music", "fw-slot": "fw" };
         this.bcSetReceipt(labelMap[listKey] + "顺序已更新 · " + movedItem.name, pageMap[listKey], "ok");
@@ -1194,13 +1199,21 @@ const uiInteractions = {
         this.uiSnapFlipList(listKey, () => {
           list.splice(0, list.length, ...snapshot);
         });
-        this.showToast(this.errText ? this.errText(e, "排序保存失败，已恢复原顺序") : "排序保存失败，已恢复原顺序", "err");
+        this.showToast(this.errText(e, "排序保存失败，已恢复原顺序"), "err");
+        if (e.status === 409) {
+          if (listKey === "folder") await this.loadFolders();
+          if (listKey === "music-tag") await this.loadMusicTags();
+          if (listKey === "media-tag") await this.loadTags();
+          if (listKey === "fw-slot" && list === this.fwDetail?.slots) {
+            try { await this.fwRefreshDetail(); } catch (err) { this.showToast(this.errText(err), "err"); }
+          }
+        }
       } finally {
         this.uiSortBusy = false;
-        if (restoreFocus) {
+        if (restoreFocus && (document.activeElement === focus || document.activeElement === document.body)) {
           this.$nextTick(() => {
             const el = document.querySelector('[data-snap-list="' + listKey + '"][data-snap-id="' + movedItem.id + '"]');
-            if (el) el.focus({ preventScroll: true });
+            if (el?.getClientRects().length) el.focus({ preventScroll: true });
           });
         }
       }
