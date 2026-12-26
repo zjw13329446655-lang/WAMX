@@ -121,6 +121,14 @@ def exercise(root):
     protected = query("SELECT * FROM media WHERE id=?", (old,))
     pending = post(("待 关联.MP4", a, "video/mp4"))["ids"][0]
     assert Path(query("SELECT abs_path FROM media WHERE id=?", (pending,))[0][0]).name == "待 关联_2.MP4"
+    with closing(db.connect()) as conn:
+        conn.execute("INSERT INTO media(name,abs_path,status) VALUES('失效',?,'missing')",
+                     (str(db.UPLOAD_DIR / "冬日É.mp4"),))
+        conn.execute("INSERT INTO media_pending_paths(media_id,target) VALUES(?,?)",
+                     (pending, str(db.UPLOAD_DIR / "Cafe\u0301.mp4")))
+        for name in ("冬日é", "Café"):
+            assert library.unique_media_path(db.UPLOAD_DIR, name + ".MP4", conn).name == name + "_2.MP4"
+        conn.rollback()
 
     gate = threading.Barrier(3)
     token = uuid.uuid4().hex
@@ -151,7 +159,7 @@ def exercise(root):
     paths = [Path(r[0]) for r in query("SELECT abs_path FROM media")]
     assert len(set(str(p).casefold() for p in paths)) == len(paths)
     assert first.read_bytes() == a and second.read_bytes() == b
-    print("PASS D04 同名并发、重扫、缺失路径及待关联路径保留，旧卡、手工分类、引用、缩略图、原件不变")
+    print("PASS D04 同名并发、重扫、Unicode 大小写及组合字符、缺失与待关联路径保留，旧卡、手工分类、引用、缩略图、原件不变")
 
     before = snapshot()
     for error in (OSError(errno.ENOSPC, "full"), PermissionError("denied"), ValueError("探测失败")):

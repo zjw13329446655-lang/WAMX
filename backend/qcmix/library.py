@@ -16,6 +16,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from . import db, media_paths, segmentation, utils
@@ -227,21 +228,23 @@ def unique_media_path(dir_path: Path, filename: str, conn=None) -> Path:
     name = Path(filename or "").name.strip() or "视频.mp4"
     stem = Path(name).stem or "视频"
     suffix = Path(name).suffix or ".mp4"
-    existing: set[str] = set()
-    if dir_path.is_dir():
-        try:
-            existing = {p.name.lower() for p in dir_path.iterdir()}
-        except OSError:
-            existing = set()
+    def key(value: str) -> str:
+        return unicodedata.normalize("NFC", os.path.normcase(value).casefold())
+
+    existing = {key(p.name) for p in dir_path.iterdir()} if dir_path.is_dir() else set()
+    if conn is not None:
+        # SQLite 的 NOCASE 仅折叠 ASCII。失效、待关联和成片路径即使文件不在盘上，
+        # 也要把 É/é 及组合字符等价名一起保留。只遍历一次，避免每次加后缀重复查表。
+        prefix = key(os.path.join(str(dir_path.resolve()), ""))
+        for row in conn.execute("SELECT abs_path FROM media UNION ALL "
+                                "SELECT target FROM media_pending_paths UNION ALL SELECT abs_path FROM results"):
+            stored = key(row[0])
+            if stored.startswith(prefix):
+                existing.add(stored[len(prefix):])
     n = 1
     while True:
         candidate = dir_path / (f"{stem}{suffix}" if n == 1 else f"{stem}_{n}{suffix}")
-        if candidate.name.lower() not in existing and (conn is None or not conn.execute(
-            "SELECT 1 FROM media WHERE abs_path=? COLLATE NOCASE UNION ALL "
-            "SELECT 1 FROM media_pending_paths WHERE target=? COLLATE NOCASE UNION ALL "
-            "SELECT 1 FROM results WHERE abs_path=? COLLATE NOCASE LIMIT 1",
-            (str(candidate.resolve()),) * 3,
-        ).fetchone()):
+        if key(candidate.name) not in existing:
             return candidate
         n += 1
         if n > 999:
