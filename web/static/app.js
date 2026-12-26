@@ -1939,6 +1939,11 @@ const app = createApp({
       if (!append && this.detail && !keep) { this.refreshOnClose = true; return; }
       if (append) {
         if (this.loading || this.loadingMore || this.noMore) return;
+        // 投递后列表头部可能新增记录。等保留选择的刷新完成后，按新长度再翻页。
+        if (this._libKeepRequest && this._libKeepRequest === this.libRequest) {
+          this._appendAfterKeep = true;
+          return;
+        }
         this.loadingMore = true;
       } else if (!keep) {
         this.loading = true; this.loadError = "";
@@ -1946,6 +1951,8 @@ const app = createApp({
         this.exitSelectMode();
       }
       const request = ++this.libRequest;
+      this._libKeepRequest = keep ? request : null;
+      if (!keep) this._appendAfterKeep = false;
       try {
         const params = new URLSearchParams();
         if (this.libOrigin) params.set("origin", this.libOrigin);
@@ -1973,7 +1980,12 @@ const app = createApp({
         } else this.markEnter(d.items, append);
       } catch (e) {
         if (request !== this.libRequest) return;
-        if (keep && !this.loading) return false;
+        if (keep && !this.loading) {
+          this.loadingMore = false;
+          this._libKeepRequest = null;
+          this._appendAfterKeep = false;
+          return false;
+        }
         if (append) {
           this.showToast(this.errText(e, "加载更多素材失败，请重试。"), "err");
         } else {
@@ -1982,9 +1994,13 @@ const app = createApp({
         }
       }
       this.loading = false; this.loadingMore = false;
+      this._libKeepRequest = null;
       if (this.refreshAfterRead) {
         this.refreshAfterRead = false;
         if (!this.loadError) await this.refreshIngest();
+      } else if (keep && this._appendAfterKeep) {
+        this._appendAfterKeep = false;
+        await this.loadMedia(true);
       }
     },
     resetAndLoad() {
