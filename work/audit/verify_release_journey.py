@@ -110,7 +110,21 @@ def exercise(root, url, client, page):
     subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=4",
                     str(tone)], check=True)
     track, = client.post("/api/music", files={"files": (tone.name, tone.read_bytes(), "audio/wav")}).json()["data"]["ids"]
-    item = dict(framework_id=fid, count=1, group_scope="a", swap_mode="cycle", ratios=["16:9", "9:16"],
+    page.locator(".rail [aria-label='音乐库']").click()
+    page.locator(f'[data-music-id="{track}"] .music-play').click()
+    page.locator(".music-use").click()
+    expect(page.locator(".music-use")).to_be_disabled()
+    page.locator(".rail [aria-label='任务后台']").click()
+    fw = page.locator(".config-col .fw-row", has_text=name + "已更名")
+    fw.locator(".stepper button").last.click()
+    page.locator(".ratio-card", has_text="16:9").click()
+    vm = "document.querySelector('#app')._vnode.component.proxy"
+    page.wait_for_function(f"() => {{const v={vm}; return v.packCount===2 && v.taskCanStart}}")
+    selection = page.evaluate(f"() => {{const v={vm}; return [v.taskMusicPayload(),v.taskPlanItems]}}")
+    music, (entry,) = selection
+    assert music["track_ids"] == [track] and entry["framework_id"] == fid
+    assert entry["count"] == 1 and set(entry["ratios"]) == {"16:9", "9:16"}
+    item = dict(framework_id=fid, count=entry["count"], group_scope="a", swap_mode="cycle", ratios=entry["ratios"],
                 fill="black", name_rules=[dict(candidate_ids=[cid], text="加字")], name_tpl="旅程-{序号}")
     plan = api("tasks/preview", dict(items=[item]))
     assert not plan["blocked"] and plan["total"] == 2, plan
@@ -118,7 +132,7 @@ def exercise(root, url, client, page):
     dest = root / "本次输出"
     dest.mkdir()
     tid = api("tasks", dict(items=[item], name=name, output_dir=str(dest),
-                            music=dict(enabled=True, track_ids=[track], fade_in=.1, fade_out=.1)))["id"]
+                            music=music))["id"]
     task = server.wait_task(int(url.rsplit(":", 1)[1]), tid)
     assert task["status"] == "done" and task["done"] == 2, task
     assert json.loads(task["music"])["track_ids"] == [track]
@@ -138,6 +152,26 @@ def exercise(root, url, client, page):
         response = client.get(f"/api/results/{output['id']}/file", headers={"Range": "bytes=0-1023"})
         assert response.is_success and response.content[:64] == path.read_bytes()[:64]
     assert len(shapes) == 2
+    page.reload()
+    page.locator("#splash").wait_for(state="hidden")
+    page.locator(".rail [aria-label='任务后台']").click()
+    page.locator("[data-page=task] .content-head button", has_text="查看队列").click()
+    row = page.locator(".task-row", has_text=name)
+    row.get_by_role("button", name="查看成片").click()
+    expect(page.locator(".r-card")).to_have_count(2)
+    for card in page.locator(".r-card").all():
+        card.click()
+        modal = page.locator("[aria-labelledby='preview-title']")
+        expect(modal.locator(".seg-item")).to_have_count(2)
+        player = modal.locator("video")
+        page.wait_for_function("document.querySelector('[aria-labelledby=preview-title] video')?.readyState>=2")
+        player.evaluate("v=>v.pause()")
+        modal.locator(".seg-item").last.click()
+        expect(modal.locator(".seg-item").last).to_have_class(re.compile(r"\bon\b"))
+        assert abs(player.evaluate("v=>v.currentTime") - 1) < .05
+        modal.get_by_role("button", name="关闭").click()
+        expect(modal).to_have_count(0)
+    print("PASS 界面选曲、框架与双尺寸预检，重开两份成片，按第二段定位成片 1.00 秒")
     check = api("clip-exports/preview", dict(media_id=second, directory=str(root), name="独立输出"))
     job = api("clip-exports/start", dict(token=check["token"]))
     deadline = time.monotonic() + 60
