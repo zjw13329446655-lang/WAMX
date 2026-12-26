@@ -1,0 +1,422 @@
+"""0.9.13 G1。临时库与本地 HTTP，真实检索、落库，Playwright 仅注入指定故障与时序。
+
+可选 WAMX_INTERACTIONS_SHOTS 记录截图。组合键测试模拟事件，不代表系统输入法或桌面壳。
+"""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+from playwright.sync_api import expect, sync_playwright
+
+import verify_p0_task_status as server
+from fixtures.seed_library import seed_minimal_library
+
+LONG = "人物口播主镜头特写展示"
+LABELS = ["夜景", LONG, "暖色", "运动相机慢镜头", "主画面远景", "视频结尾品牌展示", "自然光风景"]
+MUSIC = ["夜景", "纯音乐"]
+
+
+def seed(lib, base):
+    with closing(sqlite3.connect(lib / "library.db")) as conn, conn:
+        conn.execute("UPDATE media SET name='海边风景' WHERE id=1")
+        for scope, names in [("media", LABELS), ("music", MUSIC)]:
+            conn.executemany("INSERT INTO tags(name, scope, sort_order) VALUES (?, ?, ?)",
+                             [(s, scope, i) for i, s in enumerate(names)])
+    tone = lib.parent / "tone.wav"
+    subprocess.run([server.ffmpeg_bin(), "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=2", str(tone)], check=True)
+    with httpx.Client(base_url=base, trust_env=False, timeout=30) as client:
+        response = client.post("/api/music", files=[
+            ("files", (name + ".wav", tone.read_bytes(), "audio/wav")) for name in ("海边声音", "林间声音")])
+        data = response.raise_for_status().json()["data"]
+        assert len(data["ids"]) == 2 and not data["errors"], data
+        response = client.post("/api/assets", files={
+            "files": ("水印.jpg", client.get("/api/thumb/1").raise_for_status().content, "image/jpeg")})
+        assert response.raise_for_status().json()["data"]["ids"], response.text
+
+
+def shot(page, name):
+    if folder := os.environ.get("WAMX_INTERACTIONS_SHOTS"):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=Path(folder) / f'{page.viewport_size["width"]}-{name}.png')
+
+
+def switch(page, label, flip=True):
+    box = page.locator(f'.switch input[aria-label="{label}"]')
+    expect(box).to_be_visible()
+    assert box.evaluate("el => el.tabIndex === 0 && getComputedStyle(el).display !== 'none'"), label
+    if flip:
+        value = box.is_checked()
+        box.press("Space")
+        expect(box).to_be_checked(checked=not value)
+        box.press("Space")
+        expect(box).to_be_checked(checked=value)
+    return box
+
+
+def check_slider(page, label, reduced):
+    slider = page.get_by_role("slider", name=label)
+    grid = label == "调整缩略图大小"
+    rail = slider.locator("..")
+    bubble = rail.locator(".ui-tilt-bubble")
+    reading = page.locator(".ui-grid-val") if grid else rail.locator("..").locator("output")
+    for key, value, text in [("Home", "108", "108 px"), ("ArrowRight", "112", "112 px"),
+                             ("End", "244", "244 px")] if grid else [
+            ("Home", "0", "无"), ("ArrowRight", "0.1", "0.1s"), ("End", "5", "5.0s")]:
+        slider.press(key)
+        expect(slider).to_have_value(value)
+        expect(bubble).to_have_text(text)
+        expect(reading).to_have_text(text)
+        expect(bubble).to_be_in_viewport(ratio=1)
+        if reduced:
+            assert bubble.evaluate("el => parseFloat(el.style.getPropertyValue('--ui-tilt'))") == 0
+    shot(page, label)
+    rect = slider.bounding_box()
+    page.mouse.move(rect["x"] + rect["width"] - 8, rect["y"] + rect["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(rect["x"] + 10, rect["y"] + rect["height"] / 2, steps=3)
+    expect(rail).to_have_class(re.compile(r"is-drag"))
+    page.mouse.up()
+    expect(rail).not_to_have_class(re.compile(r"is-drag"))
+    assert bubble.evaluate("el => parseFloat(el.style.getPropertyValue('--ui-tilt'))") == 0
+    slider.press("End")
+
+
+def search(page, scope, tag, rows, adjacent, api, name):
+    """四个入口检验同一场景。框架选材按回车才提交，另三处也支持自动搜索。"""
+    field = scope.locator(".ui-rubber-search input")
+    expect(rows).to_have_count(2)
+    field.blur()
+    # 等待弹窗入场和搜索框回缩都结束，避免量到动画中的矩形。
+    field.evaluate("""el => new Promise(resolve => requestAnimationFrame(() => {
+      let animations = [];
+      for (let node = el; node; node = node.parentElement) animations.push(...node.getAnimations());
+      Promise.allSettled(animations.filter(a => a.effect.getTiming().iterations !== Infinity)
+                                  .map(a => a.finished)).then(resolve);
+    }))""")
+    before = adjacent.bounding_box()
+    field.focus()
+    # 页头与弹窗搜索动画为 320ms。
+    field.evaluate("el => Promise.all(el.parentNode.getAnimations({subtree:true}).map(a=>a.finished))")
+    after = adjacent.bounding_box()
+    assert abs(before["x"] - after["x"]) < 1 and abs(before["y"] - after["y"]) < 1, (name, before, after)
+    expect(adjacent).to_be_in_viewport()
+    field.fill("海边")
+    field.press("Enter")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("海边")
+    tag.click()
+    chips = scope.locator(".ui-nde-chip")
+    expect(chips).to_have_count(2)
+    shot(page, name)
+    chips.filter(has_text="夜景").press("Enter")
+    expect(rows).to_have_count(1)
+    expect(field).to_have_value("海边")
+    expect(field).to_be_focused()
+    # Vue 组合态期间，Esc 归输入法处理，不能清空关键词或关闭弹窗。
+    field.evaluate("""el => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      for (const [type,key] of [['keydown','Escape'], ['keydown','Enter'], ['keyup','Enter']]) {
+        el.dispatchEvent(new KeyboardEvent(type, {key, bubbles:true, isComposing:true}));
+      }
+      el.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));
+    }""")
+    expect(field).to_have_value("海边")
+    expect(scope).to_be_visible()
+    # 一次 503，保留查询并从页面重试真实服务。
+    endpoint = re.compile(r"/api/" + api + r"\?.*\bq=")
+    page.route(endpoint, lambda r: r.fulfill(status=503, json={"detail": "模拟检索失败"}), times=1)
+    field.fill("林间" if api == "music" else "fixture")
+    field.press("Enter")
+    retry = scope.get_by_role("button", name="重试", exact=True)
+    expect(retry).to_be_visible()
+    expect(scope.locator(".ui-nde")).to_be_hidden()
+    retry.click()
+    expect(rows).to_have_count(1)
+    expect(rows.first).not_to_contain_text("海边")
+
+    # 扣住旧检索，再完成新检索，最后放行旧检索。两次都由本地服务返回。
+    held = []
+
+    def delay(route):
+        if parse_qs(urlsplit(route.request.url).query).get("q") == ["不存在"]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(endpoint, delay)
+    with page.expect_request(lambda r: parse_qs(urlsplit(r.url).query).get("q") == ["不存在"]):
+        field.fill("不存在")
+        field.press("Enter")
+    expect(scope.locator(".ui-nde")).to_be_hidden()
+    field.fill("海边")
+    field.press("Enter")
+    expect(rows.first).to_contain_text("海边")
+    assert held, name
+    for old in held:
+        with page.expect_response(lambda resp: resp.url == old.request.url) as event:
+            old.continue_()
+        assert event.value.json()["data"]["items"] == []
+    page.unroute(endpoint, delay)
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("海边")
+    field.press("Escape")
+    expect(field).to_have_value("")
+    expect(field).to_be_focused()
+    expect(rows).to_have_count(2)
+    print("PASS 02/03", name, "聚焦、组合态 Esc、标签单撤、503 重试、乱序、清空")
+
+
+def library(page, base, reduced):
+    lib = page.locator("[data-page=lib]")
+    rows = lib.locator(".media-collection .card")
+    page.goto(base + "/?frame=frameless&glass=brand")
+    page.locator("#splash").wait_for(state="hidden")
+    expect(rows).to_have_count(2)
+    resources = page.evaluate("performance.getEntriesByType('resource').map(r=>r.name)")
+    for suffix in ("css", "js"):
+        assert any("/static/ui-interactions." + suffix + "?" in url for url in resources), resources
+    page.locator(".rail [aria-label=设置]").click()
+    switch(page, "减少透明")
+    switch(page, "减少动效")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+f")
+    expect(lib.locator(".ui-rubber-search input")).to_be_focused()
+    search(page, lib, page.locator("#sidePanel .side-item", has_text="夜景"),
+           rows, lib.locator(".lib-switch"), "media", "素材库")
+    check_slider(page, "调整缩略图大小", reduced)
+    page.reload()
+    page.locator("#splash").wait_for(state="hidden")
+    expect(lib.get_by_role("slider", name="调整缩略图大小")).to_have_value("244")
+    print("PASS 06 缩略图范围、步进、回正、重载")
+    tag_url = base + "/api/tags"
+    tags = page.request.get(tag_url).json()["data"]
+    lib.get_by_role("button", name="多选", exact=True).click()
+    rows.first.click()
+    lib.get_by_role("button", name="所选素材操作").click()
+    page.locator(".lib-popup").get_by_role("button", name="添加标签", exact=True).click()
+    dialog = page.locator('[aria-labelledby="batch-tag-title"]')
+    buttons = dialog.locator(".ui-chip-sel")
+    tray = dialog.locator(".ui-chip-pill")
+    expect(buttons).to_have_count(len(LABELS))
+    first = buttons.filter(has_text=LONG)
+    neighbor = buttons.filter(has_text="暖色")
+    # 弹窗入场有缩放，已选区换行后弹窗也会重新居中。比较勾选前后的标签相对位置。
+    def layout():
+        return first.evaluate("e=>e.offsetWidth"), neighbor.evaluate(
+            "e=>[e.offsetLeft,e.offsetTop-e.parentElement.offsetTop]")
+
+    initial = layout()
+    first.press("Space")
+    expect(first).to_have_attribute("aria-pressed", "true")
+    assert initial == layout(), (initial, layout())
+    chosen = [LONG] + [s for s in LABELS if s != LONG]
+    for label in chosen[1:]:
+        buttons.filter(has_text=label).click()
+    expect(tray).to_have_count(len(chosen))
+    assert tray.first.evaluate("e=>e.offsetTop") < tray.last.evaluate("e=>e.offsetTop")
+    shot(page, "标签换行")
+    tray.nth(2).press("Enter")
+    chosen.pop(2)
+    expect(tray.nth(2)).to_be_focused()
+    expect(dialog.locator(".ui-chip-pill-lbl")).to_have_text(chosen)
+    dialog.get_by_role("button", name="清空选择").click()
+    expect(tray).to_have_count(0)
+    first.click()
+    page.keyboard.press("Escape")
+    assert page.request.get(tag_url).json()["data"] == tags
+    lib.get_by_role("button", name="完成", exact=True).click()
+    rows.filter(has_text="海边风景").dblclick()
+    detail_tag = page.locator(".review-tags .ui-chip-sel", has_text=LONG)
+    detail_tag.press("Space")
+    expect(detail_tag).to_have_attribute("aria-pressed", "true")
+    media = page.request.get(base + "/api/media?limit=10").json()["data"]["items"]
+    assert [t["name"] for m in media if m["id"] == 1 for t in m["tags"]] == [LONG]
+    page.keyboard.press("Escape")
+    print("PASS 04/05 素材批量多选、长标签宽度、跨行补位、清空取消、详情即时落库")
+
+
+def framework(page, base):
+    page.locator(".rail [aria-label=框架库]").click()
+    auto = switch(page, "自动拉取候选", flip=False)
+    dlg = page.locator('[aria-labelledby="rule-title"]')
+    url = base + "/api/slots/1"
+
+    def rule():
+        return page.request.get(base + "/api/frameworks/1").json()["data"]["slots"][0]["auto_rule"]
+
+    assert not rule()
+    auto.press("Space")
+    expect(dlg).to_be_visible()
+    dlg.get_by_role("button", name="取消").click()
+    expect(auto).not_to_be_checked()
+    assert not rule()
+    auto.press("Space")
+    dlg.locator(".ui-chip-sel", has_text=LONG).press("Space")
+    expect(dlg.locator(".ui-chip-pill")).to_have_count(1)
+    for turn_on in (True, False):
+        action = dlg.locator(".btn-primary") if turn_on else auto
+        error = "模拟规则保存失败" if turn_on else "模拟规则关闭失败"
+        page.route(url, lambda r: r.fulfill(status=503, json={"detail": error}), times=1)
+        action.press("Space")
+        expect(page.get_by_text(error, exact=False).first).to_be_visible()
+        expect(auto).to_be_checked(checked=not turn_on)
+        assert bool(rule()) != turn_on
+        action.press("Space")
+        expect(auto).to_be_checked(checked=turn_on)
+        if turn_on:
+            assert json.loads(rule())["tags"] == [LONG]
+        else:
+            assert not rule()
+    print("PASS 01/04 自动拉取取消、保存与关闭失败、重试、核对真实规则")
+    page.locator("[data-page=fw] .content-head").get_by_text("添加候选").click()
+    dlg = page.locator('[aria-labelledby="picker-title"]')
+    search(page, dlg, dlg.locator(".picker-filters .chip", has_text="夜景"),
+           dlg.locator(".pick-item"), dlg.locator(".picker-filters .seg"), "media", "框架选材")
+    page.keyboard.press("Escape")
+    expect(dlg).to_be_hidden()
+
+
+def music(page, base):
+    page.locator(".rail [aria-label=音乐库]").click()
+    area = page.locator("[data-page=music]")
+    rows = area.locator(".music-row")
+    search(page, area, page.locator("#sidePanel .side-item", has_text="夜景"), rows,
+           area.locator(".music-upload-btn"), "music", "音乐库")
+    rows.filter(has_text="海边").locator(".music-more").click()
+    page.locator(".music-row-pop").get_by_text("编辑标签").click()
+    dlg = page.locator('[aria-labelledby="music-tags-title"]')
+    expect(dlg.locator(".ui-chip-lbl")).to_have_text(MUSIC)
+    dlg.locator(".ui-chip-sel", has_text="纯音乐").press("Space")
+    expect(dlg.locator(".ui-chip-pill")).to_have_count(1)
+    dlg.get_by_role("button", name="保存", exact=True).click()
+    expect(dlg).to_be_hidden()
+    tracks = page.request.get(base + "/api/music").json()["data"]["items"]
+    assert [t["name"] for m in tracks for t in m["tags"]] == ["纯音乐"]
+    area.get_by_role("button", name="多选", exact=True).click()
+    area.locator(".music-batch").get_by_text("全选").click()
+    area.locator(".music-batch").get_by_text("打标签").click()
+    dlg = page.locator('[aria-labelledby="music-batch-tag-title"]')
+    dlg.locator(".ui-chip-sel", has_text="夜景").click()
+    expect(dlg.locator(".ui-chip-pill")).to_have_count(1)
+    dlg.get_by_role("button", name="取消", exact=True).click()
+    assert page.request.get(base + "/api/music").json()["data"]["items"] == tracks
+    page.keyboard.press("Escape")
+    print("PASS 04/05 音乐和素材标签独立、保存和批量取消")
+
+
+def task(page, reduced, writes):
+    page.locator(".rail [aria-label=任务后台]").click()
+    switch(page, "允许其他比例素材（自动填充）")
+    page.locator(".config-col .fw-row .stepper input").fill("1")
+    page.locator(".task-next").click()
+    switch(page, "统一响度")
+    page.locator('[aria-label="命名预设"]').select_option("custom")
+    page.get_by_role("button", name="按素材加字").click()
+    page.get_by_role("button", name="＋ 选择候选").click()
+    page.locator(".name-option", has_text="海边风景").click()
+    label = page.locator(".name-tags button", has_text=LONG)
+    expect(label).to_be_visible()
+    before = list(writes)
+    label.click()
+    expect(page.locator('[aria-label="为所选候选加字"]')).to_have_value(LONG)
+    assert before == writes, writes
+    page.locator(".name-rules").get_by_role("button", name="取消").click()
+    print("PASS 05 候选标签只填入名称")
+    page.locator('[data-sec=visual]').click()
+    for label in ("变速", "镜像", "放大", "调色"):
+        switch(page, label)
+    page.locator('[data-sec=subtitle]').click()
+    switch(page, "原片字幕遮挡")
+    gen = switch(page, "生成字幕", flip=False)
+    if not gen.is_checked():
+        gen.press("Space")
+    switch(page, "字幕描边")
+    gen.press("Space")
+    expect(gen).not_to_be_checked()
+    page.locator('[data-sec=package]').click()
+    for label in ("水印", "片尾 CTA"):
+        box = switch(page, label, flip=False)
+        box.press("Space")
+        expect(page.locator("#assets-title")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(box).not_to_be_checked()
+        box.press("Space")
+        page.locator(".asset-item").first.click()
+        expect(box).to_be_checked()
+        box.press("Space")
+        expect(box).not_to_be_checked()
+    page.locator('[data-sec=audio]').click()
+    bgm = switch(page, "背景音乐", flip=False)
+    expect(bgm).to_be_disabled()
+    page.get_by_role("button", name="选择音乐…").click()
+    dlg = page.locator('[aria-labelledby="music-pick-title"]')
+    search(page, dlg, dlg.locator(".seg button", has_text="夜景"), dlg.locator(".music-pick-row"),
+           dlg.locator(".seg"), "music", "任务选曲")
+    dlg.locator(".music-pick-row", has_text="海边").click()
+    dlg.get_by_role("button", name="使用这首").click()
+    expect(bgm).to_be_checked()
+    switch(page, "背景音乐")
+    switch(page, "循环播放")
+    print("PASS 01 16 处开关键盘操作、选图取消和确认、无曲禁用和选曲启用")
+    expect(page.locator('.pd-sec .ui-tilt-rail')).to_have_count(2)
+    expect(page.locator('[aria-label="BGM 音量"] button')).to_have_count(3)
+    for label in ("淡入时长", "淡出时长"):
+        check_slider(page, label, reduced)
+    print("PASS 06 淡入/淡出边界与步进、回正、音量三档")
+
+
+def run(browser, width, height, theme, scale):
+    reduced = theme == "dark"
+    with TemporaryDirectory(prefix="wamx-g1-") as tmp:
+        root = server.CACHE = Path(tmp).resolve()
+        lib = root / "library"
+        os.environ.update(QCMIX_LIBRARY_DIR=str(lib), QCMIX_DATA_ROOT=str(root / "data"),
+                          WAMX_DATA_ROOT=str(root / "data"), QCMIX_OUTPUT_DIR=str(root / "out"),
+                          WAMX_UPDATE_DISABLE="1", WAMX_JY_SESSION="")
+        seed_minimal_library(lib)
+        port = server.free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = server.start_server(lib, port)
+        print(base, width, height, theme, scale, "reduce" if reduced else "normal", flush=True)
+        try:
+            seed(lib, base)
+            with browser.new_context(viewport={"width": width, "height": height}, color_scheme=theme,
+                                     device_scale_factor=scale,
+                                     reduced_motion="reduce" if reduced else "no-preference") as ctx:
+                page = ctx.new_page()
+                page.set_default_timeout(8000)
+                errors, writes = [], []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on("request", lambda r: writes.append((r.method, r.url)) if
+                        r.method in {"POST", "PATCH", "DELETE"} and
+                        re.search(r"/api/(media|music|slots|frameworks|tags)\b", r.url) else None)
+                page.add_init_script("localStorage.setItem('wamx-nav','rail');localStorage.setItem('wamx-side','open')")
+                try:
+                    library(page, base, reduced)
+                    framework(page, base)
+                    music(page, base)
+                    task(page, reduced, writes)
+                    assert not errors, errors
+                except Exception:
+                    shot(page, "失败")
+                    print("页面异常", errors, flush=True)
+                    raise
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            for case in [(1024, 700, "dark", 2), (1366, 800, "light", 1), (1440, 900, "light", 1.25)]:
+                run(browser, *case)
