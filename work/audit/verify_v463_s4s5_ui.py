@@ -15,7 +15,7 @@
   1) 生成隔离测试库到 work/.cache/s4s5-lib；
   2) 用 ffmpeg 合成 3 首 mp3（4s/10s/30s）并上传 + 打标签；
   3) 建 1 个短框架（1 槽 2 候选，a 组）；
-  4) 用 work/audit/launch_c1_ui_server.py 起临时实例（优先 8801，被占用则顺延，
+  4) 用 work/audit/launch_c1_ui_server.py 起临时实例（随机回环端口，
      QCMIX_LIBRARY_DIR / QCMIX_OUTPUT_DIR 都指向 work/.cache 下）；
   5) Playwright 跑完全部断言后关实例。
 
@@ -89,15 +89,9 @@ def gen_audio() -> None:
 
 
 def free_port() -> int:
-    for port in range(8801, 8831):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
-    raise RuntimeError("8801–8830 都被占用，无法起临时实例")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def api(base: str, path: str, method: str = "GET", body=None):
@@ -322,16 +316,16 @@ def summary_pair(page):
     return " · ".join(rows), rows
 
 
-def notice_text(pg, timeout: int = 3000) -> str:
+def notice_text(pg, timeout: int = 3000, expected: str = "") -> str:
     """浮层可能随抽屉关闭而移入侧栏。在同一帧定位并读取可见回执。"""
     try:
-        return pg.wait_for_function("""() => {
+        return pg.wait_for_function("""expected => {
             for (const selector of ['.bc-notice .txt', '.kreceipt .txt']) {
                 const node = document.querySelector(selector);
-                if (node?.getClientRects().length && node.innerText.trim())
+                if (node?.getClientRects().length && node.innerText.trim() && node.parentElement.innerText.includes(expected))
                     return node.parentElement.innerText;
             }
-        }""", timeout=timeout).json_value()
+        }""", arg=expected, timeout=timeout).json_value()
     except PlaywrightTimeoutError:
         return ""
 
@@ -722,7 +716,7 @@ def run_bgm_1366_light(browser) -> None:
         else:
             route.continue_()
 
-    ctx.route("**/api/tasks*", on_tasks)
+    ctx.route("**/api/tasks", on_tasks)
     goto_task(pg)
     page = pg.locator(".page[data-page='task']")
     select_seed_fw(pg, 2)
@@ -976,11 +970,11 @@ def run_bgm_1366_light(browser) -> None:
     page.locator(".content-head button", has_text="创建任务").click()
     select_seed_fw(pg, 1)
     page.locator(".task-next").focus()
+    # 不能等固定 1.2 秒后读上一条任务的完成消息。等待本次请求对应的可见回执。
     pg.keyboard.press("Control+Enter")
-    pg.wait_for_timeout(1200)
+    _t = notice_text(pg, timeout=6200, expected="88888")
     last = posted["bodies"][-1] if posted["bodies"] else {}
     check("未启用 BGM 时 payload music = {}", last.get("music") == {}, json.dumps(last.get("music"), ensure_ascii=False))
-    _t = notice_text(pg)
     check("拦截响应后前端走成功提示", "88888" in _t, _t)
     ctx.close()
 
