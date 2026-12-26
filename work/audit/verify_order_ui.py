@@ -90,6 +90,59 @@ def exercise(page, base, lib):
     def post_count():
         return len([r for r in writes if r.url.endswith("/reorder")])
 
+    def stale_refresh(key):
+        # 调用与投递完成相同的刷新方法，暂扣真实 GET 回包。交错两次 Alt+↓，恢复原顺序。
+        url = base + {"folder": "/api/folders", "media-tag": "/api/tags",
+                      "music-tag": "/api/tags?scope=music"}[key]
+        refresh = "refreshMusic" if key == "music-tag" else "refreshIngest"
+        endpoint = base + LISTS[key][1]
+
+        def capture(route):
+            if route.request.url in held:
+                route.continue_()
+            else:
+                held[route.request.url] = route
+
+        def pending(address):
+            for _ in range(200):
+                if address in held:
+                    return held[address]
+                page.wait_for_timeout(20)
+            raise AssertionError(f"未拦截到 {address}")
+
+        matching = re.compile(f"^({re.escape(url)}|{re.escape(endpoint)})$")
+        page.route(matching, capture)
+        for old_first in (True, False):
+            held = {}
+            a, b, c = original = db_order(key)
+            count = post_count()
+            page.evaluate(f"() => {{ window.pendingSidebarRefresh = {VM}.{refresh}(); }}")
+            old = pending(url)
+            response = old.fetch()
+            assert response.ok and [r["id"] for r in response.json()["data"]] == original
+
+            def release_old():
+                old.fulfill(response=response)
+                page.evaluate(f"async () => {{await window.pendingSidebarRefresh; await {VM}.$nextTick();}}")
+
+            row(key, a).press("Alt+ArrowDown")
+            post = pending(endpoint)
+            assert post.request.post_data_json == {"expected": original, "ids": [b, a, c]}
+            assert ui_order(key) == [b, a, c] and db_order(key) == original
+            if old_first:
+                release_old()
+            with page.expect_response(url) as fresh:
+                post.continue_()
+            wait("!v.uiSortBusy")
+            assert fresh.value.ok and [r["id"] for r in fresh.value.json()["data"]] == [b, a, c]
+            if not old_first:
+                release_old()
+            assert post_count() == count + 1
+            assert ui_order(key) == db_order(key) == [b, a, c], (key, old_first, ui_order(key))
+            expect(row(key, a)).to_be_focused()
+        page.unroute(matching, capture)
+        print("PASS G3-12", key, "投递旧 GET 在排序提交前/新 GET 后返回，均保持新顺序、焦点及单次写入")
+
     def drag(key, src, dst, after, cancel=False):
         start, end = row(key, src), row(key, dst)
         start.scroll_into_view_if_needed()
@@ -172,6 +225,8 @@ def exercise(page, base, lib):
     page.locator("#splash").wait_for(state="hidden")
     for key in LISTS:
         sort(key)
+        if key != "fw-slot":
+            stale_refresh(key)
     assert data() == baseline
     assert not [r.url for r in writes if "/api/upload" in r.url]
     page.reload()

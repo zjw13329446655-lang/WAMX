@@ -1930,8 +1930,11 @@ const app = createApp({
       } catch (e) { console.warn("加载素材标签失败", e); return false; }
     },
     async loadMusicTags() {
-      try { this.musicTags = await this.api("/api/tags?scope=music"); }
-      catch (e) { console.warn("加载音乐标签失败", e); this.musicTags = []; }
+      const request = this._musicTagsRequest = (this._musicTagsRequest || 0) + 1;
+      try {
+        const result = await this.api("/api/tags?scope=music");
+        if (request === this._musicTagsRequest) this.musicTags = result;
+      } catch (e) { console.warn("加载音乐标签失败", e); return false; }
     },
     async loadMedia(append = false, keep = false, extra = 0) {
       append = append === true;
@@ -3669,8 +3672,9 @@ const app = createApp({
     },
     async fwRefreshDetail() {
       if (!this.fwCurrentId) return;
+      const request = this._fwDetailRequest = (this._fwDetailRequest || 0) + 1;
       const d = await this.api("/api/frameworks/" + this.fwCurrentId);
-      if (d.id !== this.fwCurrentId) return;
+      if (d.id !== this.fwCurrentId || request !== this._fwDetailRequest) return;
       this.fwDetail = d;
       this.fwSuggestionIndex = 0;
       if (this.fwSlotId && !d.slots.some(s => s.id === this.fwSlotId)) this.fwSlotId = null;

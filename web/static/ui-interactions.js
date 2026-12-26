@@ -1348,6 +1348,7 @@ const uiInteractions = {
     async uiCommitSnapOrder(listKey, nextList, movedItem, restoreFocus) {
       const list = this.uiSortListRef(listKey);
       const snapshot = list.slice();
+      const frameworkId = this.fwDetail?.id;
       const ids = nextList.map(x => x.id);
       const expected = snapshot.map(x => x.id);
       const focus = document.activeElement;
@@ -1363,7 +1364,20 @@ const uiInteractions = {
         } else if (listKey === "fw-slot" && this.fwDetail) {
           await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids, expected } });
         }
-        if (listKey === "fw-slot") list.forEach((slot, i) => { slot.position = i; });
+        // 同步投递、扫描或详情读取可能先返回旧顺序。保留新计数，拒绝尚在途的旧回包。
+        if (listKey !== "fw-slot" || this.fwDetail?.id === frameworkId) {
+          const current = this.uiSortListRef(listKey);
+          const rank = new Map(ids.map((id, i) => [id, i]));
+          if (current !== list && current.length === ids.length && current.every(x => rank.has(x.id))) {
+            current.sort((a, b) => rank.get(a.id) - rank.get(b.id));
+          }
+          if (listKey === "fw-slot") {
+            this._fwDetailRequest = (this._fwDetailRequest || 0) + 1;
+            current.forEach((slot, i) => { slot.position = i; });
+          } else if (listKey === "folder") await this.loadFolders();
+          else if (listKey === "media-tag") await this.loadTags();
+          else if (listKey === "music-tag") await this.loadMusicTags();
+        }
         const labelMap = { folder: "文件夹", "media-tag": "标签", "music-tag": "音乐标签", "fw-slot": "槽位" };
         const pageMap = { folder: "lib", "media-tag": "lib", "music-tag": "music", "fw-slot": "fw" };
         this.bcSetReceipt(labelMap[listKey] + "顺序已更新 · " + movedItem.name, pageMap[listKey], "ok");
