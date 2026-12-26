@@ -3212,7 +3212,7 @@
             </div>
             <div class="ui-chapter-bar" ref="uiChapterBar" role="group" aria-label="成片章节进度条" @mouseleave="uiChapterLeave">
               <button type="button" class="ui-chapter-seg" v-for="ch in uiChapterItems" :key="ch.key"
-                      :style="{flexGrow: ch.widthPct, flexBasis: '0%'}"
+                      :style="{left: ch.leftPct+'%', width: ch.widthPct+'%'}"
                       :class="{'is-active': !ch.isTail && taskPreviewSegOn===ch.index, 'is-tail': ch.isTail}"
                       :aria-pressed="!ch.isTail ? String(taskPreviewSegOn===ch.index) : null"
                       :aria-label="ch.slot + '，' + videoClock(ch.start) + ' 至 ' + videoClock(ch.end) + '，' + ch.name"
@@ -3583,7 +3583,7 @@
           <div class="ui-recover-card" v-if="uiClipExportRecovery" role="alert">
             <div class="ui-recover-head">
               <span class="ui-recover-stage">{{uiClipExportRecovery.stage}}</span>
-              <span class="ui-recover-safe">库中已保存片段完好 · 任务默认目录不变</span>
+              <span class="ui-recover-safe">库中片段已保留 · 任务默认目录不变</span>
             </div>
             <div class="ui-recover-msg">{{uiClipExportRecovery.msg}}</div>
             <div class="ui-recover-actions">
@@ -3608,8 +3608,8 @@
         <template v-else>
           <button type="button" class="btn btn-ghost" :disabled="clipExport.picking" @click="closeClipExport">取消</button>
           <button type="button" class="btn btn-primary" :disabled="clipExport.picking" @click="previewClipExport(0)"
-                  v-if="clipExport.job || (clipExport.error && !clipExport.preview) || clipExport.preview?.enough === false">重新检查</button>
-          <button type="button" class="btn btn-primary" v-else
+                  v-if="!uiClipExportRecovery && clipExport.job">重新检查</button>
+          <button type="button" class="btn btn-primary" v-else-if="!uiClipExportRecovery"
                   :disabled="!clipExport.preview?.enough || clipExport.picking" @click="startClipExport">导出 MP4</button>
         </template>
       </div>
@@ -3815,10 +3815,10 @@
          @play="audioPaused=false" @pause="audioPaused=true" @loadedmetadata="onAudioMetadata"
          @timeupdate="onAudioTimeUpdate" @ended="onAudioEnded" @error="onAudioError"></audio>
   <!-- G6 · 21 (09·21) 剪映后台派发收起态胶囊（关闭队列弹窗不取消任务，随时重开） -->
-  <button type="button" class="ui-jy-pill" v-if="jyJobs.length && !jyPanel" @click="jyQueue"
-          :aria-label="'打开剪映队列，本次会话待处理 ' + uiJySummary.pending + ' 条'">
+  <button type="button" class="ui-jy-pill" v-if="jyJobs.length && !dialogDepth && !license.overlay && !upd.open && !onboard.open" @click="jyQueue"
+          :aria-label="'打开剪映队列，本次会话' + uiJySummary.text">
     <span class="ui-jy-dot" :class="{'is-active': uiJySummary.pending > 0, 'is-warn': !uiJySummary.pending && uiJySummary.failed > 0}" aria-hidden="true"></span>
-    <span>{{ uiJySummary.pending > 0 ? ('剪映队列 · 待处理 ' + uiJySummary.pending + ' 条') : uiJySummary.failed > 0 ? ('剪映队列 · ' + uiJySummary.failed + ' 条待核对') : ('剪映队列 · 已发起 ' + uiJySummary.sent + ' 条') }}</span>
+    <span>剪映队列 · {{uiJySummary.text}}</span>
     <span class="ui-jy-pill-sub" v-if="uiJySummary.pending > 0 && uiJySummary.sent > 0">已发起 {{uiJySummary.sent}}</span>
     <span class="ui-jy-pill-open">查看队列</span>
   </button>

@@ -8,6 +8,35 @@ const jianyingWorkspace = {
     };
   },
   computed: {
+    /* G6 · 21 (09·21) 剪映后台队列摘要与预检阻断/警告统计 */
+    uiJySummary() {
+      let pending = 0, sent = 0, failed = 0, cancelled = 0, ready = 0;
+      for (const job of (this.jyJobs || [])) {
+        for (const it of (job.items || [])) {
+          if (job.lost || it.state === "unknown" || it.state === "failed" || it.error) failed++;
+          else if (this.jyActive(job, it)) pending++;
+          else if (it.state === "sent") sent++;
+          else if (it.state === "cancelled") cancelled++;
+          else ready++;
+        }
+      }
+      const text = pending ? "待处理 " + pending + " 条"
+        : failed ? failed + " 条待核对"
+        : ready ? "待手动导入 " + ready + " 条"
+        : sent ? "已发起 " + sent + " 条" : "已取消 " + cancelled + " 条";
+      return { text, pending, sent, failed };
+    },
+    uiJyCheckCounts() {
+      const items = (this.jyCheck && this.jyCheck.items) || [];
+      let blocked = 0, warned = 0, clean = 0;
+      for (const it of items) {
+        if (it.error) blocked++;
+        else if (it.warnings && it.warnings.length) warned++;
+        else clean++;
+      }
+      return { blocked, warned, clean };
+    },
+
     jyDesktop() {
       return this.isDesktopShell() && typeof window.__TAURI__?.core?.invoke === "function";
     },

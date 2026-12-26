@@ -1934,19 +1934,18 @@ html[data-motion="reduce"] .stepper.ui-drag-stepper input[data-pull="1"] {
 }
 .ui-chapter-bar {
   position: relative;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
   height: 22px;
   width: 100%;
   user-select: none;
 }
 .ui-chapter-seg {
-  position: relative;
-  min-width: 6px;
+  position: absolute;
+  top: 0;
+  min-width: 0;
   height: 100%;
-  padding: 0 4px;
-  border: 1px solid var(--line-2);
+  padding: 0;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line-2);
   border-radius: 5px;
   background: var(--accent-bg);
   color: var(--text-2);
@@ -1959,7 +1958,7 @@ html[data-motion="reduce"] .stepper.ui-drag-stepper input[data-pull="1"] {
   transition: background 140ms ease, border-color 140ms ease, transform 140ms ease, color 140ms ease;
 }
 .ui-chapter-seg:hover {
-  border-color: var(--selection-edge);
+  box-shadow: inset 0 0 0 1px var(--selection-edge);
   color: var(--text-1);
   transform: scaleY(1.12);
   z-index: 2;
@@ -1971,13 +1970,12 @@ html[data-motion="reduce"] .stepper.ui-drag-stepper input[data-pull="1"] {
 }
 .ui-chapter-seg.is-active {
   background: var(--selection-fill);
-  border-color: var(--selection-edge);
+  box-shadow: inset 0 0 0 1px var(--selection-edge);
   color: var(--selection-edge);
   font-weight: 650;
 }
 .ui-chapter-seg.is-tail {
   background: repeating-linear-gradient(-45deg, var(--accent-bg), var(--accent-bg) 4px, transparent 4px, transparent 8px);
-  border-style: dashed;
   color: var(--text-3);
 }
 .ui-chapter-seg-lbl {
@@ -1991,7 +1989,7 @@ html[data-motion="reduce"] .stepper.ui-drag-stepper input[data-pull="1"] {
   bottom: calc(100% + 84px);
   left: 0;
   z-index: 30;
-  max-width: 300px;
+  width: min(300px, 100%);
   padding: 7px 11px;
   border-radius: 9px;
   background: rgba(16, 20, 22, .94);

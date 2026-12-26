@@ -332,31 +332,6 @@ const uiInteractions = {
       return { base, sizes, total: base * sizes };
     },
 
-    /* G6 · 21 (09·21) 剪映后台队列摘要与预检阻断/警告统计 */
-    uiJySummary() {
-      let total = 0, sent = 0, failed = 0, cancelled = 0;
-      for (const job of (this.jyJobs || [])) {
-        for (const it of (job.items || [])) {
-          total++;
-          if (it.state === "sent") sent++;
-          else if (it.state === "failed" || job.lost || it.state === "unknown") failed++;
-          else if (it.state === "cancelled") cancelled++;
-        }
-      }
-      return { total, pending: this.jyPending || 0, sent, failed, cancelled };
-    },
-
-    uiJyCheckCounts() {
-      const items = (this.jyCheck && this.jyCheck.items) || [];
-      let blocked = 0, warned = 0, clean = 0;
-      for (const it of items) {
-        if (it.error) blocked++;
-        else if (it.warnings && it.warnings.length) warned++;
-        else clean++;
-      }
-      return { blocked, warned, clean };
-    },
-
     /* G6 · 22 (09·23) 片段独立导出失败环节与恢复态 */
     uiClipExportRecovery() {
       const d = this.clipExport;
@@ -370,7 +345,11 @@ const uiInteractions = {
       }
       if (d.job && (d.job.state === "failed" || d.job.error)) {
         return {
-          stage: "编码导出失败",
+          stage: ({
+            source: "来源检查失败", destination: "目标目录检查失败",
+            write: "写入失败", encode: "编码导出失败",
+            verify: "成片校验失败", publish: "保存文件失败",
+          })[d.job.failure_stage] || "导出失败",
           msg: d.job.error || "导出中断，请检查磁盘空间或更换保存目录。",
           canRetryDirect: false,
         };
@@ -393,53 +372,41 @@ const uiInteractions = {
       return null;
     },
 
-    /* G6 · 23 (11·28) 成片章节比例分段数据（尾段片尾/空白独立标记，绝不冒认来源） */
+    // 以成片坐标放置章节。片头、段间空白和片尾都不属于相邻素材。
     uiChapterItems() {
-      const item = this.taskPreviewItem;
       const segs = this.taskPreviewSegs || [];
-      if (!item || !segs.length) return [];
-      const lastEnd = segs.reduce((m, s) => Math.max(m, Number(s.cumEnd) || 0), 0);
-      const totalDur = Math.max(Number(item.duration) || 0, lastEnd, 0.01);
-      const out = segs.map((s, idx) => {
-        const start = Math.max(0, Number(s.cumStart) || 0);
-        const end = Math.max(start, Number(s.cumEnd) || start);
-        const dur = Math.max(0.01, end - start);
-        const widthPct = Math.max(0.5, (dur / totalDur) * 100);
-        const sourceRangeTxt = (s.start != null || s.trim_in != null)
-          ? ("来源 #" + (s.source_id ?? s.media_id) + " · " + this.videoClock(s.start ?? s.trim_in) + "–" + this.videoClock(s.end ?? s.trim_out))
-          : (s.name || "片段");
-        return {
-          key: "ch_" + idx,
-          index: idx,
-          slot: s.slot || ("片段 " + (idx + 1)),
-          name: s.name || "",
-          letter: s.letter || "",
-          start,
-          end,
-          dur,
-          widthPct,
-          estimated: !!s.estimated,
-          sourceRangeTxt,
-          isTail: false,
-        };
+      if (!segs.length) return [];
+      const duration = Number(this.taskPreviewItem?.duration) ||
+        segs.reduce((max, s) => Math.max(max, Number(s.cumEnd) || 0), 0);
+      if (!(duration > 0)) return [];
+      const out = [];
+      let cursor = 0;
+      const add = (start, end, fields) => {
+        if (end <= start) return;
+        out.push({ ...fields, start, end, dur: end - start,
+          leftPct: start / duration * 100, widthPct: (end - start) / duration * 100 });
+        cursor = end;
+      };
+      const gap = end => add(cursor, end, {
+        key: "gap_" + out.length, index: -1, isTail: true,
+        slot: end === duration ? "片尾 / 空白" : "空白",
+        name: "无对应槽位来源", sourceRangeTxt: "无对应槽位来源",
       });
-      if (totalDur - lastEnd > 0.08) {
-        const tailDur = totalDur - lastEnd;
-        out.push({
-          key: "ch_tail",
-          index: -1,
-          slot: "片尾 / 空白",
-          name: "无对应槽位来源",
-          letter: "",
-          start: lastEnd,
-          end: totalDur,
-          dur: tailDur,
-          widthPct: Math.max(1, (tailDur / totalDur) * 100),
-          estimated: false,
-          sourceRangeTxt: "片尾 CTA 或音轨静音尾段",
-          isTail: true,
+      segs.forEach((s, index) => {
+        const start = Math.min(duration, Math.max(cursor, Number(s.cumStart) || 0));
+        const end = Math.min(duration, Number(s.cumEnd) || 0);
+        if (end <= start) return;
+        gap(start);
+        const source = s.source_id ?? s.media_id;
+        const from = s.start ?? s.trim_in, to = s.end ?? s.trim_out;
+        const range = from != null && to != null ? this.videoClock(from) + "–" + this.videoClock(to) : "";
+        add(start, end, {
+          key: "ch_" + index, index, slot: s.slot || "片段 " + (index + 1),
+          name: s.name || "片段", letter: s.letter || "", estimated: !!s.estimated,
+          sourceRangeTxt: [source != null ? "来源 #" + source : "", range].filter(Boolean).join(" · "),
         });
-      }
+      });
+      gap(duration);
       return out;
     },
   },
@@ -1977,10 +1944,10 @@ const uiInteractions = {
     uiTaskHasKnownTotal(t) {
       if (!t) return false;
       if (t.status === "pending") return false;
-      if (t.status === "done" || t.status === "partial") return true;
+      if (!Number.isFinite(t.progress)) return false;
       const planned = typeof this.taskPlanned === "function" ? this.taskPlanned(t) : Number(t.total || t.planned || 0);
       const prog = Number(t.progress || 0);
-      return planned > 0 && prog > 0;
+      return planned > 0 && prog >= 0 && prog <= 1;
     },
 
     uiTaskStageText(t) {
@@ -1991,7 +1958,7 @@ const uiInteractions = {
       if (t.status === "error") return "未完成";
       if (t.status === "cancelled") return "已取消";
       if (t.status === "interrupted") return "已中断";
-      return Math.round((Number(t.progress) || 0) * 100) + "%";
+      return t.status === "partial" ? "部分完成" : "已出片";
     },
 
     async uiTaskCancelSafe(t) {
@@ -2034,7 +2001,7 @@ const uiInteractions = {
       const br = bar.getBoundingClientRect();
       const sr = btn.getBoundingClientRect();
       const center = (sr.left - br.left) + sr.width / 2;
-      const tipW = 240;
+      const tipW = 300;
       const left = Math.max(0, Math.min(Math.max(0, br.width - tipW), center - tipW / 2));
       this.uiChapterHover = {
         idx: ch.index,

@@ -60,7 +60,7 @@ def exercise(page, url: str, target: Path):
     expect(dialog.get_by_label("本次目录")).to_have_value(str(target))
     assert not target.exists()
     moved.rename(target)
-    dialog.get_by_text("重新检查", exact=True).click()
+    dialog.get_by_role("button", name="重新检查目录", exact=True).click()
     expect(button).to_be_enabled()
     button.click()
     expect(dialog).to_contain_text("导出完成", timeout=20000)
