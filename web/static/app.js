@@ -889,13 +889,13 @@ const app = createApp({
         const run = this.taskList.find(t => t.status === "running");
         if (run) {
           const p = Math.max(0, Math.min(1, Number(run.progress) || 0));
-          const total = Number(run.total) || 0;
-          const done = total ? Math.round(p * total) : 0;
+          const total = Math.max(0, Number(run.total) || 0);
+          const done = Math.min(total, Math.max(0, Number(run.done ?? run.result_count) || 0));
           const eta = this.bcEta(run, p);
           return {
             title, nums: [], mode: "expand", key: "run:" + run.id,
             stateText: "正在出片" + (total ? " " + done + "/" + total : ""),
-            progress: Math.round(p * 100),
+            progress: total && Number.isFinite(run.progress) ? Math.round(p * 100) : null,
             subText: "「" + run.name + "」" + (eta ? " · 预计 " + eta : ""),
             linkLabel: "查看队列",
           };
@@ -4774,9 +4774,9 @@ const app = createApp({
     taskProduced(t) { return (t && t.result_count) || 0; },
     taskCounts(t) {
       const y = this.taskPlanned(t), s = (t && t.skipped) || 0, f = (t && t.failed) || 0;
-      return "已生成 " + this.taskProduced(t) + " / 计划 " + y
+      return "已生成 " + this.taskProduced(t) + (y > 0 ? " / 计划 " + y : "")
         + (s || f ? " · 跳过 " + s + " · 失败 " + f : "")
-        + (t.status === "cancelled" ? " · 未处理 " + Math.max(0, y - (t.done || 0)) : "");
+        + (t.status === "cancelled" && y > 0 ? " · 未处理 " + Math.max(0, y - (t.done || 0)) : "");
     },
     taskCanRegroup(t) {
       try {
@@ -5054,7 +5054,7 @@ const app = createApp({
     },
     /* 预计剩余时间：按本次出片已用时间与进度推算（前端近似） */
     bcEta(t, p) {
-      if (!t || !(p > 0) || p >= 1) return "";
+      if (!(t?.total > 0) || !(p > 0) || p >= 1) return "";
       const since = this._bcRunSince[t.id];
       if (!since) return "";
       const remain = Math.max(0, Math.round((Date.now() - since) / 1000 * (1 - p) / p));

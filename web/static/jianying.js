@@ -12,6 +12,14 @@ const jianyingWorkspace = {
       return this.isDesktopShell() && typeof window.__TAURI__?.core?.invoke === "function";
     },
     jyUsable() { return this.jyCheck?.items.filter(item => !item.error).length || 0; },
+    jyNeedsAck() {
+      return !!this.jyCheck?.items.some(item => !item.error && item.warnings?.length);
+    },
+    jyCanStart() {
+      const c = this.jyCheck;
+      return !!c?.token && !c.loading && !c.starting && !c.error && !!this.jyUsable &&
+        !this.jyNoSpace && (!this.jyNeedsAck || c.acknowledged);
+    },
     jyReport() {
       // 有问题的条目放到报告前面，提交与发送仍按最初的选择顺序。
       const priority = item => item.error ? 2 : item.warnings?.length ? 1 : 0;
@@ -78,7 +86,7 @@ const jianyingWorkspace = {
       }
       const repeat = related.some(job => job.items.some(item => ids.includes(item.id) && !!item.path));
       const fromQueue = this.jyPanel === "queue" || !!this.jyCheck?.fromQueue;
-      this.jyCheck = { tid, ids, repeat, fromQueue, items: [], loading: true, starting: false, error: "" };
+      this.jyCheck = { tid, ids, repeat, fromQueue, items: [], acknowledged: false, loading: true, starting: false, error: "" };
       const check = this.jyCheck;
       this.jyPanel = "preview";
       this.$nextTick(() => this.focusFirstInModal());
@@ -92,7 +100,7 @@ const jianyingWorkspace = {
     },
     async jyStart() {
       const check = this.jyCheck;
-      if (!check?.token || check.starting || check.error || !this.jyUsable || this.jyNoSpace) return;
+      if (!this.jyCanStart) return;
       check.starting = true;
       try {
         const data = await this.api("/api/tasks/" + check.tid + "/jianying/start", {

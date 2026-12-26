@@ -89,6 +89,7 @@ def check_delayed_status(browser):
     p.evaluate("""async () => {
       vm.desktop = false;
       await vm.jyPreview(7, [51, 52, 53, 54]);
+      vm.jyCheck.acknowledged = true;
       await vm.jyStart();
       vm.desktop = true;
       window.job = vm.jyJobs[0];
@@ -152,6 +153,10 @@ def main():
         queue.get_by_text("取消", exact=True).click()
         batch.click()
         expect(queue.locator(".jy-row")).to_have_count(5)
+        expect(queue.locator(".btn-primary")).to_be_disabled()
+        p.evaluate("vm.jyStart()")
+        assert not any(row[0].endswith("/start") for row in p.evaluate("calls"))
+        queue.get_by_role("checkbox").check()
         p.evaluate("vm.resSelected = [999]; vm.taskSel.id = 42; vm.jyStart(); vm.jyStart()")
         p.evaluate("vm.jyClose(); vm.taskTab = 'q'")
         p.wait_for_function("deliveries.length === 5 && vm.jyPending === 0", timeout=20000)
@@ -179,6 +184,7 @@ def main():
         expect(queue.locator(".btn-primary")).to_be_disabled()
         p.evaluate("vm.free = 99999999")
         queue.get_by_text("重新检查", exact=True).click()
+        queue.get_by_role("checkbox").check()
         queue.get_by_text("仅继续可用项（2）").click()
         expect(queue.get_by_text("协议未注册", exact=True)).to_be_visible()
         p.evaluate("vm.failOpen = false; vm.jyTick()")
@@ -189,6 +195,7 @@ def main():
         assert [(a["rid"], a["retry"]) for _, a in p.evaluate("deliveries")] == [(15, False), (15, True)]
         p.evaluate("vm.jyClose(); vm.desktop = false; vm.jyPreview(7,[88])")
         expect(queue.get_by_text("停在编辑页时")).to_have_count(0)
+        queue.get_by_role("checkbox").check()
         queue.get_by_text("生成工程包", exact=True).click()
         expect(queue.locator(".jy-batch").first.get_by_text("工程已生成", exact=True)).to_be_visible()
         p.evaluate("vm.jyClose(); vm.jyJobs = []; vm.jyPreview(7, [88])")

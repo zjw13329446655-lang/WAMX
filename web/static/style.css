@@ -1402,6 +1402,8 @@ html[data-motion="reduce"] .bc .kbar i { transition:none !important; }
 .preview-side > .btn { flex:none; }
 .jy-box { width:min(660px,94vw); }
 .jy-box .modal-body { overflow-wrap:anywhere; }
+.jy-warning-ack { display:flex; align-items:center; gap:8px; padding:10px 0 2px; font-size:var(--fs-13); cursor:pointer; }
+.jy-warning-ack input { width:16px; height:16px; accent-color:var(--selection-edge); }
 .jy-lead { margin:0 0 var(--s-2); font-size:var(--fs-13); line-height:1.65; }
 .jy-box .note { margin:0; }
 .jy-summary, .jy-batch > .jy-name {

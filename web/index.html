@@ -3612,6 +3612,10 @@
               <p class="note" v-for="(warning,i) in item.warnings" :key="i">{{warning}}</p>
             </div>
           </template>
+          <label v-if="jyNeedsAck && !jyCheck.loading && !jyCheck.error && !jyNoSpace" class="jy-warning-ack">
+            <input type="checkbox" v-model="jyCheck.acknowledged" :disabled="jyCheck.starting"/>
+            <span>我已核对上述警告，继续处理可用项</span>
+          </label>
           <p v-if="jyCheck.error" class="rename-err" role="alert">{{jyCheck.error}}</p>
         </div>
         <div class="modal-foot">
@@ -3619,7 +3623,7 @@
           <button type="button" class="btn btn-ghost" v-if="jyCheck.error || (!jyCheck.loading && (!jyUsable || jyNoSpace))"
                   @click="jyPreview(jyCheck.tid, jyCheck.ids)">重新检查</button>
           <button type="button" class="btn btn-primary" :aria-busy="jyCheck.starting"
-                  :disabled="jyCheck.loading || jyCheck.starting || !!jyCheck.error || !jyUsable || jyNoSpace" @click="jyStart">
+                  :disabled="!jyCanStart" @click="jyStart">
             <span class="spinner" v-if="jyCheck.starting"></span>
             {{jyCheck.starting ? '正在排队…' : jyUsable && jyUsable !== jyCheck.items.length ? '仅继续可用项（' + jyUsable + '）' : jyDesktop ? '生成并发送' : '生成工程包'}}
           </button>
