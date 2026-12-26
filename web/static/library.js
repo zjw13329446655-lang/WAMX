@@ -70,12 +70,28 @@ const libraryWorkspace = {
         this.searchTimer = setTimeout(() => this.search(), 230);
       },
     },
-    nav(p) { if (p !== "lib") { this.libMenu = ""; this.exitSelectMode(); } },
-    dialogDepth(n) { if (n) this.libMenu = ""; },
+    nav(p) { if (p !== "lib") { this.libMenu = ""; this.resetDockMagnify(); this.exitSelectMode(); } },
+    dialogDepth(n) { if (n) { this.libMenu = ""; this.resetDockMagnify(); } },
+    libMenu(v) { if (v) this.resetDockMagnify(); },
+    "selectedIds.length"(n) {
+      if (n <= 1) {
+        if (this.libMenu === "dock") this.libMenu = "";
+        this.resetDockMagnify();
+      }
+    },
+  },
+  mounted() {
+    this._onLibResize = () => {
+      if (this.libMenu === "dock") this.libMenu = "";
+      this.resetDockMagnify();
+    };
+    window.addEventListener("resize", this._onLibResize);
   },
   beforeUnmount() {
     window.removeEventListener("focus", this.schedulePathCheck);
     document.removeEventListener("visibilitychange", this.schedulePathCheck);
+    if (this._onLibResize) window.removeEventListener("resize", this._onLibResize);
+    if (this._dockRaf) { cancelAnimationFrame(this._dockRaf); this._dockRaf = 0; }
     clearTimeout(this._pathTimer);
     clearTimeout(this.searchTimer);
   },
@@ -360,23 +376,29 @@ const libraryWorkspace = {
         this.selectedIds = [m.id];
       }
       const rect = target.getBoundingClientRect();
+      const dockRect = type === "dock" ? (target.closest(".lib-selection-dock")?.getBoundingClientRect() || rect) : null;
       const mouse = e.type === "contextmenu" && (e.clientX || e.clientY);
       this.libMenu = type;
       this.libReturnFocus = target;
       await this.$nextTick();
       const box = this.$refs.libPopup;
       if (!box) return;
-      const x = mouse ? e.clientX : rect.right - box.offsetWidth;
-      const y = mouse ? e.clientY : rect.bottom + 6;
+      const x = type === "dock"
+        ? dockRect.right - box.offsetWidth
+        : (mouse ? e.clientX : rect.right - box.offsetWidth);
+      const y = type === "dock"
+        ? dockRect.top - box.offsetHeight - 10
+        : (mouse ? e.clientY : rect.bottom + 6);
       box.style.left = Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 10)) + "px";
       box.style.top = Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 10)) + "px";
       box.querySelector("button:enabled")?.focus({ preventScroll:true });
     },
     libMenuKey(e) {
       if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
         e.stopPropagation();
         this.libMenu = "";
-        this.libReturnFocus?.focus();
+        this.libReturnFocus?.focus({ preventScroll:true });
         return;
       }
       if (["ArrowUp","ArrowDown"].includes(e.key)) {
@@ -384,6 +406,123 @@ const libraryWorkspace = {
         const options = [...this.$refs.libPopup.querySelectorAll("button:enabled")];
         options[(options.indexOf(e.target) + (e.key === "ArrowUp" ? -1 : 1) + options.length) % options.length]?.focus();
       }
+    },
+    onLibFooterClick(e) {
+      if (this.libMenu && !e.target.closest("[data-lib-menu-trigger]")) {
+        this.libMenu = "";
+      }
+    },
+    isDockReducedMotion() {
+      return this.reduceMotion
+        || document.documentElement.getAttribute("data-motion") === "reduce"
+        || (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    },
+    applyDockMagnify(pos, active) {
+      const dock = this.$refs.libSelectionDock;
+      if (!dock) return;
+      if (!active || this.libMenu || this.dialogDepth) { this.resetDockMagnify(); return; }
+      const reduce = this.isDockReducedMotion();
+      // 每帧先量完固定点击区，再一起更新图标，避免读写交替触发布局。
+      const region = (dock.closest(".lib-sheet") || dock).getBoundingClientRect();
+      const half = active.querySelector(".lib-dock-blip").offsetWidth / 2 + 8;
+      const tools = Array.from(dock.querySelectorAll(".lib-dock-tool"), btn => {
+        const { left, width } = btn.getBoundingClientRect();
+        return { btn, width, cx: left + width / 2 };
+      });
+      for (const { btn, width, cx } of tools) {
+        const t = reduce || !width ? 0 : Math.exp(-1.45 * ((cx - pos) / width) ** 2);
+        btn.style.setProperty("--zoom", String(1 + 0.40 * t));
+        btn.style.setProperty("--up", (-15 * t) + "px");
+        btn.classList.toggle("is-active", btn === active);
+        if (btn === active) {
+          const shift = Math.max(region.left + half - cx, Math.min(0, region.right - half - cx));
+          btn.style.setProperty("--shift", shift + "px");
+        } else btn.style.removeProperty("--shift");
+      }
+    },
+    resetDockMagnify() {
+      if (this._dockRaf) {
+        cancelAnimationFrame(this._dockRaf);
+        this._dockRaf = 0;
+      }
+      this._dockPending = null;
+      const dock = this.$refs.libSelectionDock;
+      if (!dock) return;
+      for (const btn of dock.querySelectorAll(".lib-dock-tool")) {
+        btn.style.removeProperty("--zoom");
+        btn.style.removeProperty("--up");
+        btn.style.removeProperty("--shift");
+        btn.classList.remove("is-active");
+      }
+    },
+    onDockPointerDown() {
+      this._dockPointerDown = true;
+    },
+    onDockPointerUp() {
+      this._dockPointerDown = false;
+    },
+    onDockPointerLeave() {
+      this._dockPointerDown = false;
+      this.resetDockMagnify();
+    },
+    onDockPointerMove(e) {
+      if (e.pointerType === "touch") return;
+      if (this.libMenu || this.dialogDepth) { this.resetDockMagnify(); return; }
+      const tool = e.target.closest(".lib-dock-tool");
+      this._dockPending = { x: e.clientX, tool };
+      if (this._dockRaf) return;
+      this._dockRaf = requestAnimationFrame(() => {
+        this._dockRaf = 0;
+        const p = this._dockPending;
+        this._dockPending = null;
+        if (!p) return;
+        this.applyDockMagnify(p.x, p.tool);
+      });
+    },
+    onDockFocusIn(e) {
+      if (this._dockPointerDown) return;
+      if (this.libMenu || this.dialogDepth) return;
+      const tool = e.target.closest(".lib-dock-tool");
+      if (!tool) return;
+      const rect = tool.getBoundingClientRect();
+      this.applyDockMagnify(rect.x + rect.width / 2, tool);
+    },
+    onDockFocusOut(e) {
+      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
+      this.resetDockMagnify();
+    },
+    onDockKeydown(e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+      if (!keys.includes(e.key)) return;
+      const dock = this.$refs.libSelectionDock;
+      if (!dock) return;
+      const tools = [...dock.querySelectorAll(".lib-dock-tool:not(:disabled)")];
+      const idx = tools.indexOf(e.target.closest(".lib-dock-tool"));
+      if (idx < 0 || !tools.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const next = e.key === "ArrowRight" ? (idx + 1) % tools.length
+        : e.key === "ArrowLeft" ? (idx - 1 + tools.length) % tools.length
+        : e.key === "Home" ? 0 : tools.length - 1;
+      this._dockPointerDown = false;
+      tools[next].focus({ preventScroll:true });
+    },
+    runDockAction(action) {
+      this._dockPointerDown = false;
+      this.libMenu = "";
+      this.resetDockMagnify();
+      if (action === "review") this.reviewSelection();
+      else if (action === "tag") this.openBatchTag();
+      else if (action === "folder") this.openBatchMove();
+      else if (action === "frame") this.batchAddToSlot();
+      else if (action === "star") this.batchPatch(() => ({ rating: 5 }), "已将 {n} 项设为五星");
+      else if (action === "rename") this.openBatchRename();
+    },
+    openDockMore(e) {
+      this._dockPointerDown = false;
+      this.resetDockMagnify();
+      this.openLibMenu("dock", e);
     },
     libraryKey(e, editable) {
       if (this.trimDlg.open || this.libMenu || this.moreOpen || this.settingsOpen || this.rowMenu.open || editable) return false;

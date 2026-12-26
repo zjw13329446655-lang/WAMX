@@ -685,7 +685,7 @@
           </div>
           <input ref="importInput" type="file" multiple hidden accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.flv,.webm,.ts" @change="upload" @cancel="_importTarget=null"/>
         </header>
-        <div class="content-sheet lib-sheet" :class="{ listing:libView==='list', 'auto-grid':gridRatio==='9/16' && effectiveGridSize===156 }" :style="gridStyle">
+        <div class="content-sheet lib-sheet" :class="{ listing:libView==='list', 'auto-grid':gridRatio==='9/16' && effectiveGridSize===156, 'has-selection-dock': selectedIds.length>1 }" :style="gridStyle">
           <div class="lib-strip">
             <svg viewBox="0 0 24 24"><path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 19l3-9h16l-3 9z"/></svg>
             <b :title="libLabel">{{libLabel}}</b><span>{{total}} 个{{kind==='clip' ? '片段' : kind==='video' ? '成片' : '素材'}}</span>
@@ -850,16 +850,59 @@
               </div>
             </div>
           </div>
-          <footer class="lib-footer">
+          <footer class="lib-footer" @click="onLibFooterClick($event)">
             <span role="status">{{selectedIds.length ? '已选 ' + selectedIds.length + ' 项 · ' + (selectedReferences ? '引用 ' + selectedReferences + ' 项' + (selectedBytes ? ' · ' + fmtSize(selectedBytes) : '') : fmtSize(selectedBytes)) : '共 ' + total + ' 项'}}</span>
             <button v-if="selectMode" @click="selectAllVisible()">{{selectedIds.length===items.length && items.length ? '取消全选' : '全选'}}</button>
             <span class="flex1"></span>
-            <template v-if="selectedIds.length">
-              <button v-if="selectedIds.length===1" @click="reviewSelection"><svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0z"/><circle cx="12" cy="12" r="3"/></svg>快速查看<kbd>空格键</kbd></button>
-              <button v-if="selectedIds.length===1" @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
-              <button v-else @click="batchPatch(()=>({rating:5}),'已将 {n} 项设为五星')">☆ 设为五星</button>
-              <button v-if="selectMode || selectedIds.length>1" @click="batchAddToSlot()">＋ 加入框架</button>
-              <button title="所选素材操作" aria-label="所选素材操作" @click="openLibMenu('selection',$event)">•••</button>
+            <div v-if="selectedIds.length>1"
+                 class="lib-selection-dock"
+                 :class="{ 'is-menu-open': libMenu==='dock' }"
+                 ref="libSelectionDock"
+                 role="toolbar"
+                 aria-label="多选操作"
+                 @pointerdown="onDockPointerDown"
+                 @pointerup="onDockPointerUp"
+                 @pointercancel="onDockPointerUp"
+                 @pointermove="onDockPointerMove($event)"
+                 @pointerleave="onDockPointerLeave"
+                 @focusin="onDockFocusIn($event)"
+                 @focusout="onDockFocusOut($event)"
+                 @keydown="onDockKeydown($event)">
+              <button type="button" class="lib-dock-tool" aria-label="快速查看" @click="runDockAction('review')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12Q12 28 2 12ZM15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 1 1 6.4 0"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">快速查看</span>
+              </button>
+              <button type="button" class="lib-dock-tool" aria-label="添加标签" @click="runDockAction('tag')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h8.5L21 12.5q1 1 0 2L14.5 21q-1 1-2 0L3 11.5Z M9 7.6a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">添加标签</span>
+              </button>
+              <button type="button" class="lib-dock-tool" aria-label="移动到文件夹" @click="runDockAction('folder')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20q-1 0-1-2V6q0-2 2-2h5l2 3h9q2 0 2 2v9q0 2-2 2Z"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">移动到文件夹</span>
+              </button>
+              <button type="button" class="lib-dock-tool" aria-label="加入框架" @click="runDockAction('frame')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M3 10h18M12 10v11"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">加入框架</span>
+              </button>
+              <button type="button" class="lib-dock-tool" aria-label="设为五星" @click="runDockAction('star')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 3.16 6.47 7.1 1-5.13 5 .99 7.1L12 18.2l-6.25 3.37 1.12-7.08-5.13-5 7.1-1Z"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">设为五星</span>
+              </button>
+              <button type="button" class="lib-dock-tool" aria-label="批量重命名" @click="runDockAction('rename')">
+                <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4.5-1.2 12-12a1.6 1.6 0 0 0 0-2.4l-1.1-1.1a1.6 1.6 0 0 0-2.4 0l-12 12Z M13 20h8"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">批量重命名</span>
+              </button>
+              <span class="lib-dock-sep" aria-hidden="true"></span>
+              <button type="button" class="lib-dock-tool" data-lib-menu-trigger aria-label="更多操作" :aria-controls="libMenu==='dock' ? 'lib-popup' : null" :aria-expanded="libMenu==='dock' ? 'true' : 'false'" @click="openDockMore($event)">
+                <span class="lib-dock-face"><svg aria-hidden="true" class="lib-dock-icon-more" viewBox="0 0 24 24"><path d="M4 12h.01M12 12h.01M20 12h.01"/></svg></span>
+                <span class="lib-dock-blip" aria-hidden="true">更多操作</span>
+              </button>
+            </div>
+            <template v-else-if="selectedIds.length===1">
+              <button @click="reviewSelection"><svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0z"/><circle cx="12" cy="12" r="3"/></svg>快速查看<kbd>空格键</kbd></button>
+              <button @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
+              <button v-if="selectMode" @click="batchAddToSlot()">＋ 加入框架</button>
+              <button data-lib-menu-trigger title="所选素材操作" aria-label="所选素材操作" @click="openLibMenu('selection',$event)">•••</button>
             </template>
             <template v-else-if="libView==='grid'">
               <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例">
@@ -890,7 +933,7 @@
         </div>
       </section>
 
-      <div v-if="libMenu" class="lib-popup" ref="libPopup" role="group" :aria-label="libMenu==='import' ? '导入与扫描' : '所选素材操作'" @click="libMenu=''" @keydown="libMenuKey">
+      <div v-if="libMenu" id="lib-popup" class="lib-popup" ref="libPopup" role="group" :aria-label="libMenu==='import' ? '导入与扫描' : '所选素材操作'" @click="libMenu=''" @keydown="libMenuKey">
         <template v-if="libMenu==='import'">
           <button :class="{'ui-menu-active': importKind==='video'}" :disabled="importBusy" @click="importKind='video';pickImport()">导入成片 <span>复制到库{{importKind==='video' ? ' · 当前' : ''}}</span></button>
           <button :class="{'ui-menu-active': importKind==='clip'}" :disabled="importBusy" @click="importKind='clip';pickImport()">导入片段 <span>复制到库{{importKind==='clip' ? ' · 当前' : ''}}</span></button>
@@ -900,15 +943,19 @@
           <button v-if="pathIssues.length" @click="openRelink()">重新关联文件夹</button>
         </template>
         <template v-else>
-          <button @click="reviewSelection">快速查看 <span>空格键</span></button>
-          <button v-if="selectedIds.length===1" @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
-          <button @click="selectedIds.length===1 ? startRename(selectedItems()[0]) : openBatchRename()">{{selectedIds.length===1 ? '重命名' : '批量重命名'}}</button>
-          <button v-if="selectedIds.length===1 && (selectedItems()[0]?.clip_in!=null || selectedItems()[0]?.kind==='clip')"
-                  :disabled="selectedItems()[0]?.status!=='ok'" @click="openClipExport(selectedItems()[0])">导出片段为 MP4</button>
+          <template v-if="libMenu!=='dock'">
+            <button @click="reviewSelection">快速查看 <span>空格键</span></button>
+            <button v-if="selectedIds.length===1" @click="beginTrim(selectedItems()[0])" :title="trimReason(selectedItems()[0]) || '裁剪为新片段'">裁剪</button>
+            <button @click="selectedIds.length===1 ? startRename(selectedItems()[0]) : openBatchRename()">{{selectedIds.length===1 ? '重命名' : '批量重命名'}}</button>
+            <button v-if="selectedIds.length===1 && (selectedItems()[0]?.clip_in!=null || selectedItems()[0]?.kind==='clip')"
+                    :disabled="selectedItems()[0]?.status!=='ok'" @click="openClipExport(selectedItems()[0])">导出片段为 MP4</button>
+          </template>
           <button @click="openBatchRate">评分</button>
-          <button @click="openBatchTag">添加标签</button>
-          <button @click="openBatchMove">移动到文件夹</button>
-          <button @click="batchAddToSlot()">加入框架</button>
+          <template v-if="libMenu!=='dock'">
+            <button @click="openBatchTag">添加标签</button>
+            <button @click="openBatchMove">移动到文件夹</button>
+            <button @click="batchAddToSlot()">加入框架</button>
+          </template>
           <button v-if="selectedIds.length>1 || selectedItems()[0]?.kind==='video'" :disabled="kindBusy" @click="changeMediaKind('clip')">改为片段</button>
           <button v-if="selectedIds.length>1 || selectedItems()[0]?.kind==='clip'" :disabled="kindBusy" @click="changeMediaKind('video')">改为成片</button>
           <hr/>

@@ -231,7 +231,7 @@ def exercise_paths(p, url, root):
     another = p.locator(".media-collection .card", has_text="跟随路径-2")
     another.click(modifiers=["ControlOrMeta"])
     expect(p.locator(".media-collection .sel")).to_have_count(2)
-    p.locator(".lib-footer button[aria-label=所选素材操作]").click()
+    p.get_by_role("toolbar", name="多选操作").get_by_role("button", name="更多操作", exact=True).click()
     p.locator(".lib-popup button", has_text="改为成片").click()
     expect(card.locator(".meta")).to_contain_text("成片")
     assert p.request.get(base + "/api/media/" + mid).json()["data"]["kind"] == "video"

@@ -150,7 +150,43 @@ final class Audit: NSObject, WKNavigationDelegate {
                 check(!find('video'),'关闭后仍有视频');
                 log({remaining_players:document.querySelectorAll('video').length});
                 click('.rail [aria-label="素材库"]');
-                await wait(()=>find('.media-collection .card'),'未返回素材库');
+                await wait(()=>document.querySelectorAll('.media-collection .card').length>=2,'未返回素材库');
+                button('.lib-strip','多选');
+                await wait(()=>[...document.querySelectorAll('.lib-footer button')].some(b=>b.textContent.trim()==='全选'),'未进入多选');
+                button('.lib-footer','全选');
+                const selector='.lib-selection-dock';
+                await wait(()=>find(selector+' button'),'未显示多选操作栏');
+                const bar=find(selector), tools=[...bar.querySelectorAll('button')];
+                check(tools.length===7,'多选操作数量异常');
+                const center=el=>{const r=el.getBoundingClientRect();return r.x+r.width/2};
+                await sleep(350);
+                const delta=center(bar)-center(find('.lib-sheet'));
+                check(Math.abs(delta)<1,'多选操作栏未在素材内容区居中');
+                const tag=tools[1], icon=tag.querySelector('svg');
+                const before=icon.getBoundingClientRect(), hit=tag.getBoundingClientRect();
+                const x=center(tag), y=hit.top+hit.height/2;
+                check(document.elementFromPoint(x,y)?.closest('button')===tag,'标签按钮被覆盖');
+                tag.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:x,clientY:y}));
+                await sleep(380);
+                const zoom=icon.getBoundingClientRect().width/before.width;
+                const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+                check(Math.abs(zoom-(reduced?1:1.4))<.025,'悬停倍率异常 '+zoom);
+                log({selectionDock:tools.map(b=>b.getAttribute('aria-label')),delta,zoom});
+                """#)
+                try await screenshot("webkit-selection-dock")
+                try await runPage(#"""
+                click('.lib-selection-dock [aria-label="添加标签"]');
+                await wait(()=>find('#batch-tag-title'),'未打开批量打标签');
+                escapeKey();
+                await wait(()=>!find('#batch-tag-title'),'未关闭批量打标签');
+                click('.lib-selection-dock [aria-label="更多操作"]');
+                await wait(()=>find('.lib-popup button'),'未打开更多操作');
+                const menu=find('.lib-popup').getBoundingClientRect();
+                check(menu.top>=0 && menu.bottom<=find('.lib-selection-dock').getBoundingClientRect().top+1,'更多浮层覆盖操作栏');
+                find('.lib-popup button').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+                await wait(()=>!find('.lib-popup') && document.activeElement===find('.lib-selection-dock [aria-label="更多操作"]'),'未归还焦点');
+                button('.lib-strip','完成');
+                await wait(()=>!find('.lib-selection-dock'),'未退出多选');
                 const body=find('[data-page=lib] .content-body'), bounds=body.getBoundingClientRect();
                 const bytes=await (await fetch('/api/media/1/file')).arrayBuffer();
                 const dt=new DataTransfer();
