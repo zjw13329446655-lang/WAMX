@@ -208,21 +208,26 @@ def library(page, base, reduced):
     tray = dialog.locator(".ui-chip-pill")
     expect(buttons).to_have_count(len(LABELS))
     first = buttons.filter(has_text=LONG)
-    neighbor = buttons.filter(has_text="暖色")
-    # 弹窗入场有缩放，已选区换行后弹窗也会重新居中。比较勾选前后的标签相对位置。
+    # 入场缩放结束时 offsetParent 从弹窗切到遮罩。两轴都按标签容器取相对值，
+    # 同一帧测量全部标签，避免将弹窗居中或动画结束当作勾选时的位移。
     def layout():
-        return first.evaluate("e=>e.offsetWidth"), neighbor.evaluate(
-            "e=>[e.offsetLeft,e.offsetTop-e.parentElement.offsetTop]")
+        return buttons.evaluate_all("""chips => chips.map(e => {
+            const row = e.parentElement;
+            if (e.offsetParent !== row.offsetParent) throw new Error('标签与容器定位参照不同');
+            return [e.dataset.tagKey, e.offsetLeft - row.offsetLeft, e.offsetTop - row.offsetTop,
+                    e.offsetWidth, e.offsetHeight];
+        })""")
 
     initial = layout()
     first.press("Space")
     expect(first).to_have_attribute("aria-pressed", "true")
-    assert initial == layout(), (initial, layout())
+    checked = layout()
+    assert len(initial) == len(LABELS) and initial == checked, (initial, checked)
     chosen = [LONG] + [s for s in LABELS if s != LONG]
     for label in chosen[1:]:
         buttons.filter(has_text=label).click()
     expect(tray).to_have_count(len(chosen))
-    assert tray.first.evaluate("e=>e.offsetTop") < tray.last.evaluate("e=>e.offsetTop")
+    assert tray.evaluate_all("pills => pills[0].offsetTop < pills[pills.length - 1].offsetTop")
     shot(page, "标签换行")
     tray.nth(2).press("Enter")
     chosen.pop(2)
