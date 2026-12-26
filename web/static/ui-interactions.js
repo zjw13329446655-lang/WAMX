@@ -59,7 +59,7 @@ const uiInteractions = {
       }
       if (this.status) {
         const stMap = { missing: "已失效", unavailable: "不可用", ok: "正常" };
-        chips.push({ key: "status", kind: "状态", label: stMap[this.status] || this.status });
+        chips.push({ key: "status", kind: "状态", label: this.pathIssues.find(x => x.key === this.status)?.label || stMap[this.status] || this.status });
       }
       if (this.libOrigin) {
         const orMap = { manual: "手动裁剪", split: "自动拆条", file: "普通导入" };
@@ -209,7 +209,7 @@ const uiInteractions = {
 
   mounted() {
     this._uiSwState = new WeakMap();
-    this._uiSwTimers = new WeakMap();
+    this._uiSwTimers = new Map();
     this._uiTiltTimers = {};
     this._uiCleanupFns = [];
 
@@ -249,6 +249,10 @@ const uiInteractions = {
   },
 
   beforeUnmount() {
+    for (const timer of this._uiSwTimers.values()) clearTimeout(timer);
+    this._uiSwTimers.clear();
+    clearTimeout(this._musicQT);
+    clearTimeout(this._musicPickT);
     if (this._uiTiltTimers) {
       for (const k of Object.keys(this._uiTiltTimers)) {
         clearTimeout(this._uiTiltTimers[k]);
@@ -331,6 +335,7 @@ const uiInteractions = {
       wrap.classList.add(checked ? "ui-sw-on" : "ui-sw-off");
       const tid = setTimeout(() => {
         wrap.classList.remove("ui-sw-on", "ui-sw-off");
+        this._uiSwTimers.delete(wrap);
       }, 310);
       this._uiSwTimers.set(wrap, tid);
     },
@@ -371,7 +376,11 @@ const uiInteractions = {
       }
     },
 
+    uiComposing(ev) {
+      return !!(ev?.isComposing || ev?.target?.composing || ev?.keyCode === 229);
+    },
     uiSearchEsc(which, ev) {
+      if (this.uiComposing(ev)) return;
       const val = which === "lib" ? this.q
         : which === "music" ? this.musicQ
         : which === "picker" ? (this.picker && this.picker.q)
@@ -596,7 +605,7 @@ const uiInteractions = {
        ---------------------------------------------------------- */
     uiSyncTiltValue(key, rawVal, min, max, inputEl) {
       const st = this.uiTilt[key];
-      if (!st) return;
+      if (!st || (st.prev === Number(rawVal) && st.drag)) return;
       const v = Number(rawVal);
       const safe = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : min;
       const p = max > min ? (safe - min) / (max - min) : 0;

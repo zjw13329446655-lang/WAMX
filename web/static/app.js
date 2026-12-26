@@ -2574,15 +2574,15 @@ const app = createApp({
     },
     focusSearch() {
       /* 选材弹窗内 → 弹窗搜索；素材库 → 页头搜索；抽屉打开时背后页面不可用 */
-      if (this.trimDlg.open || ((this.dialogDepth || this.settingsOpen) && !this.picker.open)) return false;
-      const el = this.picker.open ? this.$refs.pickerSearch : (this.nav === "lib" ? this.$refs.libSearch : this.nav === "music" ? this.$refs.musicSearch : null);
+      if (this.trimDlg.open || ((this.dialogDepth || this.settingsOpen) && !this.picker.open && !this.musicPick.open)) return false;
+      const el = this.musicPick.open ? this.$refs.musicPickSearch : this.picker.open ? this.$refs.pickerSearch : (this.nav === "lib" ? this.$refs.libSearch : this.nav === "music" ? this.$refs.musicSearch : null);
       if (!el) return false;
       el.focus();
       if (el.select) el.select();
       return true;
     },
     onDocKeydown(e) {
-      if (e.isComposing) return;             /* 中文输入法组合中不触发快捷键 */
+      if (this.uiComposing(e)) return;             /* 中文输入法组合中不触发快捷键 */
       if (this.upd.open) {
         if (e.key === "Escape") { e.preventDefault(); this.closeUpdate(); }
         if (e.key === "Tab") this.trapTab(e, this.$refs.updateCard);
@@ -2721,6 +2721,7 @@ const app = createApp({
     },
     /* 列表加载：搜索 / 标签 / 排序走接口；未筛选时才刷新侧栏统计与标签计数 */
     async loadMusic() {
+      clearTimeout(this._musicQT);
       const sequence = ++this.musicLoadSequence;
       this.closeMusicRowMenu(false);   /* 列表重渲染后旧行菜单按钮会脱离 DOM，先收起 */
       this.musicLoading = true; this.musicError = "";
@@ -2772,7 +2773,9 @@ const app = createApp({
         }
       } catch (e) { /* 选曲弹窗会显示空态兜底 */ }
     },
-    onMusicSearchInput() {
+    onMusicSearchInput(e) {
+      if (this.uiComposing(e)) return;
+      ++this.musicLoadSequence;
       clearTimeout(this._musicQT);
       this._musicQT = setTimeout(() => this.loadMusic(), 260);
     },
@@ -3390,29 +3393,43 @@ const app = createApp({
       const ov = this.musicOverrideFor(purpose, target);
       const selected = purpose === "global" ? [...m.track_ids] : (ov ? [...ov.track_ids] : []);
       const multi = purpose === "global" && m.mode === "random";
-      this.musicPick = { open: true, purpose, target: target || null, multi, selected, q: "", tag: null, busy: false };
-      this.musicPickList = this.musicAll.slice();
-      await this.ensureMusicAll();
-      if (!this.musicPick.open) return;
+      this.musicPick = { open: true, purpose, target: target || null, multi, selected, q: "", tag: null, busy: false, request: 0, error: "" };
+      this.musicPickList = [];
       await this.loadMusicPick();
     },
     async loadMusicPick() {
       const p = this.musicPick;
       if (!p.open) return;
+      clearTimeout(this._musicPickT);
+      const request = ++p.request;
+      const current = () => p === this.musicPick && p.open && request === p.request;
+      p.busy = true;
+      p.error = "";
       const params = new URLSearchParams();
       if ((p.q || "").trim()) params.set("q", p.q.trim());
       if (p.tag != null) params.set("tag_id", String(p.tag));
       params.set("sort", "recent");
       try {
         const d = await this.api("/api/music?" + params.toString());
+        if (!current()) return;
         this.musicPickList = d.items || [];
         this.cacheMusic(this.musicPickList);
+        if (!params.has("q") && !params.has("tag_id")) {
+          this.musicAll = this.musicPickList.slice();
+          this.musicAllDuration = Number(d.total_duration) || 0;
+        }
       } catch (e) {
+        if (!current()) return;
         this.musicPickList = [];
-        this.showToast("无法读取音乐库：" + this.errText(e), "err");
+        p.error = this.errText(e, "无法读取音乐库，请重试");
+      } finally {
+        if (current()) p.busy = false;
       }
     },
-    onMusicPickSearch() {
+    onMusicPickSearch(e) {
+      if (this.uiComposing(e)) return;
+      ++this.musicPick.request;
+      this.musicPick.busy = true;
       clearTimeout(this._musicPickT);
       this._musicPickT = setTimeout(() => this.loadMusicPick(), 260);
     },
@@ -3431,6 +3448,7 @@ const app = createApp({
     },
     musicPickSelected(t) { return this.musicPick.selected.includes(t.id); },
     closeMusicPick() {
+      clearTimeout(this._musicPickT);
       this.musicPick.open = false;
       const back = this._musicPickBack;
       this._musicPickBack = null;
@@ -3449,6 +3467,7 @@ const app = createApp({
       this.closeMusicPick();
     },
     musicPickGoLibrary() {
+      clearTimeout(this._musicPickT);
       this.musicPick.open = false;
       if (this.packDrawerOpen) this.closePack();
       this.setPage("music");
@@ -3554,6 +3573,7 @@ const app = createApp({
       };
       this.taskMusicScope = "global";
       this.taskMusicSingleFilter = "all";
+      clearTimeout(this._musicPickT);
       this.musicPick.open = false;
       this.musicTrim.open = false;
     },
@@ -4017,13 +4037,18 @@ const app = createApp({
       return (d.existing ? " · 跳过已有 " + d.existing + " 条" : "") +
         (d.unavailable ? " · 不可用 " + d.unavailable + " 条" : "");
     },
-    fwRuleToggle(ev) {
-      if (ev.target.checked) {
-        this.fwOpenRule();
-      } else if (this.fwSlot) {
-        this.api("/api/slots/" + this.fwSlot.id, { method: "PATCH", body: { auto_rule: "" } })
-          .then(() => this.fwRefreshDetail());
-      }
+    async fwRuleToggle(ev) {
+      if (!this.fwSlot || this.ruleBusy) return;
+      if (ev.target.checked) return this.fwOpenRule();
+      const id = this.fwSlot.id;
+      this.ruleBusy = true;
+      try {
+        await this.api("/api/slots/" + id, { method: "PATCH", body: { auto_rule: "" } });
+        const slot = this.fwDetail?.slots.find(s => s.id === id);
+        if (slot) slot.auto_rule = "";
+      } catch (e) {
+        this.showToast("关闭自动拉取失败：" + this.errText(e), "err");
+      } finally { this.ruleBusy = false; }
     },
     fwOpenRule() {
       if (!this.fwSlot) return;
@@ -4051,9 +4076,11 @@ const app = createApp({
       this.ruleBusy = true;
       try {
         const rule = JSON.stringify({ tags: this.ruleTags, ratio: this.ruleRatio || "" });
-        await this.api("/api/slots/" + this.fwSlot.id, { method: "PATCH", body: { auto_rule: rule } });
+        const id = this.fwSlot.id;
+        await this.api("/api/slots/" + id, { method: "PATCH", body: { auto_rule: rule } });
+        const slot = this.fwDetail?.slots.find(s => s.id === id);
+        if (slot) slot.auto_rule = rule;
         this.ruleDlg = false;
-        await this.fwRefreshDetail();
         this.showToast("规则已保存", "ok");
       } catch (e) { this.showToast(this.errText(e), "err"); }
       finally { this.ruleBusy = false; }

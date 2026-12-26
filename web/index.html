@@ -656,7 +656,7 @@
           <span class="flex1"></span>
           <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!q}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
-            <input class="input" type="search" ref="libSearch" v-model="q" placeholder="搜索素材或标签" aria-label="搜索素材或标签" :title="'搜索（'+modKey+'F）'" @keyup.enter="search" @keydown.esc="uiSearchEsc('lib',$event)"/>
+            <input class="input" type="search" ref="libSearch" v-model="q" placeholder="搜索素材或标签" aria-label="搜索素材或标签" :title="'搜索（'+modKey+'F）'" @keydown.enter="!uiComposing($event) && search()" @keydown.esc="uiSearchEsc('lib',$event)"/>
             <button v-if="q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('lib')">×</button>
             <kbd v-else>{{modKey}}F</kbd>
           </span>
@@ -987,7 +987,7 @@
                 <span class="flex1"></span>
                 <span class="auto-rule">
                   <label class="switch" title="按标签规则自动拉取候选">
-                    <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" @change="uiFwRuleToggle"/>
+                    <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" :disabled="ruleBusy" @change="uiFwRuleToggle"/>
                     <span class="track"></span><span class="knob"></span>
                   </label>
                   <span class="note">自动拉取</span>
@@ -1100,7 +1100,7 @@
           <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!musicQ}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
             <input class="input" ref="musicSearch" v-model="musicQ" placeholder="搜索音乐" aria-label="搜索音乐"
-                   title="搜索音乐" @input="onMusicSearchInput" @keyup.enter="musicSearchNow" @keydown.esc="uiSearchEsc('music',$event)"/>
+                   title="搜索音乐" @input="onMusicSearchInput" @keydown.enter="!uiComposing($event) && musicSearchNow()" @keydown.esc="uiSearchEsc('music',$event)"/>
             <button v-if="musicQ" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('music')">×</button>
             <kbd v-else>{{modKey}}F</kbd>
           </span>
@@ -1173,7 +1173,7 @@
                 <div class="d">点击曲目旁的星标，收藏喜欢的音乐。</div>
                 <button class="btn btn-sm btn-ghost" @click="musicShowAll()">全部音乐</button>
               </template>
-              <template v-else-if="musicAll.length && uiMusicFilterChips.length">
+              <template v-else-if="uiMusicFilterChips.length">
                 <div class="ui-nde">
                   <div class="t">没有匹配的音乐</div>
                   <div class="d">可单独移除一个条件，其余条件会保留。音乐库里的曲目仍在。</div>
@@ -2609,7 +2609,7 @@
       <div class="picker-filters">
         <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!picker.q}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-          <input class="input" ref="pickerSearch" data-autofocus placeholder="搜索文件名 / 标签…" aria-label="搜索素材" title="搜索（/）" v-model="picker.q" @keyup.enter="pickerLoad" @keydown.esc="uiSearchEsc('picker',$event)"/>
+          <input class="input" ref="pickerSearch" data-autofocus placeholder="搜索文件名 / 标签…" aria-label="搜索素材" title="搜索（/）" v-model="picker.q" @keydown.enter="!uiComposing($event) && pickerLoad()" @keydown.esc="uiSearchEsc('picker',$event)"/>
           <button v-if="picker.q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('picker')">×</button>
         </span>
         <span class="seg" role="group" aria-label="按比例筛选">
@@ -3320,7 +3320,7 @@
         <div class="music-pick-tools">
           <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!musicPick.q}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-            <input class="input" ref="musicPickSearch" data-autofocus v-model="musicPick.q" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐" @input="onMusicPickSearch" @keyup.enter="loadMusicPick" @keydown.esc="uiSearchEsc('musicPick',$event)"/>
+            <input class="input" ref="musicPickSearch" data-autofocus v-model="musicPick.q" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐" @input="onMusicPickSearch" @keydown.enter="!uiComposing($event) && loadMusicPick()" @keydown.esc="uiSearchEsc('musicPick',$event)"/>
             <button v-if="musicPick.q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('musicPick')">×</button>
           </span>
           <span class="seg ui-chip-flow-seg" role="group" aria-label="按标签筛选">
@@ -3328,7 +3328,11 @@
             <button type="button" v-for="tg in musicTagRows" :key="'mpt'+tg.id" :class="{on: musicPick.tag===tg.id}" :aria-pressed="musicPick.tag===tg.id" @click="musicPick.tag=tg.id; loadMusicPick()">{{tg.name}}</button>
           </span>
         </div>
-        <div class="music-pick-list" v-if="musicPickRows.length">
+        <div v-if="musicPick.busy" role="status" aria-busy="true" class="empty">正在读取音乐…</div>
+        <div v-else-if="musicPick.error" role="alert" class="error-banner">
+          {{musicPick.error}} <button type="button" class="btn btn-sm" @click="loadMusicPick()">重试</button>
+        </div>
+        <div class="music-pick-list" v-else-if="musicPickRows.length">
           <div class="music-pick-row" v-for="t in musicPickRows" :key="'mp'+t.id" v-clickable
                :class="{on: musicPickSelected(t)}" :aria-pressed="musicPickSelected(t)" @click="musicPickToggle(t)">
             <span class="rd" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
@@ -3337,7 +3341,7 @@
           </div>
         </div>
         <div class="empty" v-else>
-          <template v-if="musicAll.length">
+          <template v-if="uiMusicPickFilterChips.length">
             <div class="ui-nde">
               <div class="t">没有匹配的音乐</div>
               <div class="d">可单独移除一个筛选条件，其余条件会保留。</div>

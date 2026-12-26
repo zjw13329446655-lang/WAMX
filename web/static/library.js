@@ -53,9 +53,13 @@ const libraryWorkspace = {
   watch: {
     libView: "saveLibraryView", gridRatio: "saveLibraryView", gridSize: "saveLibraryView",
     favorites() { this.$nextTick(() => this.updateSideInd()); },
-    q() {
-      clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => this.search(), 230);
+    q: {
+      flush: "sync",
+      handler() {
+        clearTimeout(this.searchTimer);
+        ++this.libRequest;
+        this.searchTimer = setTimeout(() => this.search(), 230);
+      },
     },
     nav(p) { if (p !== "lib") { this.libMenu = ""; this.exitSelectMode(); } },
     dialogDepth(n) { if (n) this.libMenu = ""; },
@@ -64,6 +68,7 @@ const libraryWorkspace = {
     window.removeEventListener("focus", this.schedulePathCheck);
     document.removeEventListener("visibilitychange", this.schedulePathCheck);
     clearTimeout(this._pathTimer);
+    clearTimeout(this.searchTimer);
   },
   methods: {
     pathLabel(m) {
