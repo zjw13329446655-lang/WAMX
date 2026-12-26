@@ -1385,12 +1385,12 @@
               <div class="panel framework-panel">
                 <div class="panel-head prod-header">
                   <span class="panel-title">选择框架</span>
-                  <small v-if="taskFws.length">已选 {{musicSingleItems.length}} / {{taskFws.length}}</small>
+                  <small v-if="taskFws.length && !uiStepPreviewTotal">已选 {{musicSingleItems.length}} / {{taskFws.length}}</small>
                   <span class="ui-step-live-pill" v-if="uiStepPreviewTotal" :class="{'is-cap': uiStepDrag && uiStepDrag.capHit}" role="status">
                     {{ uiStepDrag && uiStepDrag.capHit ? '已达整单 100 条上限 · 松手结束' : ('松手确认 · 预计 ' + uiStepPreviewTotal.base + ' × ' + uiStepPreviewTotal.sizes + ' = ' + uiStepPreviewTotal.total + ' 条（Esc 撤回）') }}
                   </span>
                   <span class="flex1"></span>
-                  <small v-if="taskFws.length">每种尺寸的条数</small>
+                  <small v-if="taskFws.length && !uiStepPreviewTotal">每种尺寸的条数</small>
                 </div>
                 <div class="panel-body">
                   <div class="fw-list-wrap" :class="{scrollable: taskFws.length > 2}">
@@ -3277,7 +3277,7 @@
           <span class="ui-music-dz-pill">共 {{uiMusicUploadStats.total}} 个文件</span>
           <span class="ui-music-dz-pill" v-if="uiMusicUploadStats.ready">待导入 {{uiMusicUploadStats.ready}}</span>
           <span class="ui-music-dz-pill is-ok" v-if="uiMusicUploadStats.ok">已导入 {{uiMusicUploadStats.ok}}</span>
-          <span class="ui-music-dz-pill is-err" v-if="uiMusicUploadStats.err">未通过 {{uiMusicUploadStats.err}}</span>
+          <span class="ui-music-dz-pill is-err" v-if="uiMusicUploadStats.err">需核对 {{uiMusicUploadStats.err}}</span>
           <span class="flex1"></span>
           <button v-if="uiMusicUploadStats.ok && !musicUpload.busy" type="button" class="link-btn" @click="uiClearDoneMusicFiles">清除已完成</button>
         </div>

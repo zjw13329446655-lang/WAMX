@@ -191,7 +191,9 @@ def check_toggle(pg, tag: str) -> None:
     row.locator(".ratio-mixed-label").click()
     pg.wait_for_timeout(250)
     check(f"{tag} 点文字关掉开关（勾选态 false）", not inp.is_checked(), str(inp.is_checked()))
-    row.locator(".switch .track").click()
+    # G1 把可操作的原生 checkbox 覆盖在轨道上，按可见轨道的中心坐标实际点击。
+    track = row.locator(".switch .track").bounding_box()
+    pg.mouse.click(track["x"] + track["width"] / 2, track["y"] + track["height"] / 2)
     pg.wait_for_timeout(250)
     check(f"{tag} 点轨道再打开（勾选态 true）", inp.is_checked(), str(inp.is_checked()))
 
