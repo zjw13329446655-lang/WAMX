@@ -33,6 +33,10 @@ for arg in "$@"; do
 done
 
 PY="${WAMX_PY:-$ROOT/.venv/bin/python}"
+# 每次构建独立留档，避免多个工作树互相覆盖日志。
+LOG_DIR="${WAMX_MAC_LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/wamx-mac-build.XXXXXXXX")}"
+mkdir -p "$LOG_DIR"
+echo "本次构建日志 $LOG_DIR"
 BUNDLE="$ROOT/tools/ffmpeg/darwin-arm64-bundle"
 APP="$ROOT/dist-mac-build/WAMX.app"
 R="$APP/Contents/Resources"
@@ -94,8 +98,8 @@ else
 export PYINSTALLER_CONFIG_DIR="${PYINSTALLER_CONFIG_DIR:-/tmp/pyi-config}"
 mkdir -p "$PYINSTALLER_CONFIG_DIR"
   rm -rf "$ROOT/dist/wamx-server"
-  WAMX_EXE_NAME=wamx-server WAMX_CONSOLE=0 "$PY" -m PyInstaller --noconfirm --clean WAMX.spec >/tmp/wamx-sidecar-build.log 2>&1 \
-    || { echo "sidecar 构建失败，见 /tmp/wamx-sidecar-build.log"; tail -30 /tmp/wamx-sidecar-build.log; exit 1; }
+  WAMX_EXE_NAME=wamx-server WAMX_CONSOLE=0 "$PY" -m PyInstaller --noconfirm --clean WAMX.spec >"$LOG_DIR/wamx-sidecar-build.log" 2>&1 \
+    || { echo "sidecar 构建失败，见 $LOG_DIR/wamx-sidecar-build.log"; tail -30 "$LOG_DIR/wamx-sidecar-build.log"; exit 1; }
 fi
 SIDECAR="$ROOT/dist/wamx-server/wamx-server"
 [ -x "$SIDECAR" ] || { echo "sidecar 产物不存在：$SIDECAR"; exit 1; }
@@ -106,8 +110,8 @@ echo "OK：sidecar $(du -h "$SIDECAR" | cut -f1)"
 # ── [3/6] 编壳（release）──────────────────────────────────────────────────
 echo "== [3/6] 编译 Tauri 壳（release）=="
 mkdir -p "$ROOT/desktop/tauri/bundle/"{server,models,tools,web}
-(cd "$ROOT/desktop/tauri/src-tauri" && cargo build --locked --release >/tmp/wamx-shell-build.log 2>&1) \
-  || { echo "壳编译失败，见 /tmp/wamx-shell-build.log"; tail -30 /tmp/wamx-shell-build.log; exit 1; }
+(cd "$ROOT/desktop/tauri/src-tauri" && cargo build --locked --release >"$LOG_DIR/wamx-shell-build.log" 2>&1) \
+  || { echo "壳编译失败，见 $LOG_DIR/wamx-shell-build.log"; tail -30 "$LOG_DIR/wamx-shell-build.log"; exit 1; }
 SHELL_BIN="$ROOT/desktop/tauri/src-tauri/target/release/wamx-shell"
 [ -x "$SHELL_BIN" ] || { echo "壳产物不存在：$SHELL_BIN"; exit 1; }
 echo "OK：壳 $(du -h "$SHELL_BIN" | cut -f1)"
@@ -151,8 +155,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # ad-hoc 签名（不公证；外部测试者首次需右键「打开」）
-codesign --force --deep --sign - "$APP" >/tmp/wamx-codesign.log 2>&1 \
-  || { echo "ad-hoc 签名失败，见 /tmp/wamx-codesign.log"; tail -10 /tmp/wamx-codesign.log; exit 1; }
+codesign --force --deep --sign - "$APP" >"$LOG_DIR/wamx-codesign.log" 2>&1 \
+  || { echo "ad-hoc 签名失败，见 $LOG_DIR/wamx-codesign.log"; tail -10 "$LOG_DIR/wamx-codesign.log"; exit 1; }
 codesign --verify --deep --strict "$APP"
 echo "OK：WAMX.app 组装完成（$(du -sh "$APP" | cut -f1)）"
 
@@ -167,7 +171,7 @@ SMOKE_DATA="$(mktemp -d /tmp/wamx-mac-smoke.XXXXXX)"
 # 用 WAMX_DATA_ROOT 指到临时目录：不污染真实 ~/Library/Application Support/WAMX
 WAMX_UPDATE_DISABLE=1 WAMX_SKIP_SINGLE_INSTANCE=1 \
 WAMX_SHELL_SMOKE=1 WAMX_PORT="$SMOKE_PORT" WAMX_DATA_ROOT="$SMOKE_DATA" \
-  "$APP/Contents/MacOS/WAMX" >/tmp/wamx-mac-smoke.log 2>&1 &
+  "$APP/Contents/MacOS/WAMX" >"$LOG_DIR/wamx-mac-smoke.log" 2>&1 &
 SMOKE_PID=$!
 SMOKE_EXITED=0
 for _ in $(seq 1 240); do
@@ -178,7 +182,7 @@ if [ "$SMOKE_EXITED" != 1 ]; then kill -9 "$SMOKE_PID" 2>/dev/null || true; echo
 set +e
 wait "$SMOKE_PID"; SMOKE_CODE=$?
 set -e
-[ "$SMOKE_CODE" = 0 ] || { echo "冒烟失败：退出码 $SMOKE_CODE"; tail -30 /tmp/wamx-mac-smoke.log; exit 1; }
+[ "$SMOKE_CODE" = 0 ] || { echo "冒烟失败：退出码 $SMOKE_CODE"; tail -30 "$LOG_DIR/wamx-mac-smoke.log"; exit 1; }
 sleep 1
 if lsof -ti:"$SMOKE_PORT" >/dev/null 2>&1; then echo "冒烟失败：端口 $SMOKE_PORT 未释放（sidecar 未清理）"; exit 1; fi
 [ -f "$SMOKE_DATA/logs/shell-smoke.json" ] || { echo "冒烟失败：未生成 shell-smoke.json"; exit 1; }
@@ -223,11 +227,11 @@ TXT
 if [ "$WITH_DMG" = 1 ]; then
   DMG="$ROOT/dist-mac/WAMX-${VERSION}-arm64.dmg"
   rm -f "$DMG"
-  if hdiutil create -volname "WAMX" -srcfolder "$APP" -ov -format UDZO "$DMG" >/tmp/wamx-dmg.log 2>&1; then
+  if hdiutil create -volname "WAMX" -srcfolder "$APP" -ov -format UDZO "$DMG" >"$LOG_DIR/wamx-dmg.log" 2>&1; then
     echo "OK：${DMG}（$(du -h "$DMG" | cut -f1)）"
   else
     # 沙箱/受限环境里 hdiutil 不能挂载临时卷 → 退化为 zip 分发包
-    echo "WARN：dmg 生成失败（$(tail -1 /tmp/wamx-dmg.log 2>/dev/null)）→ 改用 zip"
+    echo "WARN：dmg 生成失败（$(tail -1 "$LOG_DIR/wamx-dmg.log" 2>/dev/null)）→ 改用 zip"
     rm -f "$DMG"
     ZIP="$ROOT/dist-mac/WAMX-${VERSION}-arm64.zip"
     rm -f "$ZIP"
