@@ -2260,8 +2260,8 @@ const app = createApp({
         xhr.onload = () => {
           let body;
           try { body = JSON.parse(xhr.responseText); } catch { return reject(new Error("未收到回执")); }
-          if (xhr.status === 200) resolve(body.data);
-          else reject(Object.assign(new Error(body.detail || "导入失败"), { status: xhr.status }));
+          if (xhr.status === 200 && body?.ok === true) resolve(body.data);
+          else reject(Object.assign(new Error(body?.detail || "未收到有效回执"), { status: xhr.status }));
         };
         xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(new Error("未收到回执"));
         xhr.send(fd);
@@ -3127,7 +3127,7 @@ const app = createApp({
       this.musicUpload.dragOver = false;
     },
     addMusicFiles(files) {
-      if (!files || !files.length) return;
+      if (this.musicUpload.busy || !this.musicUpload.open || !files?.length) return;
       let n = 0;
       for (const f of files) {
         const okExt = /\.(mp3|wav|m4a|aac|flac)$/i.test(f.name || "");
@@ -3164,17 +3164,17 @@ const app = createApp({
           this._musicUpXhr = null;
           let body = {};
           try { body = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
-          if (xhr.status >= 200 && xhr.status < 300) {
-            const d = body.data || {};
-            const errs = d.errors || [];
-            if (errs.length) { reject(new Error(errs[0].reason || "导入失败")); return; }
+          const d = body?.data;
+          if (xhr.status >= 200 && xhr.status < 300 && body?.ok === true && Array.isArray(d?.ids) &&
+              Array.isArray(d.errors) && !d.errors.length && d.ids.length === 1 &&
+              Number.isSafeInteger(d.ids[0]) && d.ids[0] > 0) {
             row.pct = 100;
             resolve(d);
           } else {
-            reject(new Error(body.detail || xhr.statusText || "导入失败"));
+            reject(new Error(d?.errors?.[0]?.reason || body?.detail || "无法确认导入结果，请先核对音乐库"));
           }
         };
-        xhr.onerror = () => { this._musicUpXhr = null; reject(new Error("无法连接本地服务，请确认 WAMX 仍在运行。")); };
+        xhr.onerror = () => { this._musicUpXhr = null; reject(new Error("连接中断，无法确认导入结果，请先核对音乐库")); };
         xhr.onabort = () => { this._musicUpXhr = null; reject(new Error("已取消")); };
         xhr.send(fd);
       });
@@ -3185,7 +3185,7 @@ const app = createApp({
       const pending = this.musicUploadPending();
       if (!pending.length) return;
       U.busy = true;
-      let ok = 0, err = 0;
+      let ok = 0, err = U.files.filter(row => row.state === "err").length;
       for (const row of pending) {
         if (!U.open) break;
         row.state = "uploading"; row.pct = 0; row.reason = "";
@@ -3196,12 +3196,15 @@ const app = createApp({
           row.state = "err"; row.reason = this.errText(e); err++;
         }
       }
-      U.busy = false;
-      if (ok) {
+      if (!U.open || U !== this.musicUpload) return;
+      try {
         await this.refreshMusic();
-        this.showToast("已导入 " + ok + " 首音乐" + (err ? "，" + err + " 首未成功" : ""), err ? "err" : "ok");
+      } finally {
+        U.busy = false;
       }
-      if (!err && U.open) { U.open = false; U.files = []; }
+      if (!U.open || U !== this.musicUpload) return;
+      this.showToast("已导入 " + ok + " 首音乐" + (err ? "，" + err + " 项需核对" : ""), err ? "err" : "ok");
+      if (!err) this.closeMusicUpload();
     },
     cancelMusicUpload() {
       const xhr = this._musicUpXhr;
