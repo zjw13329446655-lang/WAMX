@@ -49,7 +49,10 @@ def skeleton(p, change, mode):
     held[0].continue_()
     cards = p.locator(".media-collection .card")
     expect(cards).to_have_count(60)
-    cards.first.evaluate("""e=>Promise.allSettled(e.getAnimations().map(a=>a.finished))""")
+    # 卡片错峰入场。第 1 张结束时，第 7、8 张仍可能因 transform 相差一个屏幕像素。
+    # 只等被测卡片自身的动画，缩略图的加载动画和被扣住的请求不应阻塞取样。
+    cards.evaluate_all("""rows=>Promise.allSettled(rows.slice(0,8).flatMap(
+      e=>e.getAnimations().map(a=>a.finished)))""")
     after = geometry(cards)
     assert all(abs(a-b) <= 1 for row1, row2 in zip(before, after)
                for a, b in zip(row1, row2)), (mode, before, after)
@@ -75,7 +78,8 @@ def loading_and_views(p, base):
     expect(first).to_have_class(re.compile("ui-thumb-ready"))
     p.unroute(base + "/api/thumb/125")
     p.unroute(base + "/api/thumb/124")
-    assert rects == geometry(cards)
+    ready = geometry(cards)
+    assert rects == ready, ("慢图加载前后", rects, ready)
     p.locator('.lib-switch [aria-label="列表视图"]').click()
     skeleton(p, lambda: (query.fill("海边"), query.press("Enter")), "list")
     expect(second).to_have_class(re.compile("ui-thumb-ready"))

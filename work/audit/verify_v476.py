@@ -162,7 +162,14 @@ def open_task_page(pg) -> None:
 def select_framework(pg) -> None:
     row = pg.locator(".config-col .fw-row", has_text="验收框架 06")
     row.locator(".fw-pick").click()
-    with pg.expect_response("**/api/tasks/preview") as preview:
+    # 勾选框架的单条预检可能晚于输入结束。只接收这次明确要求的数量。
+    def matches_count(response):
+        if not response.url.endswith("/api/tasks/preview") or response.request.method != "POST":
+            return False
+        items = response.request.post_data_json["items"]
+        return len(items) == 1 and items[0]["count"] == 3
+
+    with pg.expect_response(matches_count, timeout=10000) as preview:
         row.locator(".stepper input").fill("3")
         row.locator(".stepper input").press("Tab")
     plan = preview.value.json()["data"]

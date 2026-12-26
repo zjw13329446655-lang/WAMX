@@ -394,10 +394,24 @@ def run_music_1366_light(browser) -> None:
     player.locator(".music-play").click()
     seek.click()
     pg.wait_for_timeout(250)
-    check("暂停后可拖动至曲目中间", 14 < float(seek.input_value()) < 16)
+    paused = float(seek.input_value())
+    check("暂停后可拖动至曲目中间", 14 < paused < 16)
+    audio = pg.locator("audio.audition-audio")
+    paused_time = audio.evaluate("a => a.currentTime")
     player.locator(".music-play").click()
-    pg.wait_for_timeout(500)
-    check("继续试听时保留进度", float(seek.input_value()) > 15)
+    # timeupdate 的到达节奏随解码和机器负载变化。播放器和界面都要从中点继续，不能从头重播。
+    try:
+        pg.wait_for_function("""at => {
+            const a = document.querySelector("audio.audition-audio");
+            const bar = document.querySelector(".music-player .music-seek");
+            return !a.paused && a.currentTime > at && Number(bar.value) > at;
+        }""", arg=max(15, paused), timeout=3000)
+    except PlaywrightTimeoutError:
+        pass
+    resumed = float(seek.input_value())
+    current = audio.evaluate("a => a.currentTime")
+    check("继续试听时保留进度", abs(paused_time - paused) < .1 and resumed > max(15, paused)
+          and current > paused_time, f"暂停 {paused}/{paused_time:.3f}，继续 {resumed}/{current:.3f}")
     first.locator(".music-star").click()
     pg.locator(".side-scroll .side-item", has_text="我的收藏").click()
     pg.wait_for_timeout(500)
