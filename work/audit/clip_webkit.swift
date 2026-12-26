@@ -89,6 +89,13 @@ final class Audit: NSObject, WKNavigationDelegate {
                 check(v===video() && v.paused && document.querySelectorAll('video').length===1,'播放器被替换');
                 check(now()==='00:12.37' && find('.clip-step input').value==='0.00','进度或入点错误');
                 log({same_player:v===video(),position:v.currentTime,clock:now(),width:v.videoWidth,height:v.videoHeight});
+                const rail=find('.ui-trim-track'), box=rail.getBoundingClientRect();
+                rail.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',
+                  clientX:box.x+box.width/2,clientY:box.y+8}));
+                await wait(()=>find('.ui-scrub-peek img')?.naturalWidth>0,'未解码悬停帧');
+                check(v.paused && now()==='00:12.37','悬停改变播放进度');
+                log({scrub:find('.ui-scrub-peek').innerText,frame:find('.ui-scrub-peek img').naturalWidth});
+                rail.dispatchEvent(new PointerEvent('pointerleave'));
                 range('1.23','4.56');
                 await wait(()=>find('.clip-summary strong').textContent.includes('00:03.33') && !v.seeking,'选段长度');
                 button('.clip-summary','预览选段');
@@ -142,6 +149,29 @@ final class Audit: NSObject, WKNavigationDelegate {
                 await wait(()=>!find('.review') && find('.ctrim-note')?.textContent.includes('00:01.23'),'候选保存反馈');
                 check(!find('video'),'关闭后仍有视频');
                 log({remaining_players:document.querySelectorAll('video').length});
+                click('.rail [aria-label="素材库"]');
+                await wait(()=>find('.media-collection .card'),'未返回素材库');
+                const body=find('[data-page=lib] .content-body'), bounds=body.getBoundingClientRect();
+                const bytes=await (await fetch('/api/media/1/file')).arrayBuffer();
+                const dt=new DataTransfer();
+                for (const data of [bytes,new Uint8Array([0,1]),bytes]) {
+                  dt.items.add(new File([data],'系统 投递.mp4',{type:'video/mp4'}));
+                }
+                const send=XMLHttpRequest.prototype.open;
+                let posts=0;
+                XMLHttpRequest.prototype.open=function(method,url,...rest) {
+                  if (method==='POST' && url.startsWith('/api/upload')) ++posts;
+                  return send.call(this,method,url,...rest);
+                };
+                for (const name of ['dragenter','dragover','drop','drop']) {
+                  body.dispatchEvent(new DragEvent(name,{bubbles:true,cancelable:true,dataTransfer:dt,
+                    clientX:bounds.x+40,clientY:bounds.y+40}));
+                }
+                await wait(()=>document.querySelectorAll('.ui-ingest-item.is-ok').length===2 &&
+                    find('.ui-ingest-item.is-err'),'WKWebView 投递结果不符');
+                check(posts===1,'重复投递 '+posts);
+                log({dom_drop:true,posts,done:2,failed:1,devicePixelRatio});
+                XMLHttpRequest.prototype.open=send;
                 """#)
                 let answer = try await view.evaluateJavaScript("JSON.stringify(window.evidence)")
                 print("WEBKIT_JSON " + (answer as! String))
@@ -163,7 +193,8 @@ final class Audit: NSObject, WKNavigationDelegate {
 let audit = MainActor.assumeIsolated { Audit() }
 view.navigationDelegate = audit
 window.center()
-window.orderBack(nil)
+// WKWebView 会暂停被完全遮挡窗口的播放。仅显示本次隔离窗口，保留原活动应用。
+window.orderFrontRegardless()
 view.load(URLRequest(url:pageURL))
 DispatchQueue.main.asyncAfter(deadline:.now()+65) { print("WEBKIT_ERROR timeout"); exit(1) }
 application.run()

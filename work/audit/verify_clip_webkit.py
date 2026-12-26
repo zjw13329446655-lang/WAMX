@@ -17,7 +17,7 @@ def main():
     output = Path(os.environ.get("WAMX_CLIP_SHOTS", tasks.ROOT / "work/ui-shots/clips")).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="wamx-wk-") as tmp:
-        root = tasks.CACHE = Path(tmp)
+        root = tasks.CACHE = Path(tmp).resolve()
         lib = root / "library"
         os.environ.update(QCMIX_DATA_ROOT=str(root / "data"), QCMIX_LIBRARY_DIR=str(lib),
                           QCMIX_OUTPUT_DIR=str(root / "out"))
@@ -56,7 +56,10 @@ def main():
                 assert len(rows) == 3 and rows[0][0] == cid and rows[0][1] == 0
                 assert [r[2:6] for r in rows] == [("a",original,1.23,4.56),("b",original,6.2,9.8),
                                                    ("",original,1.24,4.56)], rows
-            assert list(root.rglob("*.mp4")) == [sample]
+                paths = [Path(row[0]) for row in conn.execute("SELECT abs_path FROM media ORDER BY id")]
+                assert paths[0] == sample and len(set(paths)) == len(paths) == 3, paths
+                assert all(p.parent == db.UPLOAD_DIR and p.read_bytes() == sample.read_bytes() for p in paths[1:])
+            assert set(root.rglob("*.mp4")) == set(paths)
             data = dict(macOS=platform.mac_ver()[0],arch=platform.machine(),wkwebview=evidence,candidates=rows)
             (output/"webkit-results.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
             print("PASS macOS WKWebView 12.37 原地精裁、预览至 4.56、独立入库、复用、接替及连续分组", rows)
