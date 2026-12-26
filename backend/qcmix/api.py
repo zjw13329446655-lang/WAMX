@@ -1036,13 +1036,26 @@ def framework_get(fid: int):
         return ok(d)
 
 
+class FrameworkPatch(FrameworkIn):
+    expected_name: str | None = None
+
+
 @app.patch("/api/frameworks/{fid}")
-def framework_patch(fid: int, body: FrameworkIn):
+def framework_patch(fid: int, body: FrameworkPatch):
+    name = body.name.strip()
+    if not name:
+        raise err("框架名称不能为空")
     with db.connect() as conn:
-        fw = conn.execute("SELECT id FROM frameworks WHERE id = ?", (fid,)).fetchone()
-        if fw is None:
-            raise err("框架不存在", 404)
-        conn.execute("UPDATE frameworks SET name = ?, note = ? WHERE id = ?", (body.name.strip(), body.note, fid))
+        # 更名与原名比较同一条语句完成，不把读取详情时的备注写回。
+        if body.expected_name is not None:
+            result = conn.execute("UPDATE frameworks SET name=? WHERE id=? AND name=?",
+                                  (name, fid, body.expected_name))
+        else:
+            result = conn.execute("UPDATE frameworks SET name=?, note=? WHERE id=?", (name, body.note, fid))
+        if not result.rowcount:
+            if not conn.execute("SELECT 1 FROM frameworks WHERE id=?", (fid,)).fetchone():
+                raise err("框架不存在", 404)
+            raise err("框架名称已变更，请重新编辑", 409)
         conn.commit()
         return ok(_fw_detail(conn, fid))
 

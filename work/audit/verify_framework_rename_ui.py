@@ -152,6 +152,30 @@ def exercise(page, port):
     expect(title).to_have_text("其他窗口的新名称")
     assert detail(1) == {**original, "name": "其他窗口的新名称"}
     assert writes == [("PATCH", url)] * 2 and not errors, (writes, errors)
+    # 在实际 PATCH 到达前，通过另一客户端改动名称或备注。
+    for conflict in (True, False):
+        previous = detail(1)
+        newer = "并发窗口先保存" if conflict else previous["name"]
+        note = "新备注 " + str(conflict)
+
+        def race(route):
+            if route.request.method == "PATCH":
+                assert route.request.post_data_json["expected_name"] == previous["name"]
+                assert page.request.patch(url, data={"name": newer, "note": note}).ok
+            route.continue_()
+
+        page.route(url, race)
+        rename.click()
+        field.fill("本窗口的新名称")
+        with page.expect_response(lambda r: r.url == url and r.request.method == "PATCH") as reply:
+            confirm.click()
+        assert reply.value.status == (409 if conflict else 200)
+        actual = newer if conflict else "本窗口的新名称"
+        expect(title).to_have_text(actual)
+        assert detail(1) == {**previous, "name": actual, "note": note}
+        page.unroute(url, race)
+    assert not errors, errors
+    print("PASS 读取和保存之间并发改名返回 409，单改备注不被覆盖")
     print("PASS 框架改名、双击及 F2、空白与取消、冲突重试、小窗长名、刷新持久化、备注与候选及任务草稿保留")
 
 
