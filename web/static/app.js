@@ -29,7 +29,7 @@ function historyScope(item) {
 }
 
 const app = createApp({
-  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace],
+  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace, uiInteractions],
   data() {
     return {
       nav: "lib",

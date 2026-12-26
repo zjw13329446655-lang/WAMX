@@ -1,0 +1,541 @@
+/* ============================================================
+   WAMX 0.9.13 · 全局交互组件升级样式 (ui-interactions.css)
+   来源对照：DawnUI (fd3a5a3) + WAMX 0.9.12 设计令牌与黑白灰/极光绿材质
+   加载位置：access.css 之前（完全离线，仅消费现有变量）
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   G1 · 01 (01·18) 拉伸开关 (stretch-toggle)
+   覆盖全站 16 处 .switch：统一键盘可达、焦点环、禁用态与到位回弹
+   ------------------------------------------------------------ */
+.switch {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+}
+.switch input {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+.switch input:disabled {
+  cursor: not-allowed;
+}
+.switch input:focus-visible + .track {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.switch input:disabled + .track {
+  opacity: .46;
+  cursor: not-allowed;
+}
+.switch input:disabled ~ .knob {
+  opacity: .72;
+}
+.switch .track {
+  transition: background 200ms var(--ease-out, ease), border-color 200ms var(--ease-out, ease), opacity 160ms ease;
+}
+.switch .knob {
+  border-radius: 999px;
+  transition:
+    transform 240ms cubic-bezier(.22, 1.24, .36, 1),
+    background 180ms ease,
+    width 160ms var(--ease-out, ease),
+    margin-left 160ms var(--ease-out, ease);
+  will-change: transform, width;
+}
+/* 按压预拉伸（仅启用态） */
+.switch:has(input:not(:disabled)):active .knob {
+  width: 22px;
+}
+.switch:has(input:checked:not(:disabled)):active .knob {
+  margin-left: -4px;
+}
+/* 真实状态变更后的单次拉伸回弹（不循环） */
+.switch.ui-sw-on .knob {
+  animation: uiSwStretchOn 290ms cubic-bezier(.22, 1.15, .36, 1) 1 both;
+}
+.switch.ui-sw-off .knob {
+  animation: uiSwStretchOff 290ms cubic-bezier(.22, 1.15, .36, 1) 1 both;
+}
+@keyframes uiSwStretchOn {
+  0%   { width: 18px; margin-left: 0; transform: translateX(0); }
+  42%  { width: 25px; margin-left: 0; transform: translateX(6px); }
+  76%  { width: 17px; margin-left: 0; transform: translateX(19px); }
+  100% { width: 18px; margin-left: 0; transform: translateX(18px); }
+}
+@keyframes uiSwStretchOff {
+  0%   { width: 18px; margin-left: 0; transform: translateX(18px); }
+  42%  { width: 25px; margin-left: -4px; transform: translateX(7px); }
+  76%  { width: 17px; margin-left: 0; transform: translateX(-1px); }
+  100% { width: 18px; margin-left: 0; transform: translateX(0); }
+}
+
+/* ------------------------------------------------------------
+   G1 · 02 (01·02) 橡皮搜索框 (rubber-search)
+   1) 页头工具行：利用左侧 .flex1 向左弹性展开，右侧相邻按钮坐标 0 偏移
+   2) 弹窗工具栏：固定外槽宽度，内部 .input 由 86% 弹性展开至 100%，邻项 0 偏移
+   ------------------------------------------------------------ */
+.page .content-head > .search-wrap.ui-rubber-search {
+  width: clamp(150px, 14.8vw, 212px);
+  transition:
+    width 320ms cubic-bezier(.2, .96, .45, 1.25),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+.page .content-head > .search-wrap.ui-rubber-search:focus-within,
+.page .content-head > .search-wrap.ui-rubber-search.ui-filled {
+  width: clamp(186px, 19.2vw, 260px);
+}
+@media (max-width: 1199px) {
+  .page .content-head > .search-wrap.ui-rubber-search {
+    width: 152px;
+  }
+  .page .content-head > .search-wrap.ui-rubber-search:focus-within,
+  .page .content-head > .search-wrap.ui-rubber-search.ui-filled {
+    width: 188px;
+  }
+}
+
+/* 弹窗内搜索框：外槽占位不变，内部 input 弹性伸缩 */
+.modal .search-wrap.ui-rubber-search {
+  justify-content: flex-start;
+}
+.modal .search-wrap.ui-rubber-search .input {
+  width: 86%;
+  padding-right: 28px;
+  transition:
+    width 320ms cubic-bezier(.2, .96, .45, 1.25),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+.modal .search-wrap.ui-rubber-search:focus-within .input,
+.modal .search-wrap.ui-rubber-search.ui-filled .input {
+  width: 100%;
+}
+
+/* 统一清空按钮（替代浏览器不一致的 search-cancel 样式） */
+.ui-rubber-search input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.ui-search-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.ui-search-clear:hover {
+  background: var(--accent-bg);
+  color: var(--text-1);
+}
+.ui-search-clear:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.modal .ui-rubber-search .ui-search-clear {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* ------------------------------------------------------------
+   G1 · 03 (10·15) 不落空搜索 (no-dead-end-search)
+   展示当前有效筛选条件，支持单项撤销并保留其余条件
+   ------------------------------------------------------------ */
+.ui-nde {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  text-align: center;
+}
+.ui-nde .d {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+.ui-nde-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 4px;
+  max-width: 100%;
+}
+.ui-nde-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  max-width: 240px;
+  padding: 3px 10px 3px 11px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast), transform var(--t-fast);
+}
+.ui-nde-chip:hover {
+  border-color: var(--selection-edge);
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+}
+.ui-nde-chip:active {
+  transform: scale(.97);
+}
+.ui-nde-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ui-nde-k {
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  flex: none;
+}
+.ui-nde-chip:hover .ui-nde-k {
+  color: var(--selection-edge);
+}
+.ui-nde-v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.ui-nde-x {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+  opacity: .72;
+}
+.ui-nde-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+/* ------------------------------------------------------------
+   G1 · 04 (02·34) 标签多选 (chip-select)
+   预留固定指示宽度，勾选只改变勾与底色，邻项零位移
+   ------------------------------------------------------------ */
+.ui-chip-sel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.ui-chip-sel:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ui-chip-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1;
+  opacity: .6;
+  transition: opacity 160ms ease, transform 180ms ease;
+}
+.ui-chip-mark::before {
+  content: "+";
+}
+.ui-chip-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-chip-sel.on,
+.ui-chip-sel[aria-pressed="true"] {
+  background: var(--selection-fill);
+  border-color: var(--selection-edge);
+  color: var(--selection-edge);
+}
+.ui-chip-sel.on .ui-chip-mark,
+.ui-chip-sel[aria-pressed="true"] .ui-chip-mark {
+  opacity: 1;
+  animation: uiChipCheck 220ms cubic-bezier(.22, 1.25, .36, 1) 1 both;
+}
+.ui-chip-sel.on .ui-chip-mark::before,
+.ui-chip-sel[aria-pressed="true"] .ui-chip-mark::before {
+  content: "✓";
+}
+@keyframes uiChipCheck {
+  from { transform: translateX(-4px) scale(.55); opacity: .15; }
+  to   { transform: translateX(0) scale(1); opacity: 1; }
+}
+
+/* 审片详情区 .review-tags 复用固定预留宽，移除旧 ::before 避免双勾与挤动 */
+.review-tags button.ui-chip-sel {
+  border: 1px solid transparent;
+  padding: 0 9px 0 7px;
+  gap: 4px;
+}
+.review-tags button.ui-chip-sel[aria-pressed="true"]::before {
+  content: none;
+}
+.review-tags button.ui-chip-sel[aria-pressed="true"] {
+  background: var(--selection-fill);
+  border-color: var(--selection-edge);
+  color: var(--selection-edge);
+}
+
+/* 弹窗多选区微调，避免固定宽 280 截断长标签 */
+.chips-edit {
+  max-width: 100%;
+}
+.chips-edit .ui-chip-sel,
+.tag-pick .ui-chip-sel {
+  padding: 0 11px 0 9px;
+}
+
+/* ------------------------------------------------------------
+   G1 · 05 (07·33) 标签流 (chip-flow)
+   统一已选区与流式标签换行布局，配合 JS FLIP 平滑补位与焦点接续
+   ------------------------------------------------------------ */
+.ui-chip-flow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  margin-bottom: 6px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.ui-chip-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 6px 8px;
+  border-radius: var(--r-2);
+  border: 1px dashed var(--line-2);
+  background: color-mix(in srgb, var(--accent-bg) 55%, transparent);
+}
+.ui-chip-tray.is-empty {
+  border-style: dashed;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+.ui-chip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 100%;
+  padding: 0 9px 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--selection-edge);
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+}
+.ui-chip-pill:hover {
+  filter: brightness(.96);
+}
+.ui-chip-pill:active {
+  transform: scale(.97);
+}
+.ui-chip-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ui-chip-pill-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-chip-pill-x {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+  opacity: .78;
+}
+
+/* 音乐选曲弹窗标签段：多标签时自然换行不溢出 */
+.music-pick-tools .seg.ui-chip-flow-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 32px;
+  padding: 3px;
+  gap: 4px;
+  border-radius: var(--r-3);
+}
+.music-pick-tools .seg.ui-chip-flow-seg button {
+  height: 26px;
+  border-radius: var(--r-pill);
+}
+
+/* 命名规则「用标签填入」标签流 */
+.name-tags.ui-chip-flow-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.name-tags.ui-chip-flow-inline button.is-applied {
+  background: var(--selection-fill);
+  border-color: var(--selection-edge);
+  color: var(--selection-edge);
+}
+
+/* ------------------------------------------------------------
+   G1 · 06 (02·07) 倾斜滑块 (tilt-slider)
+   仅用于：BGM 淡入、BGM 淡出、素材库网格缩略图大小
+   ------------------------------------------------------------ */
+.ui-tilt-rail {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.pd-slider-row .ui-tilt-rail {
+  flex: 1;
+  min-width: 120px;
+  max-width: 360px;
+}
+.pd-slider-row .ui-tilt-rail .ui-tilt-bubble {
+  bottom: calc(100% - 3px);
+}
+.pd-slider-row .ui-tilt-rail .pd-slider {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+.lib-footer .ui-tilt-rail.ui-tilt-grid {
+  width: 96px;
+  height: 24px;
+}
+.lib-footer .ui-tilt-rail.ui-tilt-grid input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+.ui-grid-val {
+  min-width: 44px;
+  text-align: right;
+  font: 500 var(--fs-11) var(--font-num, var(--font-ui));
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-tilt-bubble {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  z-index: 40;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--btn-black);
+  color: var(--on-black);
+  font: 600 var(--fs-11) var(--font-num, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--sh-float-chip);
+  transform: translateX(-50%) rotate(var(--ui-tilt, 0deg));
+  transform-origin: center bottom;
+  opacity: 0;
+  transition: opacity 140ms ease, transform 140ms ease-out;
+}
+.ui-tilt-bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -4px;
+  border: 4px solid transparent;
+  border-top-color: var(--btn-black);
+}
+.ui-tilt-rail:hover .ui-tilt-bubble,
+.ui-tilt-rail:focus-within .ui-tilt-bubble,
+.ui-tilt-rail.is-drag .ui-tilt-bubble {
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------
+   减少透明 & 减少动效全局遵循
+   ------------------------------------------------------------ */
+html[data-transparency="solid"] .ui-nde-chip,
+html[data-transparency="solid"] .ui-chip-tray {
+  background: var(--bg-1);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-nde-chip,
+  .ui-chip-tray {
+    background: var(--bg-1);
+  }
+}
+
+html[data-motion="reduce"] .switch .track,
+html[data-motion="reduce"] .switch .knob,
+html[data-motion="reduce"] .page .content-head > .search-wrap.ui-rubber-search,
+html[data-motion="reduce"] .modal .search-wrap.ui-rubber-search .input,
+html[data-motion="reduce"] .ui-chip-mark,
+html[data-motion="reduce"] .ui-tilt-bubble {
+  transition: none !important;
+  animation: none !important;
+}
+html[data-motion="reduce"] .switch:active .knob {
+  width: 18px !important;
+  margin-left: 0 !important;
+}
+html[data-motion="reduce"] .ui-tilt-bubble {
+  transform: translateX(-50%) rotate(0deg) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch .track,
+  .switch .knob,
+  .page .content-head > .search-wrap.ui-rubber-search,
+  .modal .search-wrap.ui-rubber-search .input,
+  .ui-chip-mark,
+  .ui-tilt-bubble {
+    transition: none !important;
+    animation: none !important;
+  }
+  .switch:active .knob {
+    width: 18px !important;
+    margin-left: 0 !important;
+  }
+  .ui-tilt-bubble {
+    transform: translateX(-50%) rotate(0deg) !important;
+  }
+}

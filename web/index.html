@@ -40,6 +40,7 @@
   <link rel="stylesheet" href="/static/music.css"/>
   <link rel="stylesheet" href="/static/production.css"/>
   <link rel="stylesheet" href="/static/clip-export.css"/>
+  <link rel="stylesheet" href="/static/ui-interactions.css"/>
   <link rel="stylesheet" href="/static/access.css"/>
 </head>
 <body>
@@ -653,10 +654,11 @@
           <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
           <span class="head-line"><h1 class="head-title">素材库</h1></span>
           <span class="flex1"></span>
-          <span class="search-wrap">
+          <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!q}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
-            <input class="input" type="search" ref="libSearch" v-model="q" placeholder="搜索素材或标签" aria-label="搜索素材或标签" :title="'搜索（'+modKey+'F）'" @keyup.enter="search" @keydown.esc.stop="q ? q='' : $event.target.blur()"/>
-            <kbd v-if="!q">{{modKey}}F</kbd>
+            <input class="input" type="search" ref="libSearch" v-model="q" placeholder="搜索素材或标签" aria-label="搜索素材或标签" :title="'搜索（'+modKey+'F）'" @keyup.enter="search" @keydown.esc="uiSearchEsc('lib',$event)"/>
+            <button v-if="q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('lib')">×</button>
+            <kbd v-else>{{modKey}}F</kbd>
           </span>
           <div class="lib-switch" role="group" aria-label="视图">
             <button class="view-btn" title="网格视图" aria-label="网格视图" :aria-pressed="libView==='grid'" @click="changeView('grid')">
@@ -712,8 +714,21 @@
             <div v-else-if="!items.length" class="empty">
               <svg viewBox="0 0 48 48" width="48" height="48"><rect x="6" y="10" width="30" height="33" rx="5"/><path d="M14 5h22a6 6 0 0 1 6 6v23M18 20l9 6-9 6z"/></svg>
               <template v-if="q || !libAllActive">
-                <div class="t">没有符合条件的素材</div>
-                <button type="button" class="link-btn" @click="clearFilters">清空全部筛选</button>
+                <div class="ui-nde">
+                  <div class="t">没有符合条件的素材</div>
+                  <div class="d">试着单独移除一个筛选条件，其余条件会保留。</div>
+                  <div class="ui-nde-chips" v-if="uiLibFilterChips.length" role="group" aria-label="当前筛选条件">
+                    <button type="button" class="ui-nde-chip" v-for="(c, idx) in uiLibFilterChips" :key="c.key"
+                            :aria-label="'移除筛选：' + c.kind + ' ' + c.label" @click="uiRemoveLibFilter(c.key, idx, $event)">
+                      <span class="ui-nde-k">{{c.kind}}</span>
+                      <span class="ui-nde-v">{{c.label}}</span>
+                      <span class="ui-nde-x" aria-hidden="true">×</span>
+                    </button>
+                  </div>
+                  <div class="ui-nde-actions">
+                    <button type="button" class="link-btn" @click="clearFilters">清空全部筛选</button>
+                  </div>
+                </div>
               </template>
               <template v-else>
                 <div class="t">添加第一条素材</div>
@@ -775,7 +790,18 @@
               <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例">
                 <option value="9/16">竖屏网格</option><option value="16/9">横屏网格</option><option value="1/1">方形网格</option>
               </select>
-              <label title="调整缩略图大小"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><input type="range" v-model.number="gridSize" min="108" max="244" step="4" aria-label="调整缩略图大小"/><svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3"/></svg></label>
+              <label title="调整缩略图大小">
+                <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                <span class="ui-tilt-rail ui-tilt-grid" :class="{'is-drag': uiTilt.gridSize.drag}">
+                  <input type="range" v-model.number="gridSize" min="108" max="244" step="4" aria-label="调整缩略图大小"
+                         @input="uiTiltInput('gridSize', 108, 244, 0.95, $event)"
+                         @pointerdown="uiTiltDown('gridSize', 108, 244, $event)"
+                         @pointerup="uiTiltUp('gridSize')" @pointercancel="uiTiltUp('gridSize')" @blur="uiTiltUp('gridSize')"/>
+                  <span class="ui-tilt-bubble" aria-hidden="true" :style="uiTiltStyle('gridSize')">{{uiTiltText('gridSize')}}</span>
+                </span>
+                <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3"/></svg>
+                <output class="ui-grid-val">{{gridSize}} px</output>
+              </label>
             </template>
           </footer>
         </div>
@@ -890,7 +916,7 @@
                 <span class="flex1"></span>
                 <span class="auto-rule">
                   <label class="switch" title="按标签规则自动拉取候选">
-                    <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" @change="fwRuleToggle"/>
+                    <input type="checkbox" aria-label="自动拉取候选" :checked="!!fwSlot.auto_rule" @change="uiFwRuleToggle"/>
                     <span class="track"></span><span class="knob"></span>
                   </label>
                   <span class="note">自动拉取</span>
@@ -1000,11 +1026,12 @@
           <button type="button" class="panel-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen" aria-controls="sidePanel" @click="toggleSide"></button>
           <span class="head-line"><h1 class="head-title">音乐库</h1></span>
           <span class="flex1"></span>
-          <span class="search-wrap">
+          <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!musicQ}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
             <input class="input" ref="musicSearch" v-model="musicQ" placeholder="搜索音乐" aria-label="搜索音乐"
-                   title="搜索音乐" @input="onMusicSearchInput" @keyup.enter="musicSearchNow"/>
-            <kbd>{{modKey}}F</kbd>
+                   title="搜索音乐" @input="onMusicSearchInput" @keyup.enter="musicSearchNow" @keydown.esc="uiSearchEsc('music',$event)"/>
+            <button v-if="musicQ" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('music')">×</button>
+            <kbd v-else>{{modKey}}F</kbd>
           </span>
           <button type="button" class="btn btn-primary music-upload-btn" @click="openMusicUpload">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
@@ -1070,15 +1097,27 @@
             </div>
             <div class="empty music-empty" v-else-if="!musicList.length">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
-              <template v-if="musicFavoriteOnly && !(musicQ || '').trim()">
+              <template v-if="musicFavoriteOnly && !(musicQ || '').trim() && musicTag==null">
                 <div class="t">还没有收藏的音乐</div>
                 <div class="d">点击曲目旁的星标，收藏喜欢的音乐。</div>
                 <button class="btn btn-sm btn-ghost" @click="musicShowAll()">全部音乐</button>
               </template>
-              <template v-else-if="musicAll.length && (musicTag!=null || (musicQ || '').trim())">
-                <div class="t">没有匹配的音乐</div>
-                <div class="d">换个关键词，或清除标签筛选再看。音乐库里的曲目仍然在。</div>
-                <button class="btn btn-sm btn-ghost" @click="musicClearFilters">清除筛选</button>
+              <template v-else-if="musicAll.length && uiMusicFilterChips.length">
+                <div class="ui-nde">
+                  <div class="t">没有匹配的音乐</div>
+                  <div class="d">可单独移除一个条件，其余条件会保留。音乐库里的曲目仍在。</div>
+                  <div class="ui-nde-chips" role="group" aria-label="当前音乐筛选条件">
+                    <button type="button" class="ui-nde-chip" v-for="(c, idx) in uiMusicFilterChips" :key="c.key"
+                            :aria-label="'移除筛选：' + c.kind + ' ' + c.label" @click="uiRemoveMusicFilter(c.key, idx, $event)">
+                      <span class="ui-nde-k">{{c.kind}}</span>
+                      <span class="ui-nde-v">{{c.label}}</span>
+                      <span class="ui-nde-x" aria-hidden="true">×</span>
+                    </button>
+                  </div>
+                  <div class="ui-nde-actions">
+                    <button class="btn btn-sm btn-ghost" @click="musicClearFilters">清除全部筛选</button>
+                  </div>
+                </div>
               </template>
               <template v-else>
                 <div class="t">还没有音乐</div>
@@ -1780,9 +1819,9 @@
                           </label>
                         </div>
                       </div>
-                      <div v-if="namePickerTags.length" class="pd-ctl name-tags">
+                      <div v-if="namePickerTags.length" class="pd-ctl name-tags ui-chip-flow-inline">
                         <span class="pd-hint">用标签填入</span>
-                        <button v-for="tag in namePickerTags" :key="tag" type="button" class="btn btn-sm btn-ghost" :disabled="tag.length>60" :title="tag" @click="namePicker.text=tag">{{tag}}</button>
+                        <button v-for="tag in namePickerTags" :key="tag" type="button" class="btn btn-sm btn-ghost" :class="{'is-applied': namePicker.text===tag}" :disabled="tag.length>60" :title="tag" @click="namePicker.text=tag">{{tag}}</button>
                       </div>
                       <div class="pd-ctl name-row">
                         <span>已选 {{namePicker.ids.length}} 个</span>
@@ -2072,7 +2111,13 @@
                   <span class="pd-label">淡入</span>
                   <div class="pd-ctl">
                     <span class="pd-slider-row">
-                      <input type="range" class="pd-slider music-fade" min="0" max="5" step="0.1" :value="taskMusic.fade_in" :style="'--pct:' + musicFadeInPct + '%'" aria-label="淡入时长" @input="onMusicFadeInput('in', $event)"/>
+                      <span class="ui-tilt-rail" :class="{'is-drag': uiTilt.fadeIn.drag}">
+                        <input type="range" class="pd-slider music-fade" min="0" max="5" step="0.1" :value="taskMusic.fade_in" :style="'--pct:' + musicFadeInPct + '%'" aria-label="淡入时长"
+                               @input="onMusicFadeInput('in', $event); uiTiltInput('fadeIn', 0, 5, 32, $event)"
+                               @pointerdown="uiTiltDown('fadeIn', 0, 5, $event)"
+                               @pointerup="uiTiltUp('fadeIn')" @pointercancel="uiTiltUp('fadeIn')" @blur="uiTiltUp('fadeIn')"/>
+                        <span class="ui-tilt-bubble" aria-hidden="true" :style="uiTiltStyle('fadeIn')">{{uiTiltText('fadeIn')}}</span>
+                      </span>
                       <output class="pd-slider-val">{{musicFadeText(taskMusic.fade_in)}}</output>
                     </span>
                   </div>
@@ -2081,7 +2126,13 @@
                   <span class="pd-label">淡出</span>
                   <div class="pd-ctl">
                     <span class="pd-slider-row">
-                      <input type="range" class="pd-slider music-fade" min="0" max="5" step="0.1" :value="taskMusic.fade_out" :style="'--pct:' + musicFadeOutPct + '%'" aria-label="淡出时长" @input="onMusicFadeInput('out', $event)"/>
+                      <span class="ui-tilt-rail" :class="{'is-drag': uiTilt.fadeOut.drag}">
+                        <input type="range" class="pd-slider music-fade" min="0" max="5" step="0.1" :value="taskMusic.fade_out" :style="'--pct:' + musicFadeOutPct + '%'" aria-label="淡出时长"
+                               @input="onMusicFadeInput('out', $event); uiTiltInput('fadeOut', 0, 5, 32, $event)"
+                               @pointerdown="uiTiltDown('fadeOut', 0, 5, $event)"
+                               @pointerup="uiTiltUp('fadeOut')" @pointercancel="uiTiltUp('fadeOut')" @blur="uiTiltUp('fadeOut')"/>
+                        <span class="ui-tilt-bubble" aria-hidden="true" :style="uiTiltStyle('fadeOut')">{{uiTiltText('fadeOut')}}</span>
+                      </span>
                       <output class="pd-slider-val">{{musicFadeText(taskMusic.fade_out)}}</output>
                     </span>
                   </div>
@@ -2485,9 +2536,10 @@
         </button>
       </div>
       <div class="picker-filters">
-        <span class="search-wrap">
+        <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!picker.q}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-          <input class="input" ref="pickerSearch" data-autofocus placeholder="搜索文件名 / 标签…" aria-label="搜索素材" title="搜索（/）" v-model="picker.q" @keyup.enter="pickerLoad"/>
+          <input class="input" ref="pickerSearch" data-autofocus placeholder="搜索文件名 / 标签…" aria-label="搜索素材" title="搜索（/）" v-model="picker.q" @keyup.enter="pickerLoad" @keydown.esc="uiSearchEsc('picker',$event)"/>
+          <button v-if="picker.q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('picker')">×</button>
         </span>
         <span class="seg" role="group" aria-label="按比例筛选">
           <button :class="{on: picker.ratio===''}" :aria-pressed="picker.ratio===''" @click="picker.ratio=''; pickerLoad()">全部</button>
@@ -2511,8 +2563,11 @@
         <span class="note" role="status">{{picker.busy ? '正在加载…' : picker.items.length+' / '+picker.total}}</span>
         <button class="link-btn" v-if="picker.selected.length" @click="picker.tray=!picker.tray">{{picker.tray ? '收起已选' : '查看已选'}} ({{picker.selected.length}})</button>
       </div>
-      <div v-if="picker.tray" class="picker-tray">
-        <button v-for="id in picker.selected" :key="id" class="chip chip-filter" @click="pickerRemove(id)" :aria-label="'移除本次选择 '+picker.names[id]">{{picker.names[id]}} ×</button>
+      <div v-if="picker.tray" class="picker-tray" ref="pickerTray">
+        <button type="button" v-for="(id, idx) in picker.selected" :key="id" :data-chip-key="id" class="chip chip-filter ui-chip-pill" @click="uiPickerTrayRemove(id, idx)" :aria-label="'移除本次选择 '+picker.names[id]">
+          <span class="ui-chip-pill-lbl">{{picker.names[id]}}</span>
+          <span class="ui-chip-pill-x" aria-hidden="true">×</span>
+        </button>
       </div>
       <div class="picker-grid" v-if="picker.items.length">
         <div class="pick-item" v-for="m in picker.items" :key="m.id" v-clickable :aria-pressed="picker.selected.includes(m.id)"
@@ -2534,7 +2589,23 @@
         </div>
         <button v-if="picker.items.length<picker.total && !picker.error" class="link-btn picker-next" :disabled="picker.busy" @click="pickerLoad(true)">加载更多</button>
       </div>
-      <div v-else-if="!picker.busy && !picker.error" class="empty"><div class="d">没有符合条件的素材。试试切换比例、类型或去掉搜索词。</div></div>
+      <div v-else-if="!picker.busy && !picker.error" class="empty">
+        <div class="ui-nde">
+          <div class="t">没有符合条件的素材</div>
+          <div class="d">可单独移除一个筛选条件，其余条件会保留。</div>
+          <div class="ui-nde-chips" v-if="uiPickerFilterChips.length" role="group" aria-label="当前选材筛选条件">
+            <button type="button" class="ui-nde-chip" v-for="(c, idx) in uiPickerFilterChips" :key="c.key"
+                    :aria-label="'移除筛选：' + c.kind + ' ' + c.label" @click="uiRemovePickerFilter(c.key, idx, $event)">
+              <span class="ui-nde-k">{{c.kind}}</span>
+              <span class="ui-nde-v">{{c.label}}</span>
+              <span class="ui-nde-x" aria-hidden="true">×</span>
+            </button>
+          </div>
+          <div class="ui-nde-actions" v-if="uiPickerFilterChips.length">
+            <button type="button" class="link-btn" @click="uiClearPickerFilters">清空全部筛选</button>
+          </div>
+        </div>
+      </div>
       <div v-if="picker.error" class="picker-status" role="alert">{{picker.error}}<button class="link-btn" @click="pickerLoad(!!picker.items.length)">重试</button></div>
       <div class="picker-inspect" v-if="picker.focus">
         <div role="status">
@@ -2746,7 +2817,7 @@
               <button v-for="n in 5" :key="n" class="star" :class="{on:n<=detail.rating}" :aria-label="'设为 '+n+' 星'" :aria-pressed="n<=detail.rating" @click="setRating(detail,n,$event)">★</button>
             </div>
             <div class="review-tags">
-              <button type="button" v-for="t in tags" :key="t.id" :aria-pressed="hasTag(detail,t.id)" @click="toggleTag(detail,t)">{{t.name}}</button>
+              <button type="button" class="ui-chip-sel" v-for="t in tags" :key="t.id" :aria-pressed="hasTag(detail,t.id)" @click="toggleTag(detail,t)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
               <input :key="detail.id" class="input" placeholder="＋ 新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="addTagAndSet(detail,$event)"/>
             </div>
             <dl>
@@ -2898,14 +2969,26 @@
       <div class="modal-body">
         <p class="hint2">命中以下条件的素材会成为本槽位候选。点「立即拉取」手动执行；新入库素材自动追加将在后续版本支持。</p>
         <div class="edit-row"><label>标签</label>
-          <div class="chips-edit">
-            <span class="chip chip-filter" v-for="t in tags" :class="{on: ruleTags.includes(t.name)}" @click="ruleTagToggle(t)">{{t.name}}</span>
-            <label class="tag-add" title="输入后回车添加">
-              <span class="tag-add-box">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                <input placeholder="新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="ruleTagAdd($event)"/>
-              </span>
-            </label>
+          <div style="flex:1;min-width:0">
+            <div class="chips-edit" ref="ruleTagPick">
+              <button type="button" class="chip chip-filter ui-chip-sel" v-for="t in tags" :key="'rt'+t.id" :data-tag-key="t.name" :class="{on: ruleTags.includes(t.name)}" :aria-pressed="ruleTags.includes(t.name)" @click="uiToggleRuleTag(t)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
+              <label class="tag-add" title="输入后回车添加">
+                <span class="tag-add-box">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  <input placeholder="新建标签" aria-label="新建标签名称，输入后回车添加" @keyup.enter="ruleTagAdd($event)"/>
+                </span>
+              </label>
+            </div>
+            <div class="ui-chip-flow-bar">
+              <span>已选 {{ruleTags.length}} 个标签</span>
+              <button v-if="ruleTags.length" type="button" class="link-btn" @click="uiRuleTagClear">清空选择</button>
+            </div>
+            <div class="ui-chip-tray" :class="{'is-empty': !ruleTags.length}" ref="ruleTagTray">
+              <button type="button" class="ui-chip-pill" v-for="(name, idx) in ruleTags" :key="name" :data-chip-key="name" :aria-label="'移除标签 ' + name" @click="uiRuleTagRemove(name, idx)">
+                <span class="ui-chip-pill-lbl">{{name}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
+              </button>
+              <span v-if="!ruleTags.length">不限标签（点上方标签添加）</span>
+            </div>
           </div>
         </div>
         <div class="edit-row"><label>比例</label>
@@ -3074,11 +3157,21 @@
       </div>
       <div class="modal-body">
         <p class="note">勾选要用的标签；输入新名称回车即创建。</p>
-        <div class="tag-pick" style="margin:10px 0 12px">
-          <button type="button" class="chip chip-filter" v-for="t in musicTags" :key="'mtag'+t.id"
+        <div class="tag-pick" ref="musicTagPick" style="margin:10px 0 12px">
+          <button type="button" class="chip chip-filter ui-chip-sel" v-for="t in musicTags" :key="'mtag'+t.id" :data-tag-key="t.id"
                   :class="{on: musicTagsDlg.selected.includes(t.id)}" :aria-pressed="musicTagsDlg.selected.includes(t.id)"
-                  @click="toggleMusicTag(t.id)">{{t.name}}</button>
+                  @click="uiToggleMusicTag(t.id)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
           <span class="note" v-if="!musicTags.length">还没有音乐标签，可在下方新建。</span>
+        </div>
+        <div class="ui-chip-flow-bar">
+          <span>本次已选 {{musicTagsDlg.selected.length}} 项</span>
+          <button v-if="musicTagsDlg.selected.length" type="button" class="link-btn" @click="uiMusicTagClear">清空选择</button>
+        </div>
+        <div class="ui-chip-tray" :class="{'is-empty': !musicTagsDlg.selected.length}" ref="musicTagTray" style="margin-bottom:10px">
+          <button type="button" class="ui-chip-pill" v-for="(tid, idx) in musicTagsDlg.selected" :key="tid" :data-chip-key="tid" :aria-label="'移除标签 ' + uiMusicTagName(tid)" @click="uiMusicTagRemove(tid, idx)">
+            <span class="ui-chip-pill-lbl">{{uiMusicTagName(tid)}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
+          </button>
+          <span v-if="!musicTagsDlg.selected.length">点上方标签添加</span>
         </div>
         <label class="tag-add block" title="输入后回车添加">
           <span class="tag-add-box">
@@ -3105,11 +3198,21 @@
       </div>
       <div class="modal-body">
         <p class="note">{{musicBatchRemove ? '勾选要从这些曲目中移除的标签。其他曲目和标签本身会保留。' : '勾选要添加的音乐标签，或输入新名称后按回车创建。'}}</p>
-        <div class="tag-pick" style="margin:10px 0 12px">
-          <button type="button" class="chip chip-filter" v-for="t in musicBatchOptions" :key="'mbt'+t.id" :disabled="musicBatchTagBusy"
+        <div class="tag-pick" ref="musicBatchTagPick" style="margin:10px 0 12px">
+          <button type="button" class="chip chip-filter ui-chip-sel" v-for="t in musicBatchOptions" :key="'mbt'+t.id" :data-tag-key="t.id" :disabled="musicBatchTagBusy"
                   :class="{on: musicBatchTagSel.includes(t.id)}" :aria-pressed="musicBatchTagSel.includes(t.id)"
-                  @click="toggleMusicBatchTag(t.id)">{{t.name}}</button>
+                  @click="uiToggleMusicBatchTag(t.id)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
           <span class="note" v-if="!musicBatchOptions.length">{{musicBatchRemove ? '所选曲目没有标签。' : '还没有音乐标签，可在下方新建。'}}</span>
+        </div>
+        <div class="ui-chip-flow-bar">
+          <span>本次已选 {{musicBatchTagSel.length}} 项</span>
+          <button v-if="musicBatchTagSel.length" type="button" class="link-btn" :disabled="musicBatchTagBusy" @click="uiMusicBatchTagClear">清空选择</button>
+        </div>
+        <div class="ui-chip-tray" :class="{'is-empty': !musicBatchTagSel.length}" ref="musicBatchTagTray" style="margin-bottom:10px">
+          <button type="button" class="ui-chip-pill" v-for="(tid, idx) in musicBatchTagSel" :key="tid" :data-chip-key="tid" :disabled="musicBatchTagBusy" :aria-label="'移除标签 ' + uiMusicTagName(tid)" @click="uiMusicBatchTagRemove(tid, idx)">
+            <span class="ui-chip-pill-lbl">{{uiMusicTagName(tid)}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
+          </button>
+          <span v-if="!musicBatchTagSel.length">点上方标签选择</span>
         </div>
         <label class="tag-add block" v-if="!musicBatchRemove" title="输入后回车添加">
           <span class="tag-add-box">
@@ -3136,11 +3239,12 @@
       </div>
       <div class="modal-body">
         <div class="music-pick-tools">
-          <span class="search-wrap">
+          <span class="search-wrap ui-rubber-search" :class="{'ui-filled': !!musicPick.q}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>
-            <input class="input" ref="musicPickSearch" data-autofocus v-model="musicPick.q" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐" @input="onMusicPickSearch" @keyup.enter="loadMusicPick"/>
+            <input class="input" ref="musicPickSearch" data-autofocus v-model="musicPick.q" placeholder="搜索音乐名 / 标签…" aria-label="搜索音乐" @input="onMusicPickSearch" @keyup.enter="loadMusicPick" @keydown.esc="uiSearchEsc('musicPick',$event)"/>
+            <button v-if="musicPick.q" type="button" class="ui-search-clear" aria-label="清空搜索" title="清空搜索" @click="uiClearSearch('musicPick')">×</button>
           </span>
-          <span class="seg" role="group" aria-label="按标签筛选">
+          <span class="seg ui-chip-flow-seg" role="group" aria-label="按标签筛选">
             <button type="button" :class="{on: musicPick.tag===null}" :aria-pressed="musicPick.tag===null" @click="musicPick.tag=null; loadMusicPick()">全部</button>
             <button type="button" v-for="tg in musicTagRows" :key="'mpt'+tg.id" :class="{on: musicPick.tag===tg.id}" :aria-pressed="musicPick.tag===tg.id" @click="musicPick.tag=tg.id; loadMusicPick()">{{tg.name}}</button>
           </span>
@@ -3155,8 +3259,21 @@
         </div>
         <div class="empty" v-else>
           <template v-if="musicAll.length">
-            <div class="t">没有匹配的音乐</div>
-            <div class="d">换个关键词或标签再试。</div>
+            <div class="ui-nde">
+              <div class="t">没有匹配的音乐</div>
+              <div class="d">可单独移除一个筛选条件，其余条件会保留。</div>
+              <div class="ui-nde-chips" v-if="uiMusicPickFilterChips.length" role="group" aria-label="当前选曲筛选条件">
+                <button type="button" class="ui-nde-chip" v-for="(c, idx) in uiMusicPickFilterChips" :key="c.key"
+                        :aria-label="'移除筛选：' + c.kind + ' ' + c.label" @click="uiRemoveMusicPickFilter(c.key, idx, $event)">
+                  <span class="ui-nde-k">{{c.kind}}</span>
+                  <span class="ui-nde-v">{{c.label}}</span>
+                  <span class="ui-nde-x" aria-hidden="true">×</span>
+                </button>
+              </div>
+              <div class="ui-nde-actions" v-if="uiMusicPickFilterChips.length">
+                <button type="button" class="link-btn" @click="uiClearMusicPickFilters">清空全部筛选</button>
+              </div>
+            </div>
           </template>
           <template v-else>
             <div class="t">音乐库还没有音乐</div>
@@ -3452,8 +3569,18 @@
       </div>
       <div style="padding:4px 0 12px">
         <div class="note" style="margin-bottom:8px">勾选要添加的标签；输入新名称回车即创建。</div>
-        <div class="tag-pick">
-          <button v-for="t in tags" :key="t.id" class="chip chip-filter" :class="{on: batchTagSel.includes(t.name)}" @click="toggleBatchTag(t.name)">{{t.name}}</button>
+        <div class="tag-pick" ref="batchTagPick">
+          <button type="button" v-for="t in tags" :key="t.id" :data-tag-key="t.name" class="chip chip-filter ui-chip-sel" :class="{on: batchTagSel.includes(t.name)}" :aria-pressed="batchTagSel.includes(t.name)" @click="uiToggleBatchTag(t.name)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
+        </div>
+        <div class="ui-chip-flow-bar">
+          <span>本次已选 {{batchTagSel.length}} 项</span>
+          <button v-if="batchTagSel.length" type="button" class="link-btn" @click="uiBatchTagClear">清空选择</button>
+        </div>
+        <div class="ui-chip-tray" :class="{'is-empty': !batchTagSel.length}" ref="batchTagTray">
+          <button type="button" class="ui-chip-pill" v-for="(name, idx) in batchTagSel" :key="name" :data-chip-key="name" :aria-label="'移除标签 ' + name" @click="uiBatchTagRemove(name, idx)">
+            <span class="ui-chip-pill-lbl">{{name}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
+          </button>
+          <span v-if="!batchTagSel.length">点上方标签添加</span>
         </div>
         <label class="tag-add block mt3" title="输入后回车添加">
           <span class="tag-add-box">
@@ -3579,6 +3706,7 @@
 <script src="/static/video.js"></script>
 <script src="/static/jianying.js"></script>
 <script src="/static/clip-export.js"></script>
+<script src="/static/ui-interactions.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/frame.js"></script>
 </body>
