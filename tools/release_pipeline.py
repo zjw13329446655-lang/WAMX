@@ -142,7 +142,7 @@ def build_mac(dest, head):
     require(sys.platform == "darwin" and os.uname().machine == "arm64", "仅支持 Apple Silicon")
     ensure_model(ROOT / "models" / MODEL)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("WAMX_BUILD_", "WAMX_COS_"))}
-    env.update(WAMX_PY=sys.executable, WAMX_SKIP_SINGLE_INSTANCE="1", WAMX_UPDATE_DISABLE="1", WAMX_BUILD_COMMIT=head, WAMX_BUILD_DIRTY="0")
+    env.update(WAMX_PY=sys.executable, WAMX_SKIP_SINGLE_INSTANCE="1", WAMX_UPDATE_DISABLE="1", WAMX_BUILD_COMMIT=head)
     subprocess.run(["bash", "tools/build_mac_tauri.sh"], cwd=ROOT, check=True, env=env)
     subprocess.run([sys.executable, "work/audit/verify_mac_tauri.py", "--with-model"],
                    cwd=ROOT, check=True, env=env)

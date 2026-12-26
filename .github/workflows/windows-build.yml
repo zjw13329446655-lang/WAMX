@@ -84,6 +84,8 @@ jobs:
             'verify_clips', 'verify_clip_render', 'verify_clip_seek', 'verify_clip_export'
             'verify_clip_journey', 'verify_clip_recovery'
             'verify_picker_clips_ui', 'verify_clips_ui', 'verify_clip_export_ui'
+            'verify_framework_rename_ui', 'verify_interactions_ui'
+            'verify_material_drop', 'verify_material_drop_ui', 'verify_library_controls_ui', 'verify_release_journey'
           )
           $failed = @()
           foreach ($suite in $suites) {
@@ -106,8 +108,9 @@ jobs:
       - name: 编译 Windows 程序并制作安装包
         env:
           WAMX_BUILD_COMMIT: ${{ github.sha }}
-          WAMX_BUILD_DIRTY: '0'
         run: |
+          ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0, 'tools'); import release_pipeline as flow; print('Source', flow.check_source())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tools/build_windows_tauri.ps1 -Prepared
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: 测试桌面程序
@@ -117,6 +120,13 @@ jobs:
           git status --short
           git diff --stat
           ./.venv/Scripts/python.exe tools/release_pipeline.py windows
+      - name: 0.9.12 完整安装与覆盖、旧助手启动失败回退、程序升级、v8 数据和全新安装
+        timeout-minutes: 30
+        run: |
+          $out = "dist-release/$env:GITHUB_SHA/windows"
+          $dest = Join-Path $env:RUNNER_TEMP 'wamx-install-check'
+          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --install-v8 $dest $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: 覆盖 0.9.7 安装，验证 0.9.7、0.9.10、0.9.11 程序替换、重启及数据保留
         timeout-minutes: 20
         run: |
@@ -127,9 +137,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
           if ($proc.ExitCode -ne 0) { throw "安装器返回 $($proc.ExitCode)" }
-          if (!(Test-Path "$dest/WAMX.exe")) {
-            $dest = Join-Path $env:LOCALAPPDATA 'WAMX'
-          }
           foreach ($name in 'WAMX.exe','server/wamx-server.exe','web/index.html','tools/ffmpeg/win-amd64/ffmpeg.exe','tools/ffmpeg/win-amd64/ffprobe.exe') {
             if (!(Test-Path (Join-Path $dest $name) -PathType Leaf)) { throw "安装后缺少 $name" }
           }
