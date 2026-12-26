@@ -2120,7 +2120,10 @@ const app = createApp({
     },
     closeSettings() {
       this.settingsOpen = false;
-      this.$nextTick(() => { if (this.$refs.moreBtn) this.$refs.moreBtn.focus(); });
+      this.$nextTick(() => {
+        const trigger = this.dockMode ? this.$refs.dockSettings : this.$refs.railSettings;
+        trigger?.focus({ preventScroll: true });
+      });
     },
     setThemeMode(m) { this.themeMode = m; this.applySettings(); },
     applyTransparency() {

@@ -7,12 +7,14 @@
 const uiInteractions = {
   data() {
     return {
-      /* G1 · 02·07 倾斜滑块状态（严格限定三处：fadeIn / fadeOut / gridSize） */
+      /* G1 · 02·07 倾斜滑块状态（仅用于两处：fadeIn / fadeOut） */
       uiTilt: {
         fadeIn:   { drag: false, tilt: 0, pct: 0, left: "50%", prev: null },
         fadeOut:  { drag: false, tilt: 0, pct: 0, left: "50%", prev: null },
-        gridSize: { drag: false, tilt: 0, pct: 35.3, left: "35.3%", prev: null },
       },
+      /* 素材库缩略图大小 07·35 计数器编辑与横拖预览态 */
+      uiGridSizeEdit: null,
+      uiGridSizeDrag: null,
       /* G2 · 02·12 封面加载态（按 media id 记录 ok / err；缓存命中立即 ready 不闪烁） */
       uiThumbState: {},
       /* G2 · 03·28 队形切换单次图标重排标记 */
@@ -332,6 +334,23 @@ const uiInteractions = {
       return { base, sizes, total: base * sizes };
     },
 
+    /* 素材库缩略图大小 07·35 计数器显示与横拖反馈 */
+    uiGridSizePulling() {
+      return !!(this.uiGridSizeDrag && this.uiGridSizeDrag.dragging);
+    },
+
+    uiGridSizeDisplay() {
+      if (this.uiGridSizeDrag && this.uiGridSizeDrag.dragging) return String(this.uiGridSizeDrag.previewSize);
+      if (this.uiGridSizeEdit) return this.uiGridSizeEdit.value;
+      return String(this.gridSize || 156);
+    },
+
+    uiGridSizeWrapStyle() {
+      const d = this.uiGridSizeDrag;
+      if (!d || !d.dragging || this.uiReducedMotion()) return null;
+      return { transform: "scaleX(" + d.scaleX.toFixed(3) + ")" };
+    },
+
     /* G6 · 22 (09·23) 片段独立导出失败环节与恢复态 */
     uiClipExportRecovery() {
       const d = this.clipExport;
@@ -419,11 +438,17 @@ const uiInteractions = {
     "taskMusic.enabled"() { this.uiSyncSwitches(true); },
     "taskMusic.fade_in"(v) { this.uiSyncTiltValue("fadeIn", v, 0, 5); },
     "taskMusic.fade_out"(v) { this.uiSyncTiltValue("fadeOut", v, 0, 5); },
-    gridSize(v) { this.uiSyncTiltValue("gridSize", v, 108, 244); },
     canReceiveFiles(v) { if (!v) this.uiClearIngestHover(); },
     nav(v) {
       this.uiSortDragEnd();
+      if (v !== "lib") this.uiGridSizeCancelAll();
       if (v === "fw") this.uiScheduleFwTabBar();
+    },
+    libView(v) {
+      if (v !== "grid") this.uiGridSizeCancelAll();
+    },
+    selectedIds(list) {
+      if (list && list.length) this.uiGridSizeCancelAll();
     },
     fwTab() { this.uiScheduleFwTabBar(); },
     fwSlotId() { this.uiScheduleFwTabBar(); },
@@ -470,7 +495,28 @@ const uiInteractions = {
     this.uiInitSwitches();
     this.uiSyncTiltValue("fadeIn", this.taskMusic ? this.taskMusic.fade_in : 0, 0, 5);
     this.uiSyncTiltValue("fadeOut", this.taskMusic ? this.taskMusic.fade_out : 0, 0, 5);
-    this.uiSyncTiltValue("gridSize", this.gridSize || 156, 108, 244);
+
+    /* 区分指针与键盘输入模式：点击后不残留粗焦点圈，键盘导航立即恢复柔和焦点提示 */
+    const setInputMode = (mode) => {
+      if (document.documentElement.getAttribute("data-input-mode") !== mode) {
+        document.documentElement.setAttribute("data-input-mode", mode);
+      }
+    };
+    const onPointerInput = () => setInputMode("pointer");
+    const onKeyInput = (ev) => {
+      const shortcut = (ev.metaKey || ev.ctrlKey) && ["f", "k", ","].includes(ev.key.toLowerCase());
+      if (shortcut || ["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "F2", "Enter", " ", "Escape", "/"].includes(ev.key)) {
+        setInputMode("kbd");
+      }
+    };
+    window.addEventListener("pointerdown", onPointerInput, true);
+    window.addEventListener("mousedown", onPointerInput, true);
+    window.addEventListener("keydown", onKeyInput, true);
+    this._uiCleanupFns.push(() => {
+      window.removeEventListener("pointerdown", onPointerInput, true);
+      window.removeEventListener("mousedown", onPointerInput, true);
+      window.removeEventListener("keydown", onKeyInput, true);
+    });
 
     const onWindowBlur = () => {
       this.uiSortDragEnd();
@@ -483,6 +529,7 @@ const uiInteractions = {
       this.uiHideTrimPeek();
       this.uiHideVpPeek();
       this.uiStepFinish(true);
+      this.uiGridSizeFinish(true);
       this.uiWaveDrag = false;
       this.uiWaveHover.show = false;
     };
@@ -510,6 +557,13 @@ const uiInteractions = {
         ev.stopPropagation();
         ev.stopImmediatePropagation();
         this.uiStepFinish(true);
+        return;
+      }
+      if (ev.key === "Escape" && this.uiGridSizeDrag) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        this.uiGridSizeFinish(true);
       }
     };
     const onGlobalKeyEsc = (ev) => {
@@ -557,6 +611,7 @@ const uiInteractions = {
 
   beforeUnmount() {
     this.uiSortDragEnd();
+    this.uiGridSizeFinish(true);
     this.uiHideTrimPeek();
     this.uiHideVpPeek();
     for (const timer of this._uiSwTimers.values()) clearTimeout(timer);
@@ -911,7 +966,7 @@ const uiInteractions = {
 
     /* ----------------------------------------------------------
        G1 · 06 (02·07) 倾斜滑块 (tilt-slider)
-       仅用于 BGM 淡入、BGM 淡出、素材库缩略图大小；带边缘避让与松手回正
+       仅用于 BGM 淡入、BGM 淡出；带边缘避让与松手回正
        ---------------------------------------------------------- */
     uiSyncTiltValue(key, rawVal, min, max, inputEl) {
       const st = this.uiTilt[key];
@@ -1000,7 +1055,6 @@ const uiInteractions = {
     uiTiltText(key) {
       if (key === "fadeIn") return this.musicFadeText(this.taskMusic ? this.taskMusic.fade_in : 0);
       if (key === "fadeOut") return this.musicFadeText(this.taskMusic ? this.taskMusic.fade_out : 0);
-      if (key === "gridSize") return (this.gridSize || 156) + " px";
       return "";
     },
 
@@ -1936,6 +1990,173 @@ const uiInteractions = {
         f.count = d.previewCount;
         this.taskClamp(f);
       }
+    },
+
+    /* ----------------------------------------------------------
+       素材库网格缩略图大小 07·35 计数器
+       108–244，步长 4；支持减号/加号、直接编辑、方向键、横拖预览松手保存、Esc 还原
+       ---------------------------------------------------------- */
+    uiClampGridSize(raw) {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return this.gridSize || 156;
+      const clamped = Math.min(244, Math.max(108, n));
+      return 108 + Math.round((clamped - 108) / 4) * 4;
+    },
+
+    uiStepGridSize(delta) {
+      if (this.uiGridSizeDrag && this.uiGridSizeDrag.dragging) return;
+      if (this.uiGridSizeEdit) this.uiFinishGridSizeEdit(false);
+      const next = this.uiClampGridSize((this.gridSize || 156) + delta);
+      if (next !== this.gridSize) this.gridSize = next;
+    },
+
+    uiGridSizeFocus(ev) {
+      if (this.uiGridSizeDrag && this.uiGridSizeDrag.dragging) return;
+      const cur = this.gridSize || 156;
+      if (!this.uiGridSizeEdit) {
+        this.uiGridSizeEdit = { value: String(cur), startSize: cur, previewSize: null };
+      }
+      const inp = ev && ev.target;
+      if (inp && inp.select) {
+        requestAnimationFrame(() => {
+          if (document.activeElement === inp) inp.select();
+        });
+      }
+    },
+
+    uiGridSizeInput(ev) {
+      const cur = this.gridSize || 156;
+      const raw = ev && ev.target ? ev.target.value : "";
+      if (!this.uiGridSizeEdit) {
+        this.uiGridSizeEdit = { value: raw, startSize: cur, previewSize: null };
+      } else {
+        this.uiGridSizeEdit.value = raw;
+        this.uiGridSizeEdit.previewSize = null;
+      }
+    },
+
+    uiGridSizeKey(ev) {
+      if (this.uiComposing(ev)) return;
+      const key = ev.key;
+      if (key === "Enter") {
+        ev.preventDefault();
+        this.uiFinishGridSizeEdit(false);
+        if (ev.target && ev.target.blur) ev.target.blur();
+        return;
+      }
+      if (key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.uiFinishGridSizeEdit(true);
+        if (ev.target && ev.target.blur) ev.target.blur();
+        return;
+      }
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(key)) {
+        ev.preventDefault();
+        const cur = this.uiGridSizeEdit;
+        const txt = cur ? String(cur.value).trim() : "";
+        const parsed = txt !== "" ? Number(txt) : NaN;
+        const base = Number.isFinite(parsed) ? parsed : (cur?.previewSize ?? this.gridSize ?? 156);
+        let next;
+        if (key === "Home") next = 108;
+        else if (key === "End") next = 244;
+        else if (key === "PageUp") next = this.uiClampGridSize(base + 16);
+        else if (key === "PageDown") next = this.uiClampGridSize(base - 16);
+        else next = this.uiClampGridSize(base + (key === "ArrowUp" ? 4 : -4));
+        const startSize = cur ? cur.startSize : (this.gridSize || 156);
+        this.uiGridSizeEdit = { value: String(next), startSize, previewSize: next };
+      }
+    },
+
+    uiFinishGridSizeEdit(undo = false) {
+      const draft = this.uiGridSizeEdit;
+      if (!draft) return;
+      this.uiGridSizeEdit = null;
+      if (undo) {
+        if (this.gridSize !== draft.startSize) this.gridSize = draft.startSize;
+        return;
+      }
+      const txt = String(draft.value ?? "").trim().replace(/px$/i, "").trim();
+      if (!txt || !/^-?\d+(?:\.\d+)?$/.test(txt)) {
+        if (draft.previewSize != null) this.gridSize = this.uiClampGridSize(draft.previewSize);
+        return;
+      }
+      const next = this.uiClampGridSize(Number(txt));
+      if (next !== this.gridSize) this.gridSize = next;
+    },
+
+    uiGridSizeDown(ev) {
+      if (ev.button !== 0 || !ev.isPrimary || this.uiGridSizeDrag) return;
+      const wrap = ev.currentTarget;
+      const inp = this.$refs && this.$refs.gridSizeInput;
+      if (inp && document.activeElement === inp) return;
+      ev.preventDefault();
+      if (this.uiGridSizeEdit) this.uiFinishGridSizeEdit(false);
+      if (wrap && wrap.setPointerCapture) {
+        try { wrap.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      const cur = this.gridSize || 156;
+      this.uiGridSizeDrag = {
+        pid: ev.pointerId,
+        captureEl: wrap,
+        inputEl: inp,
+        startX: ev.clientX,
+        startSize: cur,
+        // 贴近窗口右侧时，给最大尺寸留出可到达的拖动距离。
+        rightStep: Math.min(8, Math.max(1, window.innerWidth - ev.clientX - 10) / Math.max(1, (244 - cur) / 4)),
+        dragging: false,
+        previewSize: cur,
+        scaleX: 1,
+      };
+    },
+
+    uiGridSizeMove(ev) {
+      const d = this.uiGridSizeDrag;
+      if (!d || ev.pointerId !== d.pid) return;
+      const dx = ev.clientX - d.startX;
+      if (!d.dragging && Math.abs(dx) < 6) return;
+      d.dragging = true;
+      const steps = dx > 0 ? Math.round(Math.max(0, dx - 5) / d.rightStep) : Math.round(dx / 8);
+      d.previewSize = this.uiClampGridSize(d.startSize + steps * 4);
+      d.scaleX = this.uiReducedMotion() ? 1 : (1 + Math.min(Math.abs(dx) / 480, 0.08));
+    },
+
+    uiGridSizeUp(ev) {
+      const d = this.uiGridSizeDrag;
+      if (!d || ev.pointerId !== d.pid) return;
+      this.uiGridSizeFinish(false);
+    },
+
+    uiGridSizeCancel(ev) {
+      const d = this.uiGridSizeDrag;
+      if (!d) return;
+      if (ev && ev.pointerId != null && ev.pointerId !== d.pid) return;
+      this.uiGridSizeFinish(true);
+    },
+
+    uiGridSizeFinish(undo) {
+      const d = this.uiGridSizeDrag;
+      if (!d) return;
+      this.uiGridSizeDrag = null;
+      if (d.captureEl && d.captureEl.hasPointerCapture && d.captureEl.hasPointerCapture(d.pid)) {
+        try { d.captureEl.releasePointerCapture(d.pid); } catch (e) {}
+      }
+      if (undo) return;
+      if (!d.dragging) {
+        const inp = d.inputEl || (this.$refs && this.$refs.gridSizeInput);
+        if (inp) {
+          inp.focus({ preventScroll: true });
+          if (inp.select) inp.select();
+        }
+        return;
+      }
+      const next = this.uiClampGridSize(d.previewSize);
+      if (next !== this.gridSize) this.gridSize = next;
+    },
+
+    uiGridSizeCancelAll() {
+      this.uiGridSizeFinish(true);
+      if (this.uiGridSizeEdit) this.uiGridSizeEdit = null;
     },
 
     /* ----------------------------------------------------------

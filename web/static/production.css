@@ -137,6 +137,11 @@ button.fw-message:hover { background:var(--accent-bg); }
   transition:color var(--t-fast), background-color var(--t-fast), box-shadow var(--t-fast);
 }
 .selection-line button:hover { background:var(--accent-bg); color:var(--text-1); }
+:root[data-theme="dark"] .selection-line button:hover:not(.on) { background:var(--dark-btn-hover-bg); color:#ffffff; }
+:root[data-theme="dark"] .ratio-card:not(.on) { border-color:var(--dark-btn-border); background:var(--dark-btn-bg); }
+:root[data-theme="dark"] .ratio-card:hover:not(.on) { background:var(--dark-btn-hover-bg); border-color:var(--dark-btn-hover-border); }
+:root[data-theme="dark"] .ratio-card:active { background:var(--dark-btn-active-bg); transform:scale(.98); }
+:root[data-theme="dark"] .fw-cell:hover:not([aria-pressed="true"]) { background:var(--dark-btn-hover-bg); }
 .selection-line button.on {
   background:linear-gradient(var(--bg-2),color-mix(in srgb,var(--selection-bg) 22%,var(--bg-1))); color:var(--brand-text); font-weight:600;
   box-shadow:0 1px 4px var(--line-2), inset 0 0 0 1px var(--line-1);
@@ -213,17 +218,19 @@ html[data-theme="dark"] .selection-line button.on {
 .plan-warning { font-size:var(--fs-13); box-shadow:inset 0 0 0 1px var(--line-1); }
 .task-check > .plan-warning { margin-top:var(--s-3); }
 .plan-warning .gap-link {
-  display:flex; gap:var(--s-2); justify-content:space-between; text-align:left; width:100%; padding:6px 0;
-  color:var(--text-1); border:0; background:none;
+  display:flex; gap:var(--s-2); justify-content:space-between; text-align:left; width:calc(100% + 16px);
+  padding:6px 8px; margin:0 -8px; border-radius:var(--r-1);
+  color:var(--text-1); border:0; background:none; transition:background var(--t-fast);
 }
-.plan-warning .gap-link b { flex:none; color:var(--brand-text); }
-.plan-warning .gap-link:hover b { text-decoration:underline; }
+.plan-warning .gap-link b { flex:none; color:var(--brand-text); font-weight:550; transition:color var(--t-fast); }
+.plan-warning .gap-link:hover { background:var(--accent-bg); }
+.plan-warning .gap-link:hover b { font-weight:600; }
 .plan-actions { margin-top:var(--s-1); }
 .plan-warning .plan-actions { justify-content:flex-start; margin-top:var(--s-2); }
 .plan-warning .link-btn { min-height:28px; font-size:var(--fs-12); }
 .plan-actions .btn-sm { min-height:30px; padding-inline:var(--s-3); font-size:var(--fs-12); }
-.plan-actions .plan-preview-toggle { background:none; padding:0 2px; color:var(--brand-text); font-size:var(--fs-13); gap:4px; }
-.plan-preview-toggle:hover { text-decoration:underline; text-underline-offset:3px; }
+.plan-actions .plan-preview-toggle { background:none; padding:0 8px; margin-left:-6px; border-radius:var(--r-1); color:var(--brand-text); font-size:var(--fs-13); font-weight:550; gap:4px; }
+.plan-preview-toggle:hover { background:var(--accent-bg); font-weight:600; }
 .plan-preview-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
 .plan-actions .plan-reduce { background:var(--btn-black); color:var(--on-black); }
 .plan-actions .plan-reduce:hover:not(:disabled) { background:var(--btn-black-hover); }
@@ -258,11 +265,13 @@ html[data-theme="dark"] .selection-line button.on {
 .task-footer { min-height:62px; padding:10px var(--sheet-pad); border-top:1px solid var(--line-1); }
 .task-path {
   display:flex; align-items:center; gap:6px; min-width:0; min-height:30px; white-space:nowrap;
-  color:var(--text-2); border:0; padding:0; background:none; font-size:var(--fs-13);
+  color:var(--text-2); border:0; padding:0 8px; margin-left:-8px; border-radius:var(--r-1); background:none; font-size:var(--fs-13);
+  transition:background var(--t-fast), color var(--t-fast);
 }
 .task-path span { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--text-1); font-weight:500; }
 .task-path svg { width:16px; height:16px; flex:none; }
-.task-path:hover span { text-decoration:underline; }
+.task-path:hover { background:var(--accent-bg); color:var(--text-1); }
+.task-path:hover span { font-weight:600; }
 .task-footer .btn { flex:none; height:34px; border-radius:var(--r-pill); font-size:var(--fs-13); }
 .app-shell.dock-mode .task-footer { margin-bottom:calc(var(--dock-item) + 40px); }
 

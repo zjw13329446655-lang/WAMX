@@ -3,11 +3,14 @@ const libraryWorkspace = {
   data() {
     let prefs = {};
     try { prefs = JSON.parse(localStorage.getItem("wamx-library-view")) || {}; } catch {}
+    const rawSize = Number(prefs.size);
+    const clampedSize = Number.isFinite(rawSize) && rawSize > 0 ? Math.min(244, Math.max(108, rawSize)) : 156;
+    const gridSize = 108 + Math.round((clampedSize - 108) / 4) * 4;
     return {
       isMac: /Mac/i.test(navigator.platform || ""),
       libView: prefs.view === "list" ? "list" : "grid",
       gridRatio: ["9/16", "16/9", "1/1"].includes(prefs.ratio) ? prefs.ratio : "9/16",
-      gridSize: Math.min(244, Math.max(108, Number(prefs.size) || 156)),
+      gridSize,
       libOrigin:"", libSort: "recent", favorites: false, cursorId: null, anchorId: null,
       libMenu: "", libRequest: 0, searchTimer: null,
       inspector: true, reviewFailed: false, refreshOnClose: false,
@@ -25,12 +28,18 @@ const libraryWorkspace = {
       return d?.preview ? d.preview.ready + (d.confirmLegacy ? d.preview.confirmable : 0) : 0;
     },
     modKey() { return this.isMac ? "⌘" : "Ctrl+"; },
+    effectiveGridSize() {
+      if (this.uiGridSizeDrag?.dragging) return this.uiGridSizeDrag.previewSize;
+      if (this.uiGridSizeEdit?.previewSize != null) return this.uiGridSizeEdit.previewSize;
+      return this.gridSize;
+    },
     gridStyle() {
-      if (this.gridSize === 156 && this.gridRatio === "9/16") {
+      const size = this.effectiveGridSize;
+      if (size === 156 && this.gridRatio === "9/16") {
         return { "--tile-min":"clamp(108px,calc((50cqh - 52px) * .535),180px)", "--tile-ratio":"9/16" };
       }
       const wide = this.gridRatio === "16/9";
-      return { "--tile-min": (wide ? this.gridSize * 1.4 : this.gridSize) + "px", "--tile-ratio": this.gridRatio };
+      return { "--tile-min": (wide ? size * 1.4 : size) + "px", "--tile-ratio": this.gridRatio };
     },
     selection() { return new Set(this.selectedIds); },
     selectedBytes() {

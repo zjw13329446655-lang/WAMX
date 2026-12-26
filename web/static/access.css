@@ -17,6 +17,10 @@ html[data-frame-os="mac"] .access-tools { left:86px; }
   stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
 }
 .access-tools button:hover, .update-recheck:hover { background:var(--accent-bg); }
+:root[data-theme="dark"] .access-tools button:hover,
+:root[data-theme="dark"] .update-recheck:hover { background:var(--dark-btn-hover-bg); color:#ffffff; }
+:root[data-theme="dark"] .access-tools button:active,
+:root[data-theme="dark"] .update-recheck:active { background:var(--dark-btn-active-bg); transform:scale(.975); }
 .access-license + button::before {
   content:""; width:1px; height:14px; margin:0 3px 0 -8px; background:var(--line-2);
 }
@@ -33,11 +37,12 @@ html[data-frame-os="mac"] .access-tools { left:86px; }
 .set-access small { display:block; margin-top:2px; font-size:var(--fs-12); color:var(--text-2); }
 .set-access .btn { flex:none; }
 .side-head .trial-pill {
-  border:0; background:none; color:var(--text-2); padding:0; margin-top:2px;
+  border:0; background:none; color:var(--text-2); padding:0 6px; margin:2px 0 0 -6px;
   height:22px; font-size:var(--fs-12); border-radius:var(--r-1); vertical-align:top;
+  transition:color var(--t-fast), background var(--t-fast);
 }
 .side-head .trial-pill:is(.warn,.ended) { color:var(--text-1); font-weight:550; }
-.side-head .trial-pill:hover { text-decoration:underline; text-underline-offset:3px; }
+.side-head .trial-pill:hover { color:var(--text-1); background:var(--accent-bg); text-decoration:none; }
 
 /* 主窗口仍保留拖动区和窗口命令，门禁不加载工作台。 */
 #app > .license-gate {

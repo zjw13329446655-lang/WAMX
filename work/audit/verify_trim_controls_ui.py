@@ -111,6 +111,66 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
 
 
+def check_palette(page, label, *, quick=False, grabbed=None, fine=False):
+    """只看控件实际使用的颜色，排除原片、预览帧和其他播放器。"""
+    errors = page.locator(".review").evaluate(r"""async (root, {quick,grabbed,fine}) => {
+      // 用浏览器归一化 rgb、color-mix 计算后的 color(srgb …) 及渐变色标。
+      const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+      const rgba=value=>{
+        if (!CSS.supports('color',value)) throw new Error('无法解析颜色 '+value);
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle=value;
+        ctx.fillRect(0,0,1,1);
+        return [...ctx.getImageData(0,0,1,1).data];
+      };
+      const errors=[];
+      const neutral=(name,value)=>{
+        const [r,g,b,a]=rgba(value);
+        // 允许中性灰的轻微冷暖偏移与半透明像素取整。
+        if (a>0 && Math.max(r,g,b)-Math.min(r,g,b)>16)
+          errors.push([name,value]);
+      };
+      const get=selector=>{
+        const el=root.querySelector(selector);
+        if (!el) throw new Error('控件缺失 '+selector);
+        return el;
+      };
+      const sliders=['视频进度','视频音量'].map(n=>get('.video-controls input[aria-label="'+n+'"]'));
+      const parts=quick ? [] : ['.ui-trim-track','.ui-trim-band','.ui-trim-handle.is-in',
+        '.ui-trim-handle.is-out','.ui-trim-shade-l','.ui-trim-shade-r'];
+      if (fine) parts.push('.ui-vernier-badge','.ui-vernier-guide','.ui-scrub-peek-rate');
+      if (grabbed) get('.ui-trim-handle.is-'+grabbed+'[aria-grabbed="true"]');
+      const nodes=parts.map(get);
+      await Promise.allSettled([...sliders,...nodes].flatMap(el=>el.getAnimations())
+        .filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+      const brand=rgba(getComputedStyle(document.documentElement).getPropertyValue('--brand-500').trim());
+      for (const el of sliders) {
+        const value=getComputedStyle(el).accentColor, name=el.getAttribute('aria-label');
+        if (quick) {
+          if (rgba(value).some((n,i)=>Math.abs(n-brand[i])>1)) errors.push([name,value,brand]);
+        } else neutral(name,value);
+      }
+      nodes.forEach((el,i)=>{
+        const style=getComputedStyle(el), name=parts[i];
+        neutral(name+' 底色',style.backgroundColor);
+        if (el.matches('.ui-trim-handle,.ui-vernier-badge,.ui-scrub-peek-rate'))
+          neutral(name+' 前景',style.color);
+        for (const side of ['Top','Bottom','Left','Right'])
+          if (parseFloat(style['border'+side+'Width'])>0)
+            neutral(name+' 边框 '+side,style['border'+side+'Color']);
+        for (const key of ['backgroundImage','boxShadow']) {
+          const paint=style[key];
+          if (paint==='none') continue;
+          const stops=paint.match(/\b(?:rgba?|color|oklab|oklch|lab|lch|hsla?|hwb)\([^()]*\)/gi);
+          if (!stops) errors.push([name,key,paint]);
+          else stops.forEach(value=>neutral(name+' '+key,value));
+        }
+      });
+      return errors;
+    }""", {"quick": quick, "grabbed": grabbed, "fine": fine})
+    assert not errors, (label, grabbed, fine, errors)
+
+
 def preview(page, rail, part, duration, channels, label, *, move=True):
     trim = rail == TRACK
     peek = ".ui-scrub-peek" if trim else PROGRESS + " .ui-vp-peek"
@@ -240,6 +300,7 @@ def drag(page, duration, label):
     right = page.locator(RIGHT)
     expect(left).to_be_visible()
     expect(right).to_be_visible()
+    check_palette(page, label)
     expect(rail.locator(".ui-tilt-bubble")).to_have_count(0)
     assert page.locator(".review-box").evaluate("""e=>[...e.querySelectorAll(
       '.clip-range,.clip-inspector,.review-head,.video-controls'
@@ -269,6 +330,7 @@ def drag(page, duration, label):
             assert abs(float(start.input_value()) - expected) <= .011, (dy, speed, expected, start.input_value())
             expect(end).to_have_value("18.10")
         expect(page.locator(".ui-scrub-peek-rate")).to_have_text("1/10×")
+        check_palette(page, label, grabbed="in", fine=True)
         shot(page, label + "分档")
         page.keyboard.press("Escape")
     finally:
@@ -287,6 +349,7 @@ def drag(page, duration, label):
             expect(start).to_have_value(a)
             expect(end).to_have_value(b)
             expect(more).to_be_enabled()
+            check_palette(page, label, grabbed="in" if handle is left else "out")
         finally:
             page.mouse.up()
         enter(start, 4.8)
@@ -312,6 +375,7 @@ def drag(page, duration, label):
       return Math.abs((head.left + head.width/2 - rail.left) / rail.width * d - 5.37)<.05
     }""", arg=duration)
     shot(page, label + "537")
+    print("PASS 图 13", label, "精裁进度、音量、选区、双手柄及抓取、下拉精调均为中性色")
     print("PASS 14/15", label, "0.49/0.50、0.01/0.10、24/55/86px、Esc、两端不互推、4.80→5.37")
 
 
@@ -332,6 +396,7 @@ def exercise(page, base, client, item, saves):
         point(page, at)
 
     open_card(item, 2.37)
+    check_palette(page, "进入精裁前快速查看", quick=True)
     preview(page, PROGRESS, .63, duration, [0, 0, 1], "快速查看蓝帧")
     point(page, 2.37)
     page.locator(".review-head button", has_text="裁剪").click()
@@ -363,6 +428,8 @@ def exercise(page, base, client, item, saves):
     expect(entries).to_have_count(2)
     button(page, "完成裁剪").click()
     point(page, 2.37)
+    check_palette(page, "退出精裁后快速查看", quick=True)
+    print("PASS 图 13 快速查看在进入精裁前和退出后均保留原品牌色进度及音量")
     page.keyboard.press("Escape")
     expect(page.locator(".review")).to_have_count(0)
     clips = client.get("/api/media").raise_for_status().json()["data"]["items"]

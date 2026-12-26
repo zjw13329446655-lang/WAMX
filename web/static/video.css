@@ -23,10 +23,20 @@
   width:30px; height:30px; color:inherit; border:0; background:none; border-radius:var(--r-1); cursor:pointer;
 }
 .video-controls > button:hover, .review-stage .video-controls > button:hover { background:rgba(255,255,255,.18); }
-.video-controls > button:focus-visible { outline:2px solid var(--brand-300); }
+.video-controls > button:focus-visible { outline:1.5px solid var(--brand-300); }
+html[data-input-mode="pointer"] .video-controls > button:focus-visible { outline:none; }
 .video-controls svg { stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; width:18px; height:18px; }
 .video-controls input { width:58px; min-width:0; cursor:pointer; accent-color:var(--brand-500); height:6px; }
 .video-controls input:first-of-type { flex:1; }
+/* 共用精裁界面的播放器进度、音量条与输入控件改用黑白灰（不改动快速查看与成片预览） */
+.review-box.is-trim .video-controls input { accent-color:#f2f2f5; }
+.review-box.is-trim .video-controls > button:focus-visible { outline:1.5px solid rgba(255,255,255,.78); }
+html[data-input-mode="pointer"] .review-box.is-trim .video-controls > button:focus-visible { outline:none; }
+.review-box.is-trim .clip-range .input { caret-color:var(--text-1); }
+.review-box.is-trim .clip-range .input:focus { border-color:var(--line-3); box-shadow:none; }
+html:not([data-input-mode="pointer"]) .review-box.is-trim .clip-range .input:focus-visible {
+  box-shadow:0 0 0 2px var(--accent-bg);
+}
 .video-controls time { white-space:nowrap; }
 .review-stage .review-unavailable button {
   position:static; transform:none; border-radius:var(--r-2); width:auto; margin:0 10px;
@@ -53,7 +63,7 @@
 .clip-endpoint {
   display:grid; grid-template-columns:auto minmax(55px,1fr) auto auto; align-items:center; gap:14px;
 }
-.clip-endpoint .trim-range { width:100%; min-width:0; accent-color:var(--selection-edge); cursor:pointer; }
+.clip-endpoint .trim-range { width:100%; min-width:0; accent-color:var(--text-1); cursor:pointer; }
 .clip-tip,.clip-group label { justify-content:space-between; }
 .clip-step { gap:4px; }
 .clip-step .btn { padding-inline:8px; touch-action:none; user-select:none; -webkit-user-select:none; }
@@ -67,7 +77,7 @@
   border-left:1px solid var(--line-1);
 }
 .clip-inspector h3 { font-size:var(--fs-16); margin:0 0 6px; }
-.clip-inspector h3 span { color:var(--selection-edge); }
+.clip-inspector h3 span { color:var(--text-2); }
 .clip-destination,.clip-actions { padding:16px 18px; flex:none; }
 .clip-destination { border-bottom:1px solid var(--line-1); }
 .clip-inspector p { margin:0; overflow-wrap:anywhere; line-height:1.55; }
@@ -77,7 +87,7 @@
   display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line-1);
   padding:8px 0;
 }
-.clip-entry input { accent-color:var(--selection-edge); }
+.clip-entry input { accent-color:var(--text-1); }
 .clip-replay {
   min-width:0; flex:1; text-align:left; background:transparent; border:0; border-radius:var(--r-1);
   padding:4px 6px; font-size:inherit; line-height:1.6; color:var(--text-1); cursor:pointer;

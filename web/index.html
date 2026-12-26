@@ -291,7 +291,7 @@
         <button type="button" class="rail-btn" title="快捷键（?）" aria-label="快捷键" @click="shortcutsDlg=true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.2 2.4Q12 12.2 12 14m0 2.6v.1"/></svg>
         </button>
-        <button type="button" class="rail-btn" title="设置" aria-label="设置" @click="openSettings">
+        <button type="button" class="rail-btn" ref="railSettings" title="设置" aria-label="设置" :aria-expanded="settingsOpen ? 'true' : 'false'" aria-controls="settingsPop" @click="openSettings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h1m6 0h9M4 17h9m6 0h1"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>
         </button>
         <button type="button" class="rail-btn" ref="moreBtn" title="更多" aria-label="更多" :aria-expanded="moreOpen ? 'true' : 'false'" aria-controls="sideMore" @click.stop="moreOpen = !moreOpen">
@@ -313,9 +313,6 @@
           </button>
           <button type="button" role="menuitem" @click="shortcutsDlg=true; moreOpen=false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 10h.01M8 14h8"/></svg>快捷键
-          </button>
-          <button type="button" role="menuitem" @click="openSettings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.05a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.05a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.05a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.05a1.7 1.7 0 0 0-1.55 1z"/></svg>设置
           </button>
         </div>
         </transition>
@@ -688,7 +685,7 @@
           </div>
           <input ref="importInput" type="file" multiple hidden accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.flv,.webm,.ts" @change="upload" @cancel="_importTarget=null"/>
         </header>
-        <div class="content-sheet lib-sheet" :class="{ listing:libView==='list', 'auto-grid':gridRatio==='9/16' && gridSize===156 }" :style="gridStyle">
+        <div class="content-sheet lib-sheet" :class="{ listing:libView==='list', 'auto-grid':gridRatio==='9/16' && effectiveGridSize===156 }" :style="gridStyle">
           <div class="lib-strip">
             <svg viewBox="0 0 24 24"><path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1M3 19l3-9h16l-3 9z"/></svg>
             <b :title="libLabel">{{libLabel}}</b><span>{{total}} 个{{kind==='clip' ? '片段' : kind==='video' ? '成片' : '素材'}}</span>
@@ -868,18 +865,26 @@
               <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例">
                 <option value="9/16">竖屏网格</option><option value="16/9">横屏网格</option><option value="1/1">方形网格</option>
               </select>
-              <label title="调整缩略图大小">
-                <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
-                <span class="ui-tilt-rail ui-tilt-grid" :class="{'is-drag': uiTilt.gridSize.drag}">
-                  <input type="range" v-model.number="gridSize" min="108" max="244" step="4" aria-label="调整缩略图大小"
-                         @input="uiTiltInput('gridSize', 108, 244, 0.95, $event)"
-                         @pointerdown="uiTiltDown('gridSize', 108, 244, $event)"
-                         @pointerup="uiTiltUp('gridSize')" @pointercancel="uiTiltUp('gridSize')" @blur="uiTiltUp('gridSize')"/>
-                  <span class="ui-tilt-bubble" aria-hidden="true" :style="uiTiltStyle('gridSize')">{{uiTiltText('gridSize')}}</span>
+              <span class="stepper ui-drag-stepper ui-grid-stepper" role="group" aria-label="缩略图大小">
+                <button type="button" :disabled="effectiveGridSize <= 108 || uiGridSizePulling" aria-label="减小缩略图大小" title="减小 4 px" @click="uiStepGridSize(-4)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+                </button>
+                <span class="ui-grid-num-wrap" :data-pull="uiGridSizePulling ? '1' : null" :style="uiGridSizeWrapStyle"
+                      title="点击编辑数值，或按住左右拖动预览，松手保存（Esc 还原）"
+                      @pointerdown="uiGridSizeDown($event)" @pointermove="uiGridSizeMove($event)"
+                      @pointerup="uiGridSizeUp($event)" @pointercancel="uiGridSizeCancel($event)" @lostpointercapture="uiGridSizeCancel($event)">
+                  <input type="text" inputmode="numeric" ref="gridSizeInput" role="spinbutton"
+                         aria-label="缩略图大小（像素）" aria-valuemin="108" aria-valuemax="244"
+                         :aria-valuenow="effectiveGridSize" :aria-valuetext="effectiveGridSize + ' px'"
+                         :value="uiGridSizeDisplay"
+                         @focus="uiGridSizeFocus($event)" @input="uiGridSizeInput($event)"
+                         @blur="uiFinishGridSizeEdit(false)" @keydown="uiGridSizeKey($event)"/>
+                  <span class="ui-grid-unit" aria-hidden="true">px</span>
                 </span>
-                <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3"/></svg>
-                <output class="ui-grid-val">{{gridSize}} px</output>
-              </label>
+                <button type="button" :disabled="effectiveGridSize >= 244 || uiGridSizePulling" aria-label="增大缩略图大小" title="增大 4 px" @click="uiStepGridSize(4)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+              </span>
             </template>
           </footer>
         </div>
@@ -1814,10 +1819,13 @@
         <span class="dock-dot"></span>
       </button>
       <span class="dock-sep"></span>
-      <button type="button" class="dock-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen ? 'true' : 'false'" aria-controls="sidePanel" ref="sideToggleDock" @click="toggleSide">
+      <button type="button" class="dock-toggle" ref="dockSettings" title="设置" aria-label="设置" :aria-expanded="settingsOpen ? 'true' : 'false'" aria-controls="settingsPop" @mouseenter="dockLeave" @click="openSettings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h1m6 0h9M4 17h9m6 0h1"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>
+      </button>
+      <button type="button" class="dock-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen ? 'true' : 'false'" aria-controls="sidePanel" ref="sideToggleDock" @mouseenter="dockLeave" @click="toggleSide">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path v-if="sideOpen" d="M14.5 9.5L12 12l2.5 2.5"/><path v-else d="M12.5 9.5L15 12l-2.5 2.5"/></svg>
       </button>
-      <button type="button" class="dock-toggle" title="停靠到左侧" aria-label="停靠到左侧" @click="setDock(false)">
+      <button type="button" class="dock-toggle" title="停靠到左侧" aria-label="停靠到左侧" @mouseenter="dockLeave" @click="setDock(false)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="6" height="15" rx="3"/><path d="M13.5 8h6M13.5 12h6M13.5 16h5"/></svg>
       </button>
       <span class="dock-tip" v-if="dockTip" :style="{ left: dockTipX + 'px' }">{{ dockTip }}</span>
@@ -2498,7 +2506,7 @@
 
   <!-- ==================== v4 设置浮层（主题 / 减少透明 / 减少动效 / 输出位置） ==================== -->
   <div class="settings-scrim" v-if="settingsOpen" @click="closeSettings"></div>
-  <div class="settings-pop" id="settingsPop" v-if="settingsOpen" role="dialog" aria-modal="false" aria-labelledby="set-title" ref="settingsPop" @keydown.esc="closeSettings">
+  <div class="settings-pop" id="settingsPop" v-if="settingsOpen" role="dialog" aria-modal="false" aria-labelledby="set-title" ref="settingsPop" @keydown.esc.stop="closeSettings">
     <h3 id="set-title">设置</h3>
     <div class="set-row set-access">
       <div><span class="set-label">授权信息</span><small>{{ license.status === 'trial' ? trialPillLabel.split('；')[0] : licenseLabel }}</small></div>
@@ -2780,7 +2788,7 @@
   <!-- ==================== 素材详情弹窗 ==================== -->
   <div class="modal review" v-if="reviewMedia" :inert.prop="license.overlay || upd.open || !!destination || !!relinkDlg || confirmDlg.open || !!clipExport"
        role="dialog" aria-modal="true" :aria-label="trimDlg.open ? '裁剪片段' : '快速查看'">
-    <div class="modal-box review-box">
+    <div class="modal-box review-box" :class="{'is-trim': trimDlg.open}">
       <header class="review-head" v-if="trimDlg.open">
         <button class="btn btn-ghost btn-sm" @click="closeTrimDlg" :disabled="trimDlg.busy">{{detail ? '返回快速查看' : picker.open ? '返回选材' : trimDlg.slot ? '返回框架库' : '返回素材库'}}</button>
         <span class="detail-title-wrap">
@@ -3777,34 +3785,42 @@
 
   <!-- 批量标签弹窗：可勾选现有标签 + 输入新标签 -->
   <div class="modal" v-if="batchTagOpen" role="dialog" aria-modal="true" aria-labelledby="batch-tag-title" @click.self="batchTagOpen=false">
-    <div class="modal-box" style="width:420px">
-      <div class="modal-head"><h2 id="batch-tag-title">批量打标签 · {{selectedIds.length}} 个素材</h2>
+    <div class="modal-box batch-tag-box">
+      <div class="modal-head">
+        <h2 id="batch-tag-title">批量打标签 · {{selectedIds.length}} 个素材</h2>
         <button class="btn btn-icon" aria-label="关闭" @click="batchTagOpen=false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
-      <div style="padding:4px 0 12px">
-        <div class="note" style="margin-bottom:8px">勾选要添加的标签；输入新名称回车即创建。</div>
-        <div class="tag-pick" ref="batchTagPick">
-          <button type="button" v-for="t in tags" :key="t.id" :data-tag-key="t.name" class="chip chip-filter ui-chip-sel" :class="{on: batchTagSel.includes(t.name)}" :aria-pressed="batchTagSel.includes(t.name)" @click="uiToggleBatchTag(t.name)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
-        </div>
-        <div class="ui-chip-flow-bar">
-          <span>本次已选 {{batchTagSel.length}} 项</span>
-          <button v-if="batchTagSel.length" type="button" class="link-btn" @click="uiBatchTagClear">清空选择</button>
-        </div>
-        <div class="ui-chip-tray" :class="{'is-empty': !batchTagSel.length}" ref="batchTagTray">
-          <button type="button" class="ui-chip-pill" v-for="(name, idx) in batchTagSel" :key="name" :data-chip-key="name" :aria-label="'移除标签 ' + name" @click="uiBatchTagRemove(name, idx)">
-            <span class="ui-chip-pill-lbl">{{name}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
-          </button>
-          <span v-if="!batchTagSel.length">点上方标签添加</span>
-        </div>
-        <label class="tag-add block mt3" title="输入后回车添加">
-          <span class="tag-add-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            <input v-model="batchTagNew" placeholder="新建标签，回车添加" @keyup.enter="addBatchTag" aria-label="新建标签，输入后回车添加"/>
-          </span>
-        </label>
-        <p class="note" v-if="batchTagNew.trim()" style="margin-top:6px">回车后会把「{{batchTagNew.trim()}}」加入标签并选中</p>
+      <div class="modal-body batch-tag-body">
+        <section class="batch-tag-sec" aria-label="可选标签">
+          <div class="note">勾选要添加的标签；输入新名称回车即创建。</div>
+          <div class="tag-pick" ref="batchTagPick">
+            <button type="button" v-for="t in tags" :key="t.id" :data-tag-key="t.name" class="chip chip-filter ui-chip-sel" :class="{on: batchTagSel.includes(t.name)}" :aria-pressed="batchTagSel.includes(t.name)" @click="uiToggleBatchTag(t.name)"><span class="ui-chip-mark" aria-hidden="true"></span><span class="ui-chip-lbl">{{t.name}}</span></button>
+            <span class="note" v-if="!tags.length">还没有标签，可在下方新建。</span>
+          </div>
+        </section>
+        <section class="batch-tag-sec" aria-label="已选标签">
+          <div class="ui-chip-flow-bar">
+            <span>本次已选 {{batchTagSel.length}} 项</span>
+            <button v-if="batchTagSel.length" type="button" class="link-btn" @click="uiBatchTagClear">清空选择</button>
+          </div>
+          <div class="ui-chip-tray" :class="{'is-empty': !batchTagSel.length}" ref="batchTagTray">
+            <button type="button" class="ui-chip-pill" v-for="(name, idx) in batchTagSel" :key="name" :data-chip-key="name" :aria-label="'移除标签 ' + name" @click="uiBatchTagRemove(name, idx)">
+              <span class="ui-chip-pill-lbl">{{name}}</span><span class="ui-chip-pill-x" aria-hidden="true">×</span>
+            </button>
+            <span v-if="!batchTagSel.length">点上方标签添加</span>
+          </div>
+        </section>
+        <section class="batch-tag-sec" aria-label="新建标签">
+          <label class="tag-add block" title="输入后回车添加">
+            <span class="tag-add-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <input v-model="batchTagNew" placeholder="新建标签，回车添加" @keyup.enter="addBatchTag" aria-label="新建标签，输入后回车添加"/>
+            </span>
+          </label>
+          <p class="note" v-if="batchTagNew.trim()">回车后会把「{{batchTagNew.trim()}}」加入标签并选中</p>
+        </section>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px">
+      <div class="modal-foot">
         <button class="btn btn-ghost" @click="batchTagOpen=false">取消</button>
         <button class="btn btn-primary" @click="applyBatchTag">应用</button>
       </div>

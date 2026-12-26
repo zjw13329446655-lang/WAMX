@@ -63,12 +63,10 @@ def switch(page, label, flip=True):
 
 def check_slider(page, label, reduced):
     slider = page.get_by_role("slider", name=label)
-    grid = label == "调整缩略图大小"
     rail = slider.locator("..")
     bubble = rail.locator(".ui-tilt-bubble")
-    reading = page.locator(".ui-grid-val") if grid else rail.locator("..").locator("output")
-    for key, value, text in [("Home", "108", "108 px"), ("ArrowRight", "112", "112 px"),
-                             ("End", "244", "244 px")] if grid else [
+    reading = rail.locator("..").locator("output")
+    for key, value, text in [
             ("Home", "0", "无"), ("ArrowRight", "0.1", "0.1s"), ("End", "5", "5.0s")]:
         slider.press(key)
         expect(slider).to_have_value(value)
@@ -87,6 +85,73 @@ def check_slider(page, label, reduced):
     expect(rail).not_to_have_class(re.compile(r"is-drag"))
     assert bubble.evaluate("el => parseFloat(el.style.getPropertyValue('--ui-tilt'))") == 0
     slider.press("End")
+
+
+def check_grid_stepper(page):
+    footer = page.locator(".lib-footer")
+    stepper = footer.locator(".ui-grid-stepper")
+    field = stepper.locator("input")
+    minus, plus = stepper.locator("button").first, stepper.locator("button").last
+    expect(footer.locator('input[type="range"]')).to_have_count(0)
+    expect(field).to_have_value("156")
+    plus.click()
+    expect(field).to_have_value("160")
+    plus.press("Control+f")
+    expect(page.locator("[data-page=lib] .ui-rubber-search input")).to_be_focused()
+    expect(page.locator("html")).to_have_attribute("data-input-mode", "kbd")
+    minus.click()
+    expect(field).to_have_value("156")
+    field.click()
+    field.fill("168")
+    field.press("Enter")
+    expect(field).to_have_value("168")
+    shot(page, "缩略图计数器")
+    field.press("ArrowUp")
+    expect(field).to_have_value("172")
+    field.press("ArrowDown")
+    expect(field).to_have_value("168")
+    field.fill("232")
+    field.press("Escape")
+    expect(field).to_have_value("168")
+    for cancel in (True, False):
+        rect = field.bounding_box()
+        x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        try:
+            page.mouse.move(x + 38, y, steps=8)
+            expect(field).not_to_have_value("168")
+            if cancel:
+                page.keyboard.press("Escape")
+        finally:
+            page.mouse.up()
+        size = int(field.input_value())
+        assert size % 4 == 0 and (size == 168 if cancel else 168 < size <= 244), size
+        page.wait_for_function("n=>JSON.parse(localStorage.getItem('wamx-library-view')).size===n", arg=size)
+    for value, end, limit in (("60", minus, "108"), ("999", plus, "244")):
+        field.fill(value)
+        field.press("Tab")
+        expect(field).to_have_value(limit)
+        expect(end).to_be_disabled()
+        if limit == "108":
+            rect = field.bounding_box()
+            y = rect["y"] + rect["height"] / 2
+            page.mouse.move(rect["x"] + rect["width"] / 2, y)
+            page.mouse.down()
+            try:
+                page.mouse.move(page.viewport_size["width"] - 3, y, steps=12)
+                expect(field).to_have_value("244")
+                page.keyboard.press("Escape")
+            finally:
+                page.mouse.up()
+            expect(field).to_have_value("108")
+    for ratio in ("16/9", "1/1", "9/16"):
+        footer.get_by_label("缩略图比例").select_option(ratio)
+        expect(field).to_have_value("244")
+    page.reload()
+    page.locator("#splash").wait_for(state="hidden")
+    expect(field).to_have_value("244")
+    print("PASS 06 网格计数器步进、键入、横拖、撤销、边界、比例独立及重载")
 
 
 def search(page, scope, tag, rows, adjacent, api, name):
@@ -175,6 +240,83 @@ def search(page, scope, tag, rows, adjacent, api, name):
     print("PASS 02/03", name, "聚焦、组合态 Esc、标签单撤、503 重试、乱序、清空")
 
 
+def check_settings_entries(page):
+    rail = page.locator(".rail")
+    settings = page.get_by_role("button", name="设置", exact=True)
+    pop = page.locator("#settingsPop")
+    expect(pop).to_be_hidden()
+    expect(settings).to_have_count(1)
+    rail.get_by_role("button", name="更多", exact=True).click()
+    menu = page.locator("#sideMore")
+    expect(menu).to_be_visible()
+    expect(menu.get_by_text("设置", exact=True)).to_have_count(0)
+    expect(menu.get_by_role("menuitem", name="设置", exact=True)).to_have_count(0)
+    menu.get_by_text("停靠到底部", exact=True).click()
+    dock = page.locator(".dock[role=navigation]")
+    expect(rail).to_be_hidden()
+    expect(settings).to_have_count(1)
+    dock.get_by_role("button", name="设置", exact=True).click()
+    expect(pop).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(pop).to_be_hidden()
+    expect(settings).to_be_focused()
+    dock.get_by_role("button", name="停靠到左侧", exact=True).click()
+    expect(dock).to_be_hidden()
+    expect(rail.get_by_role("button", name="设置", exact=True)).to_be_visible()
+    print("PASS 设置入口唯一，更多菜单无重复项，底部停靠可打开设置并返回左侧")
+
+
+def check_batch_tag_geometry(dialog):
+    # 一帧内测量同一坐标系。先查真实长标签，再临时复制标签压测正文滚动，不改变 Vue 数据及素材库。
+    geometry = dialog.locator(".modal-box").evaluate("""async box => {
+        await document.fonts.ready;
+        await Promise.allSettled(box.getAnimations().map(a => a.finished));
+        const find = s => box.querySelector(s);
+        const rect = e => e.getBoundingClientRect();
+        const bounds = rect(box), title = rect(find('#batch-tag-title'));
+        const [cancel, apply] = [...box.querySelectorAll('.modal-foot button')].map(rect);
+        const pick = find('.tag-pick'), tray = find('.ui-chip-tray');
+        const groups = [pick, find('.ui-chip-flow-bar'), tray, find('.tag-add-box')].map(rect);
+        const result = {
+            width: bounds.width,
+            left: [title, ...groups].map(r => r.left - bounds.left),
+            right: [apply, ...groups].map(r => bounds.right - r.right),
+            buttonGap: apply.left - cancel.right,
+            buttonOffset: Math.abs(apply.top + apply.height/2 - cancel.top - cancel.height/2),
+            fits: [...box.querySelectorAll('.ui-chip-sel,.ui-chip-pill')].every(e => {
+                const r = rect(e), parent = rect(e.parentElement);
+                return r.left >= parent.left - 1 && r.right <= parent.right + 1;
+            })
+        };
+        const body = [...box.children].find(e => e.contains(pick));
+        const clones = Array.from({length: 96}, () => tray.firstElementChild.cloneNode(true));
+        const top = body.scrollTop;
+        try {
+            tray.append(...clones);
+            const head = find('.modal-head'), foot = find('.modal-foot');
+            const fixed = [rect(head).top, rect(foot).bottom];
+            body.scrollTop = body.scrollHeight;
+            result.scrolled = body.scrollTop > 0 && ['auto','scroll'].includes(getComputedStyle(body).overflowY);
+            result.pinned = Math.abs(rect(head).top - fixed[0]) < 1 && Math.abs(rect(foot).bottom - fixed[1]) < 1
+                && rect(head).top >= 0 && rect(foot).bottom <= innerHeight + 1
+                && rect(body).top >= rect(head).bottom - 1 && rect(body).bottom <= rect(foot).top + 1
+                && rect(find('.modal-foot .btn-primary')).bottom <= rect(box).bottom;
+            result.noOverflow = body.scrollWidth <= body.clientWidth + 1;
+        } finally {
+            clones.forEach(e => e.remove());
+            body.scrollTop = top;
+        }
+        return result;
+    }""")
+    assert 480 <= geometry["width"] <= 550, geometry
+    for side in ("left", "right"):
+        margins = geometry[side]
+        assert all(abs(m - 25) <= 2 for m in margins), geometry  # 24px 内边距与 1px 外框
+    assert geometry["buttonGap"] >= 8 and geometry["buttonOffset"] <= 1, geometry
+    assert all(geometry[key] for key in ("fits", "scrolled", "pinned", "noOverflow")), geometry
+    print("PASS 批量标签标题、正文、页脚对齐，长内容仅正文滚动，操作按钮完整可见")
+
+
 def library(page, base, reduced):
     lib = page.locator("[data-page=lib]")
     rows = lib.locator(".media-collection .card")
@@ -188,22 +330,26 @@ def library(page, base, reduced):
     switch(page, "减少透明")
     switch(page, "减少动效")
     page.keyboard.press("Escape")
+    check_settings_entries(page)
     page.keyboard.press("Control+f")
     expect(lib.locator(".ui-rubber-search input")).to_be_focused()
     search(page, lib, page.locator("#sidePanel .side-item", has_text="夜景"),
            rows, lib.locator(".lib-switch"), "media", "素材库")
-    check_slider(page, "调整缩略图大小", reduced)
-    page.reload()
-    page.locator("#splash").wait_for(state="hidden")
-    expect(lib.get_by_role("slider", name="调整缩略图大小")).to_have_value("244")
-    print("PASS 06 缩略图范围、步进、回正、重载")
+    check_grid_stepper(page)
     tag_url = base + "/api/tags"
     tags = page.request.get(tag_url).json()["data"]
     lib.get_by_role("button", name="多选", exact=True).click()
-    rows.first.click()
+    lib.get_by_role("button", name="全选", exact=True).click()
+    settings = page.locator(".rail [aria-label=设置]")
+    settings.click()
+    expect(page.locator("#settingsPop")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(settings).to_be_focused()
+    expect(lib.get_by_role("button", name="取消全选", exact=True)).to_be_visible()
     lib.get_by_role("button", name="所选素材操作").click()
     page.locator(".lib-popup").get_by_role("button", name="添加标签", exact=True).click()
     dialog = page.locator('[aria-labelledby="batch-tag-title"]')
+    expect(dialog.locator("#batch-tag-title")).to_contain_text("2 个素材")
     buttons = dialog.locator(".ui-chip-sel")
     tray = dialog.locator(".ui-chip-pill")
     expect(buttons).to_have_count(len(LABELS))
@@ -228,6 +374,11 @@ def library(page, base, reduced):
         buttons.filter(has_text=label).click()
     expect(tray).to_have_count(len(chosen))
     assert tray.evaluate_all("pills => pills[0].offsetTop < pills[pills.length - 1].offsetTop")
+    check_batch_tag_geometry(dialog)
+    dialog.evaluate("""async el => {
+        await Promise.allSettled(el.getAnimations({subtree:true}).filter(a =>
+            a.effect.getTiming().iterations !== Infinity).map(a=>a.finished));
+    }""")
     shot(page, "标签换行")
     tray.nth(2).press("Enter")
     chosen.pop(2)

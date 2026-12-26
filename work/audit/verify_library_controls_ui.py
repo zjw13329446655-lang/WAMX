@@ -80,6 +80,23 @@ def loading_and_views(p, base):
     p.unroute(base + "/api/thumb/124")
     ready = geometry(cards)
     assert rects == ready, ("慢图加载前后", rects, ready)
+    for control in (".lib-origin select", ".lib-sort select", ".lib-footer select"):
+        # 指针悬停后背景不应平铺下箭头。键盘获得焦点也不能恢复系统黑白圈。
+        field = p.locator(control)
+        field.hover()
+        expect(field).to_have_css("background-image", "none")
+        expect(field).to_have_css("text-decoration-line", "none")
+        field.focus()
+        expect(field).to_have_css("background-image", "none")
+        expect(field).to_have_css("outline-style", "none")
+        if control.startswith(".lib-origin"):
+            shot(p, "来源悬停")
+        field.press("Tab")
+        p.keyboard.press("Shift+Tab")
+        expect(field).to_be_focused()
+        expect(field).not_to_have_css("box-shadow", "none")
+        expect(field).to_have_css("background-image", "none")
+        field.blur()
     p.locator('.lib-switch [aria-label="列表视图"]').click()
     skeleton(p, lambda: (query.fill("海边"), query.press("Enter")), "list")
     expect(second).to_have_class(re.compile("ui-thumb-ready"))
@@ -95,6 +112,7 @@ def loading_and_views(p, base):
     p.locator("[data-page=lib]").get_by_role("button", name="多选", exact=True).click()
     for index in (0, 2, 1):
         cards.nth(index).click()
+        expect(cards.nth(index)).to_have_css("outline-style", "none")
     for label in ("网格视图", "列表视图", "网格视图", "快速查看"):
         p.locator(f'.lib-switch [aria-label="{label}"]').click()
         if label == "快速查看":
@@ -116,6 +134,17 @@ def split_button(p):
         popup.locator("button", has_text="导入片段").click()
     chooser.value.set_files([])
     expect(main).to_contain_text("导入片段")
+    for half in (main, arrow):
+        half.hover()
+        expect(half).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        p.mouse.down()
+        try:
+            expect(half).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            if half is main:
+                shot(p, "导入片段按下")
+        finally:
+            p.mouse.move(0, 0)
+            p.mouse.up()
     arrow.press("Space")
     expect(popup.locator("button", has_text="重扫")).to_be_visible()
     expect(popup.locator("button", has_text="重新关联")).to_be_visible()

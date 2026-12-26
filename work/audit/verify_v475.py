@@ -1,19 +1,8 @@
-"""v4.75 · 搜索框聚焦态（D 冷光外扩）· 验收脚本。
+"""WAMX 0.9.13 · 搜索框聚焦态回归（沿用 v4.75 验收入口）。
 
-背景：产品拍板 D 方案——搜索框聚焦不再用 outline 画「大黑框」，改「描边变 --text-2 +
-3px --accent-bg 外扩」；页头焦点环落在玻璃胶囊 `.search-wrap:focus-within` 上（保留浮片阴影
-与内高光），弹窗内搜索框（选材 / 选音乐）落在 input 上，两处焦点语言一致。
-见样张 `work/mockups/2026-12-11-搜索框聚焦/` 与报告 `work/audit/v4.75-search-focus-report.md`。
-
-覆盖：
-1) 页头搜索框（素材库 / 音乐库）：聚焦前边框 = 玻璃线（--glass-chip-line）；聚焦后
-   outline none、边框 = --text-2、box-shadow 含 `0 0 0 3px` 外扩 + 浮片阴影 + 内高光；input 无 outline；
-2) 失焦后边框恢复玻璃线；
-3) 键盘 Tab 聚焦同样出现该聚焦态（焦点可见性）；
-4) 弹窗内搜索框（选材弹窗）：聚焦后 input 无 outline、边框 = --text-2、box-shadow 含 3px 外扩；
-5) 搜索框图标/文字不重叠（v4.73 回归）；
-6) 1366×768 / 1024×700 × 浅/深 × 四页：无横向滚动、console 0 报错；
-7) `?window=1` 下页头搜索框聚焦态同样生效（终态模拟）。
+检查素材库、音乐库、选材和选曲四处搜索的鼠标、键盘和弹窗自动聚焦。
+聚焦须可辨识，输入框与外胶囊不能叠加焦点圈，也不能出现黑白硬边。
+覆盖 1366×768 / 1024×700、浅深主题、四页溢出及 ?window=1 窗口模拟。
 
 用法：.venv/bin/python work/audit/verify_v475.py
 测试库建在 work/.cache/v475/，不碰真实 library；截图写到 work/ui-shots/v4.75/。
@@ -21,7 +10,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -30,7 +18,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "work" / ".cache" / "v475"
@@ -119,22 +107,6 @@ def new_ctx(browser, width: int, height: int, theme: str):
     return ctx
 
 
-def parse_color(c: str) -> tuple[float, float, float, float]:
-    c = c.strip()
-    if c.startswith("#"):
-        h = c[1:]
-        if len(h) == 3:
-            h = "".join(ch * 2 for ch in h)
-        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 1.0
-    m = re.match(r"rgba?\(([^)]+)\)", c)
-    if not m:
-        return 0.0, 0.0, 0.0, 0.0
-    parts = [p.strip() for p in m.group(1).replace("/", ",").split(",")]
-    r, g, b = (float(parts[0]), float(parts[1]), float(parts[2]))
-    a = float(parts[3]) if len(parts) > 3 else 1.0
-    return r, g, b, a
-
-
 def wait_splash(pg) -> None:
     for _ in range(50):
         if pg.evaluate("() => { const s = document.querySelector('#splash');"
@@ -150,16 +122,65 @@ def no_hscroll(pg) -> dict:
     }""")
 
 
-def head_search_style(pg, key: str) -> dict:
-    return pg.evaluate("""(key) => {
-      const wrap = document.querySelector('.page[data-page="' + key + '"] .content-head > .search-wrap');
-      if (!wrap) return null;
-      const inp = wrap.querySelector('input');
-      const ws = getComputedStyle(wrap), is_ = getComputedStyle(inp);
-      return { border: ws.borderTopColor, outline: ws.outlineStyle, shadow: ws.boxShadow,
-               inputOutline: is_.outlineStyle + ' ' + is_.outlineWidth,
-               active: document.activeElement === inp };
-    }""", key)
+def search_state(field) -> dict:
+    """等搜索框自身的过渡结束再取样，不依赖固定动画时长。"""
+    return field.evaluate(r"""async input => {
+      const wrap = input.closest('.search-wrap');
+      await new Promise(requestAnimationFrame);
+      const animations = wrap.getAnimations({subtree:true});
+      await Promise.allSettled(animations.filter(a => a.effect.getTiming().iterations !== Infinity)
+                                         .map(a => a.finished));
+      const ws = getComputedStyle(wrap), inputStyle = getComputedStyle(input);
+      // 将透明色和 color-mix 合成到当前主题的底色上，防止把浅色玻璃边误判为白框。
+      const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+      const rgb = (...layers) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const c of layers) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); }
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+      };
+      const base = [ws.getPropertyValue('--bg-1').trim(), ws.backgroundColor];
+      const surface = (style, layers) => {
+        const bg = rgb(...layers);
+        const hardEdge = color => {
+          const edge = rgb(...layers, color);
+          // 仅拦截与表面反差大的近黑白描边。品牌色提示及柔和分隔线可以保留。
+          return Math.max(...edge) - Math.min(...edge) < 32 &&
+                 edge.every((value, i) => Math.abs(value - bg[i]) > 90);
+        };
+        const edges = ['Top', 'Right', 'Bottom', 'Left'].filter(side =>
+          parseFloat(style['border' + side + 'Width']) > 0 &&
+          hardEdge(style['border' + side + 'Color']));
+        if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 &&
+            hardEdge(style.outlineColor)) edges.push('outline');
+        // 零偏移、零模糊、正扩散的 shadow 才是环。忽略浮片投影和内高光。
+        const rings = Array.from(style.boxShadow.matchAll(
+          /([a-z]+\([^()]*\))\s+0px 0px 0px ([\d.]+)px/g
+        )).filter(m => parseFloat(m[2]) > 0);
+        if (rings.some(m => hardEdge(m[1]))) edges.push('box-shadow');
+        return {edges, ring: rings.length > 0,
+                paint: {bg, color:style.color, border:style.borderTop,
+                        outline:style.outline, shadow:style.boxShadow}};
+      };
+      const inside = [...base, inputStyle.backgroundColor];
+      const inner = surface(inputStyle, inside);
+      return {active: document.activeElement === input,
+              caret: rgb(...inside, inputStyle.caretColor).some((v, i) => v !== inner.paint.bg[i]),
+              outer: surface(ws, base), inner,
+              icon: getComputedStyle(wrap.querySelector('svg')).color,
+              widths: [wrap.offsetWidth, input.offsetWidth]};
+    }""")
+
+
+def check_focused(tag: str, state: dict, idle: dict) -> None:
+    outer, inner = state["outer"], state["inner"]
+    check(f"{tag} 输入框持有焦点且光标可见", state["active"] and state["caret"])
+    check(f"{tag} 内外无黑白硬边", not outer["edges"] and not inner["edges"],
+          [outer["edges"], inner["edges"]])
+    check(f"{tag} 输入框与胶囊不叠加焦点圈", not (outer["ring"] and inner["ring"]),
+          [outer["paint"]["shadow"], inner["paint"]["shadow"]])
+    check(f"{tag} 聚焦有视觉反馈",
+          any(state[k]["paint"] != idle[k]["paint"] for k in ("outer", "inner"))
+          or state["icon"] != idle["icon"] or state["widths"] != idle["widths"])
 
 
 def check_search(pg, tag: str, key: str) -> None:
@@ -174,101 +195,46 @@ def check_search(pg, tag: str, key: str) -> None:
     check(f"{tag} {label}搜索框：放大镜与文字不重叠", d and d["inputLeft"] > d["svgRight"] + 2, str(d))
 
 
-def check_focus_states(pg, tag: str, theme: str) -> None:
-    # 聚焦前：边框为玻璃线
-    before = head_search_style(pg, "lib")
-    ring_line = (255, 255, 255) if theme == "light" else (255, 255, 255)
-    check(f"{tag} 页头搜索框：聚焦前边框为玻璃线（白 55%/18%）",
-          before is not None and parse_color(before["border"])[:3] == ring_line
-          and abs(parse_color(before["border"])[3] - (0.55 if theme == "light" else 0.18)) < 0.02,
-          before and before["border"])
+def check_focus_states(pg, field, tag: str, shot: str, *, autofocus: bool = False) -> None:
+    # 避开悬停效果，确保测到的差异来自聚焦。
+    pg.mouse.move(0, 0)
+    if autofocus:
+        expect(field).to_be_focused()
+        auto = search_state(field)
+    field.blur()
+    idle = search_state(field)
+    if autofocus:
+        check_focused(f"{tag} 自动聚焦", auto, idle)
+    field.click()
+    pg.mouse.move(0, 0)
+    check_focused(f"{tag} 点击", search_state(field), idle)
+    pg.screenshot(path=str(SHOTS / shot))
 
-    # 鼠标聚焦
-    inp = pg.locator(".page[data-page='lib'] .content-head .search-wrap input")
-    inp.click()
-    pg.wait_for_timeout(300)
-    after = head_search_style(pg, "lib")
-    check(f"{tag} 页头搜索框：聚焦后 outline = none", after is not None and after["outline"] == "none",
-          after and after["outline"])
-    check(f"{tag} 页头搜索框：聚焦后边框 = --text-2",
-          after is not None and parse_color(after["border"])[:3] == (93, 97, 105) if theme == "light"
-          else after is not None and parse_color(after["border"])[:3] == (177, 181, 188),
-          after and after["border"])
-    check(f"{tag} 页头搜索框：聚焦后 3px 淡墨外扩 + 保留浮片阴影/内高光",
-          after is not None and "0px 0px 0px 3px" in after["shadow"] and "inset" in after["shadow"],
-          after and after["shadow"])
-    check(f"{tag} 页头搜索框：聚焦后 input 无 outline",
-          after is not None and after["inputOutline"].startswith("none"), after and after["inputOutline"])
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    pg.screenshot(path=str(SHOTS / f"head-focus-{tag}.png"))
-
-    # 失焦恢复
-    pg.locator(".page[data-page='lib'] .content-body").click(position={"x": 20, "y": 20})
-    pg.wait_for_timeout(300)
-    blur = head_search_style(pg, "lib")
-    check(f"{tag} 页头搜索框：失焦后边框恢复玻璃线",
-          blur is not None and parse_color(blur["border"])[:3] == (255, 255, 255)
-          and abs(parse_color(blur["border"])[3] - (0.55 if theme == "light" else 0.18)) < 0.02,
-          blur and blur["border"])
-
-    # 键盘 Tab 也触发（焦点可见性）：聚焦搜索框 → Tab 离开 → Shift+Tab 键盘回到搜索框
-    inp.focus()
-    pg.wait_for_timeout(200)
     pg.keyboard.press("Tab")
-    pg.wait_for_timeout(200)
+    blur = search_state(field)
+    check(f"{tag} Tab 移走焦点并恢复原样",
+          not blur["active"] and all(blur[k]["paint"] == idle[k]["paint"] for k in ("outer", "inner")))
     pg.keyboard.press("Shift+Tab")
-    pg.wait_for_timeout(300)
-    tab_after = head_search_style(pg, "lib")
-    check(f"{tag} 键盘 Tab 往返后聚焦搜索框同样出现聚焦态",
-          tab_after is not None and tab_after["active"] and "0px 0px 0px 3px" in tab_after["shadow"],
-          tab_after and tab_after["shadow"])
-    pg.evaluate("document.activeElement && document.activeElement.blur()")
-    pg.wait_for_timeout(200)
+    check_focused(f"{tag} Shift+Tab 返回", search_state(field), idle)
+    field.blur()
 
 
-def check_modal_search(pg, tag: str, theme: str) -> None:
+def check_modal_search(pg, tag: str) -> None:
     pg.locator(".rail [aria-label='框架库']").click()
-    pg.wait_for_timeout(700)
-    add = pg.locator(".page[data-page='fw'] .content-head button", has_text="添加候选")
-    if add.count() == 0:
-        check(f"{tag} 弹窗搜索框：找不到「添加候选」入口", False)
-        return
-    add.first.click()
-    pg.wait_for_timeout(800)
-    wrap = pg.locator(".modal .picker-filters .search-wrap")
-    if wrap.count() == 0:
-        check(f"{tag} 弹窗搜索框：选材弹窗未打开", False)
-        return
-    inp = wrap.first.locator("input")
-    # 选材弹窗 data-autofocus：打开即聚焦 → 应直接呈现 D 方案
-    auto = inp.evaluate("""el => { const s = getComputedStyle(el);
-      return { border: s.borderTopColor, outline: s.outlineStyle, shadow: s.boxShadow,
-               active: document.activeElement === el }; }""")
-    check(f"{tag} 弹窗搜索框：打开即自动聚焦并呈现 D 聚焦态",
-          auto["active"] and auto["outline"] == "none" and "0px 0px 0px 3px" in auto["shadow"],
-          str(auto))
-    # 失焦后：边框回到透明（.input 基础态）
-    inp.evaluate("el => el.blur()")
-    pg.wait_for_timeout(250)
-    blur = inp.evaluate("""el => { const s = getComputedStyle(el);
-      return { border: s.borderTopColor, outline: s.outlineStyle, shadow: s.boxShadow }; }""")
-    check(f"{tag} 弹窗搜索框：失焦后边框回归透明",
-          parse_color(blur["border"])[3] < 0.05, blur["border"])
-    inp.click()
-    pg.wait_for_timeout(300)
-    after = inp.evaluate("""el => { const s = getComputedStyle(el);
-      return { border: s.borderTopColor, outline: s.outlineStyle, shadow: s.boxShadow }; }""")
-    check(f"{tag} 弹窗搜索框：聚焦后 outline = none", after["outline"] == "none", after["outline"])
-    check(f"{tag} 弹窗搜索框：聚焦后边框 = --text-2",
-          (theme == "light" and parse_color(after["border"])[:3] == (93, 97, 105)) or
-          (theme == "dark" and parse_color(after["border"])[:3] == (177, 181, 188)),
-          after["border"])
-    check(f"{tag} 弹窗搜索框：聚焦后 3px 淡墨外扩",
-          "0px 0px 0px 3px" in after["shadow"], after["shadow"])
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    pg.screenshot(path=str(SHOTS / f"modal-focus-{tag}.png"))
+    pg.locator(".page[data-page='fw'] .content-head button", has_text="添加候选").first.click()
+    picker = pg.locator(".modal .picker-filters .search-wrap input")
+    check_focus_states(pg, picker, f"{tag} 选材", f"modal-focus-{tag}.png", autofocus=True)
     pg.keyboard.press("Escape")
-    pg.wait_for_timeout(400)
+    picker.wait_for(state="hidden")
+
+    pg.locator(".rail [aria-label='任务后台']").click()
+    pg.locator(".task-next").click()
+    pg.locator(".pd-nav [data-sec='audio']").click()
+    pg.get_by_role("button", name="选择音乐…").click()
+    music = pg.locator(".modal .music-pick-tools .search-wrap input")
+    check_focus_states(pg, music, f"{tag} 选曲", f"music-modal-focus-{tag}.png", autofocus=True)
+    pg.keyboard.press("Escape")
+    music.wait_for(state="hidden")
 
 
 def run_page_theme(browser, width: int, height: int, theme: str) -> None:
@@ -286,14 +252,15 @@ def run_page_theme(browser, width: int, height: int, theme: str) -> None:
             pg.wait_for_timeout(700)
         hs = no_hscroll(pg)
         check(f"{tag} {label}：无横向滚动", hs["doc"] <= 0 and hs["body"] <= 0, str(hs))
-        if key in ("lib", "music"):
-            check_search(pg, tag, key)
-        SHOTS.mkdir(parents=True, exist_ok=True)
         pg.screenshot(path=str(SHOTS / f"{key}-{tag}.png"))
 
-    pg.locator(".rail [aria-label='素材库']").click(); pg.wait_for_timeout(600)
-    check_focus_states(pg, tag, theme)
-    check_modal_search(pg, tag, theme)
+        if key in ("lib", "music"):
+            check_search(pg, tag, key)
+            field = pg.locator(f".page[data-page='{key}'] .content-head .search-wrap input")
+            shot = "head" if key == "lib" else "music-head"
+            check_focus_states(pg, field, f"{tag} {label}", f"{shot}-focus-{tag}.png")
+
+    check_modal_search(pg, tag)
     ctx.close()
 
 
@@ -305,14 +272,8 @@ def run_win_preview(browser) -> None:
         pg.goto(BASE + "/?window=1", wait_until="networkidle")
         pg.wait_for_timeout(1200)
         wait_splash(pg)
-        pg.locator(".page[data-page='lib'] .content-head .search-wrap input").click()
-        pg.wait_for_timeout(300)
-        st = head_search_style(pg, "lib")
-        check(f"win-preview {theme}：页头搜索框聚焦态生效（3px 外扩 + 无 outline）",
-              st is not None and st["outline"] == "none" and "0px 0px 0px 3px" in st["shadow"],
-              st and st["shadow"])
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        pg.screenshot(path=str(SHOTS / f"win-preview-focus-1366-{theme}.png"))
+        field = pg.locator(".page[data-page='lib'] .content-head .search-wrap input")
+        check_focus_states(pg, field, f"win-preview {theme}", f"win-preview-focus-1366-{theme}.png")
         ctx.close()
 
 
