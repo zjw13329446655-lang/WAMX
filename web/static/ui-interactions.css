@@ -1011,3 +1011,185 @@ html[data-motion="reduce"] .ui-ingest-overlay-card {
     transition: none !important;
   }
 }
+
+/* ============================================================
+   G3 · 框架与排序 (12-13)
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   G3 · 12 (08·06) 磁吸排序 (spring-order / snap-stack)
+   覆盖四处列表：素材文件夹、素材标签、音乐标签、框架槽位
+   统一提起、邻行弹簧让位、极光绿磁吸落点线与吸附反馈
+   ------------------------------------------------------------ */
+.side-item.ui-snap-row {
+  position: relative;
+  transition:
+    transform 190ms cubic-bezier(.22, 1.25, .36, 1),
+    opacity 150ms ease,
+    background var(--t-fast),
+    box-shadow 160ms ease;
+}
+.side-item.ui-snap-row.ui-snap-dragging {
+  opacity: .42;
+  transform: scale(.985);
+  background: var(--selection-fill);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selection-edge) 55%, transparent);
+  cursor: grabbing;
+}
+/* 邻行平滑让位（视觉间隙预留） */
+.side-item.ui-snap-row.ui-snap-shift-down {
+  transform: translateY(3px);
+}
+.side-item.ui-snap-row.ui-snap-shift-up {
+  transform: translateY(-3px);
+}
+/* 覆盖旧落点线，升级为极光绿磁吸落点线 + 端点磁吸珠 */
+.side-item.ui-snap-row.ui-snap-before::after,
+.side-item.ui-snap-row.ui-snap-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2.5px;
+  border-radius: var(--r-pill);
+  background: var(--selection-edge);
+  box-shadow: 0 0 0 2px var(--selection-fill);
+  pointer-events: none;
+  z-index: 6;
+}
+.side-item.ui-snap-row.ui-snap-before::before,
+.side-item.ui-snap-row.ui-snap-after::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--selection-edge);
+  pointer-events: none;
+  z-index: 7;
+}
+.side-item.ui-snap-row.ui-snap-before::after { top: -2px; }
+.side-item.ui-snap-row.ui-snap-before::before { top: -4.25px; }
+.side-item.ui-snap-row.ui-snap-after::after { bottom: -2px; }
+.side-item.ui-snap-row.ui-snap-after::before { bottom: -4.25px; }
+
+/* 槽位项去掉旧黑色 inset box-shadow，与其余三处完全统一 */
+.side-item.slot-side.ui-snap-row.drag-over {
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------
+   G3 · 13 (02·13) 下划线标签 (underline-tabs)
+   框架候选分组（未分配 / a 组 / b 组 / c 组）共用单条滑动活动下划线
+   ------------------------------------------------------------ */
+.cand-tabs .seg.ui-underline-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: auto;
+  padding: 0 2px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line-1);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+.cand-tabs .seg.ui-underline-tabs::-webkit-scrollbar {
+  display: none;
+}
+.cand-tabs .seg.ui-underline-tabs .seg-pill {
+  display: none !important;
+}
+.cand-tabs .seg.ui-underline-tabs button[role="tab"] {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-1) var(--r-1) 0 0;
+  background: transparent;
+  color: var(--text-2);
+  opacity: .78;
+  font-size: var(--fs-13);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms ease, background 160ms ease, opacity 160ms ease;
+}
+.cand-tabs .seg.ui-underline-tabs button[role="tab"]:hover {
+  color: var(--text-1);
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent-bg) 65%, transparent);
+}
+.cand-tabs .seg.ui-underline-tabs button[role="tab"].on,
+.cand-tabs .seg.ui-underline-tabs button[role="tab"][aria-selected="true"] {
+  background: transparent;
+  color: var(--text-1);
+  opacity: 1;
+  box-shadow: none;
+}
+.cand-tabs .seg.ui-underline-tabs button[role="tab"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--r-1);
+}
+.cand-tabs .seg.ui-underline-tabs .ui-ul-lbl {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cand-tabs .seg.ui-underline-tabs .n {
+  margin-left: 0;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent-bg);
+  color: var(--text-2);
+  font: 600 var(--fs-11)/1.35 var(--font-num, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+  transition: background 160ms ease, color 160ms ease;
+}
+.cand-tabs .seg.ui-underline-tabs button[role="tab"].on .n,
+.cand-tabs .seg.ui-underline-tabs button[role="tab"][aria-selected="true"] .n {
+  background: var(--selection-fill);
+  color: var(--selection-edge);
+}
+.cand-tabs .seg.ui-underline-tabs .ui-ul-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: var(--r-pill);
+  background: var(--selection-edge);
+  pointer-events: none;
+  z-index: 2;
+  transform: translateX(0);
+  transition:
+    transform 240ms cubic-bezier(.22, 1.15, .36, 1),
+    width 240ms cubic-bezier(.22, 1.15, .36, 1);
+  will-change: transform, width;
+}
+
+html[data-motion="reduce"] .side-item.ui-snap-row,
+html[data-motion="reduce"] .cand-tabs .seg.ui-underline-tabs .ui-ul-bar {
+  transition: none !important;
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-item.ui-snap-row,
+  .cand-tabs .seg.ui-underline-tabs .ui-ul-bar {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -35,6 +35,12 @@ const uiInteractions = {
         items: [],        /* [{ id, name, file, status: 'pending'|'uploading'|'ok'|'err', reason }] */
         hasDirWarning: false,
       },
+      /* G3 · 08·06 磁吸排序共享拖拽态（素材文件夹 / 素材标签 / 音乐标签 / 框架槽位） */
+      uiSortDrag: null,   /* { listKey, id, fromIdx } */
+      uiSortOver: null,   /* { listKey, id, overIdx, after } */
+      uiSortBusy: false,
+      /* G3 · 02·13 框架候选分组活动下划线几何 */
+      uiFwTabBar: { x: 0, w: 0, ready: false },
     };
   },
 
@@ -195,6 +201,16 @@ const uiInteractions = {
     uiIngestFailedCount() {
       return (this.uiIngest.items || []).filter(x => x.status === "err" && x.file).length;
     },
+
+    /* G3 · 02·13 下划线标签样式 */
+    uiFwTabBarStyle() {
+      const b = this.uiFwTabBar;
+      return {
+        transform: "translateX(" + (b.x || 0) + "px)",
+        width: (b.w || 0) + "px",
+        opacity: b.ready && b.w > 0 ? 1 : 0,
+      };
+    },
   },
 
   watch: {
@@ -207,6 +223,14 @@ const uiInteractions = {
     "taskMusic.fade_out"(v) { this.uiSyncTiltValue("fadeOut", v, 0, 5); },
     gridSize(v) { this.uiSyncTiltValue("gridSize", v, 108, 244); },
     canReceiveFiles(v) { if (!v) this.uiClearIngestHover(); },
+    nav(v) {
+      if (v !== "lib") this.uiClearIngestHover();
+      if (v === "fw") this.uiScheduleFwTabBar();
+    },
+    fwTab() { this.uiScheduleFwTabBar(); },
+    fwSlotId() { this.uiScheduleFwTabBar(); },
+    fwMatrixOpen() { this.uiScheduleFwTabBar(); },
+    fwDetail() { this.uiScheduleFwTabBar(); },
     dialogDepth(n) { if (n > 0) this.uiClearIngestHover(); },
     renamingId() { this.uiRenameErr = ""; this.uiRenameComposing = false; this.uiRenameBusy = false; },
     detailRename() { this.uiDetailRenameErr = ""; this.uiRenameComposing = false; this.uiDetailRenameBusy = false; },
@@ -243,20 +267,31 @@ const uiInteractions = {
     const onGlobalDragReset = () => this.uiClearIngestHover();
     const onGlobalKeyEsc = (ev) => {
       if (ev.key === "Escape" && this.uiIngest.over) this.uiClearIngestHover();
+      if (ev.key === "Escape" && this.uiSortDrag) this.uiSortDragEnd();
+    };
+    const onWinResize = () => {
+      if (this.nav === "fw") this.uiScheduleFwTabBar();
     };
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("dragend", onGlobalDragReset);
     window.addEventListener("drop", onGlobalDragReset);
     window.addEventListener("keydown", onGlobalKeyEsc);
+    window.addEventListener("resize", onWinResize, { passive: true });
     this._uiCleanupFns.push(() => {
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("dragend", onGlobalDragReset);
       window.removeEventListener("drop", onGlobalDragReset);
       window.removeEventListener("keydown", onGlobalKeyEsc);
+      window.removeEventListener("resize", onWinResize);
       clearTimeout(this._uiFormTimer);
+      cancelAnimationFrame(this._uiFwTabRaf);
     });
     this._uiIngestDepth = 0;
-    this.$nextTick(() => this.uiCheckCachedThumbs());
+    this._uiFwTabRaf = 0;
+    this.$nextTick(() => {
+      this.uiCheckCachedThumbs();
+      this.uiScheduleFwTabBar();
+    });
   },
 
   updated() {
@@ -989,6 +1024,215 @@ const uiInteractions = {
         const target = back?.isConnected && back !== document.body ? back : this.$refs.libSearch;
         target?.focus({ preventScroll: true });
       });
+    },
+
+    /* ----------------------------------------------------------
+       G3 · 12 (08·06) 磁吸排序 (spring-order / snap-stack)
+       四处列表共用：folder / media-tag / music-tag / fw-slot
+       原位不写 · 有效落下只写一次 · 失败回滚且不误报成功 · 保留原键鼠入口
+       ---------------------------------------------------------- */
+    uiSortListRef(listKey) {
+      if (listKey === "folder") return this.folders;
+      if (listKey === "media-tag") return this.tags;
+      if (listKey === "music-tag") return this.musicTags;
+      if (listKey === "fw-slot") return (this.fwDetail && this.fwDetail.slots) || [];
+      return [];
+    },
+
+    uiSortRowClass(listKey, id, idx) {
+      const d = this.uiSortDrag;
+      const o = this.uiSortOver;
+      if (!d || d.listKey !== listKey) return {};
+      const dragging = d.id === id;
+      const isOver = o && o.listKey === listKey && o.id === id;
+      let shiftDown = false;
+      let shiftUp = false;
+      if (o && o.listKey === listKey && !dragging) {
+        const targetPos = o.overIdx + (o.after ? 1 : 0);
+        if (d.fromIdx < targetPos && idx > d.fromIdx && idx < targetPos) shiftUp = true;
+        else if (d.fromIdx > targetPos && idx >= targetPos && idx < d.fromIdx) shiftDown = true;
+      }
+      return {
+        "ui-snap-dragging": dragging,
+        "ui-snap-before": isOver && !o.after,
+        "ui-snap-after": isOver && o.after,
+        "ui-snap-shift-down": shiftDown,
+        "ui-snap-shift-up": shiftUp,
+      };
+    },
+
+    uiSortDragStart(ev, listKey, item, idx) {
+      if (this.uiSortBusy) { ev.preventDefault(); return; }
+      window.__WAMX_INTERNAL_DRAG = true;
+      this.uiSortDrag = { listKey, id: item.id, fromIdx: idx };
+      this.uiSortOver = null;
+      if (ev && ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        try { ev.dataTransfer.setData("text/plain", "wamx-sort:" + listKey + ":" + item.id); } catch (e) {}
+      }
+    },
+
+    uiSortDragOver(ev, listKey, item, idx) {
+      const d = this.uiSortDrag;
+      if (!d || d.listKey !== listKey) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+      if (d.id === item.id) { this.uiSortOver = null; return; }
+      const rect = ev.currentTarget && ev.currentTarget.getBoundingClientRect();
+      const after = rect ? (ev.clientY > rect.top + rect.height / 2) : false;
+      if (!this.uiSortOver || this.uiSortOver.id !== item.id || this.uiSortOver.after !== after) {
+        this.uiSortOver = { listKey, id: item.id, overIdx: idx, after };
+      }
+    },
+
+    uiSortDragLeave(ev, listKey, item) {
+      if (ev && ev.relatedTarget && ev.currentTarget && ev.currentTarget.contains(ev.relatedTarget)) return;
+      if (this.uiSortOver && this.uiSortOver.listKey === listKey && this.uiSortOver.id === item.id) {
+        this.uiSortOver = null;
+      }
+    },
+
+    uiSortDragEnd() {
+      window.__WAMX_INTERNAL_DRAG = false;
+      this.uiSortDrag = null;
+      this.uiSortOver = null;
+    },
+
+    uiSnapFlipList(listKey, mutateFn) {
+      const selector = '[data-snap-list="' + listKey + '"]';
+      const before = new Map();
+      if (!this.uiReducedMotion()) {
+        document.querySelectorAll(selector).forEach(el => {
+          before.set(el.getAttribute("data-snap-id"), el.getBoundingClientRect());
+        });
+      }
+      mutateFn();
+      this.$nextTick(() => {
+        if (!this.uiReducedMotion()) {
+          document.querySelectorAll(selector).forEach(el => {
+            const id = el.getAttribute("data-snap-id");
+            const from = before.get(id);
+            const to = el.getBoundingClientRect();
+            if (from && Math.abs(from.top - to.top) > 0.5 && el.animate) {
+              el.animate(
+                [{ transform: "translateY(" + (from.top - to.top) + "px)" }, { transform: "none" }],
+                { duration: 220, easing: "cubic-bezier(.22, 1.18, .36, 1)" }
+              );
+            }
+          });
+        }
+        if (typeof this.updateSideInd === "function") this.updateSideInd(true);
+      });
+    },
+
+    async uiSortDrop(ev, listKey, item) {
+      const d = this.uiSortDrag;
+      const o = this.uiSortOver;
+      this.uiSortDragEnd();
+      if (!d || d.listKey !== listKey || d.id === item.id || this.uiSortBusy) return;
+      const list = this.uiSortListRef(listKey);
+      const from = list.findIndex(x => x.id === d.id);
+      if (from < 0) return;
+      const oldIds = list.map(x => x.id);
+      const next = list.slice();
+      const [moved] = next.splice(from, 1);
+      let to = next.findIndex(x => x.id === item.id);
+      if (to < 0) return;
+      if (o && o.id === item.id && o.after) to += 1;
+      next.splice(to, 0, moved);
+      const newIds = next.map(x => x.id);
+      /* 原位不写：计算后顺序无变化直接返回，零请求 */
+      if (newIds.join(",") === oldIds.join(",")) return;
+      await this.uiCommitSnapOrder(listKey, next, moved, false);
+    },
+
+    async uiSortKeyRow(ev, listKey, item) {
+      if (ev.altKey && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        await this.uiSortKeyMove(listKey, item, ev.key === "ArrowUp" ? -1 : 1);
+        return;
+      }
+      if (listKey === "folder") this.onRowKey(ev, "folder", item);
+      else if (listKey === "media-tag") this.onRowKey(ev, "tag", item);
+      else if (listKey === "music-tag") this.onRowKey(ev, "tag", item, "music");
+    },
+
+    async uiSortKeyMove(listKey, item, delta) {
+      if (this.uiSortBusy) return;
+      const list = this.uiSortListRef(listKey);
+      const i = list.findIndex(x => x.id === item.id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= list.length) return;
+      const next = list.slice();
+      const [moved] = next.splice(i, 1);
+      next.splice(j, 0, moved);
+      await this.uiCommitSnapOrder(listKey, next, moved, true);
+    },
+
+    async uiCommitSnapOrder(listKey, nextList, movedItem, restoreFocus) {
+      const list = this.uiSortListRef(listKey);
+      const snapshot = list.slice();
+      const ids = nextList.map(x => x.id);
+      this.uiSortBusy = true;
+      this.uiSnapFlipList(listKey, () => {
+        list.splice(0, list.length, ...nextList);
+      });
+      try {
+        if (listKey === "folder") {
+          await this.api("/api/folders/reorder", { method: "POST", body: { ids } });
+        } else if (listKey === "media-tag" || listKey === "music-tag") {
+          await this.api("/api/tags/reorder", { method: "POST", body: { ids } });
+        } else if (listKey === "fw-slot" && this.fwDetail) {
+          await this.api("/api/frameworks/" + this.fwDetail.id + "/slots/reorder", { method: "POST", body: { ids } });
+        }
+        const labelMap = { folder: "文件夹", "media-tag": "标签", "music-tag": "音乐标签", "fw-slot": "槽位" };
+        const pageMap = { folder: "lib", "media-tag": "lib", "music-tag": "music", "fw-slot": "fw" };
+        this.bcSetReceipt(labelMap[listKey] + "顺序已更新 · " + movedItem.name, pageMap[listKey], "ok");
+      } catch (e) {
+        /* 失败回滚原顺序，并报错（绝不误报成功） */
+        this.uiSnapFlipList(listKey, () => {
+          list.splice(0, list.length, ...snapshot);
+        });
+        this.showToast(this.errText ? this.errText(e, "排序保存失败，已恢复原顺序") : "排序保存失败，已恢复原顺序", "err");
+      } finally {
+        this.uiSortBusy = false;
+        if (restoreFocus) {
+          this.$nextTick(() => {
+            const el = document.querySelector('[data-snap-list="' + listKey + '"][data-snap-id="' + movedItem.id + '"]');
+            if (el) el.focus({ preventScroll: true });
+          });
+        }
+      }
+    },
+
+    /* ----------------------------------------------------------
+       G3 · 13 (02·13) 下划线标签 (underline-tabs)
+       单条滑动活动下划线，快速点击/方向键只收敛到最后一项
+       ---------------------------------------------------------- */
+    uiScheduleFwTabBar() {
+      cancelAnimationFrame(this._uiFwTabRaf);
+      this.$nextTick(() => {
+        this.uiMeasureFwTabBar();
+        this._uiFwTabRaf = requestAnimationFrame(() => {
+          this.uiMeasureFwTabBar();
+        });
+      });
+    },
+
+    uiMeasureFwTabBar() {
+      const host = this.$refs && this.$refs.fwUnderlineTabs;
+      if (!host || !host.isConnected) return;
+      const active = host.querySelector('button[role="tab"][aria-selected="true"]') || host.querySelector('button[role="tab"].on');
+      if (!active || active.offsetWidth <= 0) {
+        if (this.uiFwTabBar.ready) this.uiFwTabBar = { x: 0, w: 0, ready: false };
+        return;
+      }
+      const nextX = Math.round(active.offsetLeft * 10) / 10;
+      const nextW = Math.round(active.offsetWidth * 10) / 10;
+      if (this.uiFwTabBar.x !== nextX || this.uiFwTabBar.w !== nextW || !this.uiFwTabBar.ready) {
+        this.uiFwTabBar = { x: nextX, w: nextW, ready: true };
+      }
     },
   },
 };

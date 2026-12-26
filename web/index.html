@@ -407,18 +407,19 @@
               </button>
             </span>
           </div>
-          <div class="side-item" v-for="f in folders" :key="'f'+f.id" v-clickable
-               :class="{active: folder===f.id, dragging: dragRow && dragRow.type==='folder' && dragRow.id===f.id, 'drop-before': dragOverRow && dragOverRow.type==='folder' && dragOverRow.id===f.id && !dragOverRow.after, 'drop-after': dragOverRow && dragOverRow.type==='folder' && dragOverRow.id===f.id && dragOverRow.after}"
+          <div class="side-item ui-snap-row" v-for="(f, fi) in folders" :key="'f'+f.id" v-clickable
+               data-snap-list="folder" :data-snap-id="f.id"
+               :class="[{active: folder===f.id}, uiSortRowClass('folder', f.id, fi)]"
                draggable="true"
                :aria-pressed="folder===f.id"
                @click="setFolder(f.id)"
                @contextmenu.prevent.stop="openRowMenu($event, 'folder', f)"
-               @keydown="onRowKey($event, 'folder', f)"
-               @dragstart="onRowDragStart($event, 'folder', f)"
-               @dragover.prevent="onRowDragOver($event, 'folder', f)"
-               @dragleave="onRowDragLeave($event, 'folder', f)"
-               @drop.prevent="onRowDrop($event, 'folder', f)"
-               @dragend="onRowDragEnd">
+               @keydown="uiSortKeyRow($event, 'folder', f)"
+               @dragstart="uiSortDragStart($event, 'folder', f, fi)"
+               @dragover="uiSortDragOver($event, 'folder', f, fi)"
+               @dragleave="uiSortDragLeave($event, 'folder', f)"
+               @drop.prevent="uiSortDrop($event, 'folder', f)"
+               @dragend="uiSortDragEnd">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
             <span>{{f.name}}</span><em class="n">{{f.count}}</em>
             <button type="button" class="del" :aria-label="'删除文件夹 ' + f.name" title="删除文件夹" @click.stop="removeFolder(f)">
@@ -442,18 +443,19 @@
               </button>
             </span>
           </div>
-          <div class="side-item" v-for="t in tags" :key="'t'+t.id" v-clickable
-               :class="{active: tag===t.id, dragging: dragRow && dragRow.type==='tag' && dragRow.id===t.id, 'drop-before': dragOverRow && dragOverRow.type==='tag' && dragOverRow.id===t.id && !dragOverRow.after, 'drop-after': dragOverRow && dragOverRow.type==='tag' && dragOverRow.id===t.id && dragOverRow.after}"
+          <div class="side-item ui-snap-row" v-for="(t, ti) in tags" :key="'t'+t.id" v-clickable
+               data-snap-list="media-tag" :data-snap-id="t.id"
+               :class="[{active: tag===t.id}, uiSortRowClass('media-tag', t.id, ti)]"
                draggable="true"
                :aria-pressed="tag===t.id"
                @click="setTag(t.id)"
                @contextmenu.prevent.stop="openRowMenu($event, 'tag', t)"
-               @keydown="onRowKey($event, 'tag', t)"
-               @dragstart="onRowDragStart($event, 'tag', t)"
-               @dragover.prevent="onRowDragOver($event, 'tag', t)"
-               @dragleave="onRowDragLeave($event, 'tag', t)"
-               @drop.prevent="onRowDrop($event, 'tag', t)"
-               @dragend="onRowDragEnd">
+               @keydown="uiSortKeyRow($event, 'media-tag', t)"
+               @dragstart="uiSortDragStart($event, 'media-tag', t, ti)"
+               @dragover="uiSortDragOver($event, 'media-tag', t, ti)"
+               @dragleave="uiSortDragLeave($event, 'media-tag', t)"
+               @drop.prevent="uiSortDrop($event, 'media-tag', t)"
+               @dragend="uiSortDragEnd">
             <span class="dot"></span>
             <span>{{t.name}}</span><em class="n">{{t.count}}</em>
           </div>
@@ -490,13 +492,16 @@
             </button>
             </span>
           </div>
-          <div class="side-item slot-side" v-for="(s, i) in (fwDetail ? fwDetail.slots : [])" :key="'s'+s.id" v-clickable
-               :data-slot-id="s.id"
-               draggable="true" :class="{selected: fwSlotId===s.id, 'drag-over': fwDragOverId===s.id}" :aria-pressed="fwSlotId===s.id"
-               @dragstart="fwDragStart(s)" @dragover.prevent="fwDragOverId=s.id"
-               @drop.prevent="fwDrop" @dragend="fwDragOverId=null"
+          <div class="side-item slot-side ui-snap-row" v-for="(s, i) in (fwDetail ? fwDetail.slots : [])" :key="'s'+s.id" v-clickable
+               :data-slot-id="s.id" data-snap-list="fw-slot" :data-snap-id="s.id"
+               draggable="true" :class="[{selected: fwSlotId===s.id}, uiSortRowClass('fw-slot', s.id, i)]" :aria-pressed="fwSlotId===s.id"
+               @dragstart="uiSortDragStart($event, 'fw-slot', s, i)"
+               @dragover="uiSortDragOver($event, 'fw-slot', s, i)"
+               @dragleave="uiSortDragLeave($event, 'fw-slot', s)"
+               @drop.prevent="uiSortDrop($event, 'fw-slot', s)"
+               @dragend="uiSortDragEnd"
                @click="fwSelectSlot(s.id)" @dblclick="fwRenameSlot(s)" @keydown.f2.prevent="fwRenameSlot(s)"
-               @keydown.alt.up.prevent.stop="fwMoveSlot(s, -1)" @keydown.alt.down.prevent.stop="fwMoveSlot(s, 1)">
+               @keydown.alt.up.prevent.stop="uiSortKeyMove('fw-slot', s, -1)" @keydown.alt.down.prevent.stop="uiSortKeyMove('fw-slot', s, 1)">
             <span class="slot-i">{{i+1}}</span>
             <span>{{s.name}}</span>
             <span class="slot-letters">
@@ -536,18 +541,19 @@
               </button>
             </span>
           </div>
-          <div class="side-item" v-for="tg in musicTagRows" :key="'mt'+tg.id" v-clickable
-               :class="{active: musicTag===tg.id, dragging: dragRow && dragRow.type==='tag' && dragRow.scope==='music' && dragRow.id===tg.id, 'drop-before': dragOverRow && dragOverRow.type==='tag' && dragOverRow.scope==='music' && dragOverRow.id===tg.id && !dragOverRow.after, 'drop-after': dragOverRow && dragOverRow.type==='tag' && dragOverRow.scope==='music' && dragOverRow.id===tg.id && dragOverRow.after}"
+          <div class="side-item ui-snap-row" v-for="(tg, mti) in musicTagRows" :key="'mt'+tg.id" v-clickable
+               data-snap-list="music-tag" :data-snap-id="tg.id"
+               :class="[{active: musicTag===tg.id}, uiSortRowClass('music-tag', tg.id, mti)]"
                draggable="true"
                :aria-pressed="musicTag===tg.id"
                @click="musicSetTag(tg.id)"
                @contextmenu.prevent.stop="openRowMenu($event, 'tag', tg, 'music')"
-               @keydown="onRowKey($event, 'tag', tg, 'music')"
-               @dragstart="onRowDragStart($event, 'tag', tg, 'music')"
-               @dragover.prevent="onRowDragOver($event, 'tag', tg, 'music')"
-               @dragleave="onRowDragLeave($event, 'tag', tg, 'music')"
-               @drop.prevent="onRowDrop($event, 'tag', tg, 'music')"
-               @dragend="onRowDragEnd">
+               @keydown="uiSortKeyRow($event, 'music-tag', tg)"
+               @dragstart="uiSortDragStart($event, 'music-tag', tg, mti)"
+               @dragover="uiSortDragOver($event, 'music-tag', tg, mti)"
+               @dragleave="uiSortDragLeave($event, 'music-tag', tg)"
+               @drop.prevent="uiSortDrop($event, 'music-tag', tg)"
+               @dragend="uiSortDragEnd">
             <span class="dot"></span>
             <span>{{tg.name}}</span><em class="n">{{tg.count}}</em>
           </div>
@@ -1018,12 +1024,13 @@
               </div>
               <template v-if="fwSlot.candidates.length">
                 <div class="cand-tabs" v-show="!fwMatrixOpen || !fwSuggestion">
-                  <span class="seg" role="tablist" aria-label="候选分组" @keydown="fwTabKeydown">
-                    <span class="seg-pill" aria-hidden="true"></span>
+                  <span class="seg ui-underline-tabs" ref="fwUnderlineTabs" role="tablist" aria-label="候选分组" @keydown="fwTabKeydown">
+                    <span class="ui-ul-bar" aria-hidden="true" :style="uiFwTabBarStyle"></span>
                     <button type="button" role="tab" v-for="g in fwGroups" :key="g.key"
+                            :data-tab-key="g.key"
                             :class="{on: fwTab===g.key}" :aria-selected="String(fwTab===g.key)"
                             :tabindex="fwTab===g.key ? 0 : -1"
-                            @click="fwTabSelect(g.key)">{{g.label}}<span class="n">{{fwGroupCount(g.key)}}</span></button>
+                            @click="fwTabSelect(g.key)"><span class="ui-ul-lbl">{{g.label}}</span><span class="n">{{fwGroupCount(g.key)}}</span></button>
                   </span>
                 </div>
                 <div class="cand-panel" :key="fwTab" v-show="fwGroupCands.length || !fwNeedsGroup">
