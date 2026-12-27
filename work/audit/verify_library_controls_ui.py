@@ -67,7 +67,7 @@ def loading_and_views(p, base):
     delayed = []
     p.route(base + "/api/thumb/125", lambda r: delayed.append(r))
     p.route(base + "/api/thumb/124", lambda r: r.fulfill(status=404))
-    skeleton(p, lambda: p.goto(base + "/?frame=frameless&glass=brand"), "grid")
+    skeleton(p, lambda: server.open_fixture_page(p, base), "grid")
     p.locator("#splash").wait_for(state="hidden")
     expect(first).to_have_class(re.compile("ui-thumb-loading"))
     expect(second).to_have_class(re.compile("ui-thumb-err"))
