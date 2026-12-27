@@ -464,7 +464,8 @@ def test_trial(browser) -> None:
     # 12) 浮层：打开显示试用状态与到期时间；Esc / 关闭按钮 / 点外都能关；键盘不漏到主界面
     pill.click()
     page.wait_for_selector(".license-modal .license-card", state="visible", timeout=3000)
-    end_text = page.evaluate("() => window.WAMX_License.formatEndTime(Math.floor(Date.now()/1000) + 23*3600)")
+    # 试用截止时间在页面初始化时已确定。打开浮层后重新取时可能跨到下一分钟。
+    end_text = page.evaluate("() => window.WAMX_License.formatEndTime(window.__WAMX_LICENSE_FAKE__.status.ends_at)")
     check("浮层：打开", page.locator(".license-modal").count() == 1)
     check("浮层：显示试用状态", "试用中" in page.locator(".license-sub").first.inner_text(),
           page.locator(".license-sub").first.inner_text())

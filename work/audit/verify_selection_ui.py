@@ -99,8 +99,18 @@ def shot(page, name):
     page.screenshot(path=SHOTS / f"{name}.png", animations="disabled")
 
 
-def checked_preview(page, action):
-    with page.expect_response("**/api/tasks/preview") as response:
+def checked_preview(page, action, *, replay_count=None):
+    def matches(res):
+        if not res.url.endswith("/api/tasks/preview"):
+            return False
+        if replay_count is None:
+            return True
+        # 取消重跑会异步预检恢复的 9 条草稿。只按本次请求条数筛选，
+        # 不提前按期望种子或返回内容挑选响应。
+        items = res.request.post_data_json["items"]
+        return len(items) == 1 and items[0]["count"] == replay_count
+
+    with page.expect_response(matches) as response:
         action()
     res = response.value
     assert res.ok, res.text()
@@ -382,7 +392,8 @@ def exercise(page, root, cfg, bgm, output):
     queue.click()
     def replay(name, selector=".task-rerun"):
         button = page.locator(".task-row", has=page.get_by_text(name, exact=True)).locator(selector)
-        return checked_preview(page, button.click)
+        count = {"单条配乐": 50, MATCHED: 36}.get(name, 2)
+        return checked_preview(page, button.click, replay_count=count)
     start = page.locator(".replay-start")
     cancel = page.locator(".replay-cancel")
     def submit_replay(plan):

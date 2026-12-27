@@ -80,8 +80,18 @@ class ClipTest(unittest.TestCase):
         replace = dict(slot_id=self.sid, candidate_id=self.cid, expected=expected)
         self.assertEqual(self.save(**replace)["action"], "conflict")
         self.assertEqual(self.save(**replace)["groups"], ["b"])
-        result = self.save(**replace, allow_duplicate=True, request_id="a")
-        self.assertEqual(self.save(**replace, allow_duplicate=True, request_id="a"), result)
+        # 幂等比较必须使用相同的剩余空间。警告由每次请求的实时可用字节生成。
+        usage = shutil._ntuple_diskusage(8 << 30, 4 << 30, 4 << 30)
+        with patch.object(db.shutil, "disk_usage", return_value=usage):
+            result = self.save(**replace, allow_duplicate=True, request_id="a")
+            self.assertEqual(self.save(**replace, allow_duplicate=True, request_id="a"), result)
+        self.assertEqual(result["space_level"], 1)
+        self.assertIn("4096 MB", result["warning"])
+        # 空间变化时，除当前警告数值外，复读的业务回执仍须逐字段相同。
+        smaller = shutil._ntuple_diskusage(8 << 30, 5 << 30, 3 << 30)
+        with patch.object(db.shutil, "disk_usage", return_value=smaller):
+            again = self.save(**replace, allow_duplicate=True, request_id="a")
+        self.assertEqual(again, dict(result, warning=result["warning"].replace("4096 MB", "3072 MB")))
         self.assertEqual(result["action"], "replaced")
         self.assertEqual(self.count(), 2)
         self.assertEqual(tuple(self.conn.execute(

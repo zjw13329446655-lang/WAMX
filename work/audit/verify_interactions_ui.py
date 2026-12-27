@@ -199,8 +199,30 @@ def search(page, scope, tag, rows, adjacent, api, name):
     after = adjacent.bounding_box()
     assert abs(before["x"] - after["x"]) < 1 and abs(before["y"] - after["y"]) < 1, (name, before, after)
     expect(adjacent).to_be_in_viewport()
-    field.fill("海边")
-    field.press("Enter")
+    # 输入和 Enter 是两种独立提交。不能让先到的防抖请求消耗单次故障，
+    # 也不能在扣住旧查询后又以相同的词补发一次。
+    def matches(url, q):
+        parts = urlsplit(url)
+        return parts.path == "/api/" + api and parse_qs(parts.query).get("q", [""]) == [q]
+
+    def submit(q):
+        field.fill(q)
+        if name == "框架选材":
+            field.press("Enter")
+
+    def response(q):
+        return page.expect_response(lambda r: matches(r.url, q))
+
+    # 自动搜索入口先等输入触发真实响应，再单独测回车。框架选材仅支持回车。
+    if name != "框架选材":
+        with response("海边") as initial:
+            submit("海边")
+        assert initial.value.status == 200
+    else:
+        field.fill("海边")
+    with response("海边") as entered:
+        field.press("Enter")
+    assert entered.value.status == 200
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("海边")
     tag.click()
@@ -222,48 +244,55 @@ def search(page, scope, tag, rows, adjacent, api, name):
     expect(field).to_have_value("海边")
     expect(scope).to_be_visible()
     # 一次 503，保留查询并从页面重试真实服务。
-    endpoint = re.compile(r"/api/" + api + r"\?.*\bq=")
-    page.route(endpoint, lambda r: r.fulfill(status=503, json={"detail": "模拟检索失败"}), times=1)
-    field.fill("林间" if api == "music" else "fixture")
-    field.press("Enter")
+    term = "林间" if api == "music" else "fixture"
+    page.route(lambda url: matches(url, term),
+               lambda r: r.fulfill(status=503, json={"detail": "模拟检索失败"}), times=1)
+    with response(term) as failed:
+        submit(term)
+    assert failed.value.status == 503
+    expect(field).to_have_value(term)
     retry = scope.get_by_role("button", name="重试", exact=True)
     expect(retry).to_be_visible()
     expect(scope.locator(".ui-nde")).to_be_hidden()
-    retry.click()
+    with response(term) as retried:
+        retry.click()
+    assert retried.value.status == 200
     expect(rows).to_have_count(1)
     expect(rows.first).not_to_contain_text("海边")
 
     # 扣住旧检索，再完成新检索，最后放行旧检索。两次都由本地服务返回。
     held = []
 
-    def delay(route):
-        if parse_qs(urlsplit(route.request.url).query).get("q") == ["不存在"]:
-            held.append(route)
-        else:
-            route.continue_()
+    def stale(url):
+        return matches(url, "不存在")
 
-    page.route(endpoint, delay)
-    with page.expect_request(lambda r: parse_qs(urlsplit(r.url).query).get("q") == ["不存在"]):
-        field.fill("不存在")
-        field.press("Enter")
+    def delay(route):
+        held.append(route)
+
+    page.route(stale, delay)
+    with page.expect_request(lambda r: stale(r.url)):
+        submit("不存在")
     expect(scope.locator(".ui-nde")).to_be_hidden()
-    field.fill("海边")
-    field.press("Enter")
+    with response("海边") as newer:
+        submit("海边")
+    assert newer.value.status == 200
     expect(rows.first).to_contain_text("海边")
-    assert held, name
-    for old in held:
-        with page.expect_response(lambda resp: resp.url == old.request.url) as event:
-            old.continue_()
-        assert event.value.json()["data"]["items"] == []
-    page.unroute(endpoint, delay)
+    assert len(held) == 1, (name, len(held))
+    with response("不存在") as event:
+        held[0].continue_()
+    assert event.value.status == 200 and event.value.json()["data"]["items"] == []
+    page.unroute(stale, delay)
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("海边")
-    field.press("Escape")
+    expect(field).to_be_focused()
+    with response("") as cleared:
+        page.keyboard.press("Escape")
+    assert cleared.value.status == 200
     expect(field).to_have_value("")
     expect(field).to_be_focused()
     expect(rows).to_have_count(2)
-    print("PASS 02/03", name, "聚焦、组合态 Esc、标签单撤、503 重试、乱序、清空")
+    print("PASS 02/03", name, "重试 503→200，原检索仅 1 次，Esc 200", "聚焦、组合态 Esc、标签单撤、503 重试、乱序、清空")
 
 
 def check_settings_entries(page):

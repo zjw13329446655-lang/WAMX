@@ -91,7 +91,7 @@ def start_server(lib: Path, port: int) -> subprocess.Popen:
 
 UI_TEST = r"""
 import json, sys
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 port = sys.argv[1]
 BASE = f"http://127.0.0.1:{port}"
 TASK = ".page[data-page='task']"
@@ -140,8 +140,14 @@ with sync_playwright() as p:
     ck("摘要卡片 5 行（命名/BGM/字幕/水印/片尾）",
        ks == ["命名", "BGM", "字幕", "水印", "片尾"], "/".join(ks))
     # 4) Esc 关闭 → 焦点回下一步
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(500)
-    ck("Esc 关闭抽屉", pg.locator(".pack-drawer").count() == 0)
+    pg.keyboard.press("Escape")
+    drawer = pg.locator(".pack-drawer")
+    try:
+        drawer.wait_for(state="detached", timeout=3000)
+        closed = drawer.count() == 0
+    except PlaywrightTimeoutError:
+        closed = False
+    ck("Esc 关闭抽屉", closed, "3 秒内未确认抽屉移除")
     ck("关闭后焦点回「下一步」",
        pg.evaluate("document.activeElement && document.activeElement.classList.contains('task-next')"))
     # 5) 不打开抽屉 Ctrl/⌘+Enter 快捷出片（拦截 POST）

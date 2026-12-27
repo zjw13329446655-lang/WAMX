@@ -49,14 +49,18 @@ def wait_for_intercept(p, routes, name):
 
 def skeleton(p, change, mode):
     held = []
-    p.route(re.compile(r"/api/media\?"), lambda r: held.append(r), times=1)
-    change()
+    media = re.compile(r"/api/media\?")
+    p.route(media, lambda r: held.append(r), times=1)
+    # 首屏可先出现骨架。将请求到达与路由回调分别核验，仍在扣住响应时测量布局。
+    with p.expect_request(media, timeout=30000) as requested:
+        change()
     loader = p.locator(".loading-grid .sk-card" if mode == "grid" else ".ui-sk-row")
     expect(loader.first).to_be_visible()
     before = geometry(loader)
     shot(p, mode)
     wait_for_intercept(p, held, mode + " 素材")
     assert len(held) == 1, "未捕获唯一素材请求"
+    assert held[0].request == requested.value and requested.value.method == "GET"
     held[0].continue_()
     cards = p.locator(".media-collection .card")
     expect(cards).to_have_count(60)
