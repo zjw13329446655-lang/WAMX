@@ -102,9 +102,17 @@ class PlanTests(unittest.TestCase):
             self.assertTrue(all(t["reason"] for t in plan["tests"]))
             expected = {f"{p}:B{i:02}" for i in range(1, 11)}
             self.assertTrue(expected <= set(plan["suggested"]))
-            for item in ("layout", "verify_dock_geometry", "verify_selection_dock_ui"):
+            for item in ("layout", "verify_dock_geometry", "verify_selection_dock_ui", "verify_trim_controls_ui"):
                 self.assertIn(f"{p}:{item}", plan["suggested"])
             self.assertNotIn(f"{p}:verify_clip_recovery", plan["suggested"])
+        for key in ("mac:verify_clip_webkit", "mac:verify_trim_controls_ui", "windows:verify_trim_controls_ui"):
+            self.assertIn(key, plan["suggested"])
+            bad = json.loads(json.dumps(plan))
+            bad["suggested"].remove(key)
+            next(t for t in bad["tests"] if t["id"] == key)["suggested"] = False
+            bad["digest"] = rp.plan_digest(bad)
+            with self.assertRaisesRegex(ValueError, "跨模块验收缺项"):
+                rp.verify_plan(bad)
         self.assertEqual({i["version"] for i in plan["history"] if i["suggested"]}, {"0.9.13"})
         with tempfile.TemporaryDirectory() as output:
             rp.freeze(plan, output)

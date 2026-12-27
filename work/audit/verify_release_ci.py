@@ -179,6 +179,39 @@ class TransportTests(unittest.TestCase):
         first["conclusion"] = "failure"
         self.assertEqual(jobs(dict(alias, conclusion="failure")), {1: first})
 
+    def test_only_prelaunch_webkit_compile_timeout_is_recoverable(self):
+        marker = "WAMX_WEBKIT_COMPILE_TIMEOUT_BEFORE_LAUNCH"
+        plan = dict(self.plan, candidate=self.ctx["commit"], history=[])
+        local.ev.write(self.root / "release-plan.json", plan)
+        desc = dict(platform="mac", mode="regression", module="trim")
+        def fixture(name, output, code):
+            path = Path("work/audit") / f"{name}.py"
+            script = self.root / path
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text(f"print({output!r})\nraise SystemExit({code})\n", encoding="utf-8")
+            return dict(desc, id="mac:"+name, script=path.as_posix(), command="python "+path.as_posix())
+
+        cases = [("verify_other", marker, 75), ("verify_clip_webkit", "page timeout", 75),
+                 ("verify_clip_webkit", "WKWebView fixture compiled in 2s\n"+marker, 75),
+                 ("verify_clip_webkit", marker, 1), ("verify_clip_webkit", "assertion failed", 1)]
+        for i, case in enumerate(cases):
+            with self.subTest(case=case):
+                result = local.run_one(self.root, self.root, plan, fixture(*case), f"bad{i}", 10)
+                self.assertEqual(result["status"], "failed")
+        test = fixture("verify_clip_webkit", marker, 75)
+        other = fixture("verify_other", "pass", 0)
+        for i in range(1, 4):
+            rows = {t["id"]: local.run_one(self.root, self.root, plan, t, f"run{i}", 10)
+                    for t in [test, other]}
+            self.assertEqual(rows[test["id"]]["status"], "interrupted")
+            self.assertEqual(rows[test["id"]]["attempt"], min(2, i))
+            self.assertEqual(bool(rows[test["id"]].get("reused")), i == 3)
+            self.assertEqual(bool(rows[other["id"]].get("reused")), i > 1)
+            with patch.object(local, "check"):
+                local.seal(self.root, self.root, plan, [test, other], rows)
+        self.assertEqual(len(list(local.ev.receipt_dir(self.root, test["id"]).glob("*"))), 2)
+        self.assertEqual(len(list(local.ev.receipt_dir(self.root, other["id"]).glob("*"))), 1)
+
     def test_local_receipts_only_after_final_source_and_plan_check(self):
         ev = local.ev
         plan = dict(self.plan, candidate=self.ctx["commit"], history=[])

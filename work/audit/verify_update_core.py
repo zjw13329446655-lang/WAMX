@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -579,10 +580,37 @@ def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
               r.get("program_url", "").endswith(name) and r.get("program_sha256") == sha
               and r.get("program_size") == len(payload),
               f'{r.get("program_url")} {r.get("program_size")}')
-        st = update.start_download()
-        check("下载器：start_download 返回 downloading/ready", st.get("status") in ("downloading", "ready"),
-              str(st.get("status")))
-        deadline = time.time() + 20
+        # start_download 在启动线程后取快照。先阻止读包，再停在真实的校验状态。
+        begin, verifying, finish = threading.Event(), threading.Event(), threading.Event()
+        worker, publish = update._download_worker, update._set_state
+
+        def gated_worker(*args):
+            begin.wait(20)
+            worker(*args)
+
+        def observe(**fields):
+            publish(**fields)
+            if fields.get("status") == "verifying":
+                verifying.set()
+                finish.wait(20)
+
+        with patch.object(update, "_download_worker", gated_worker), patch.object(update, "_set_state", observe):
+            try:
+                st = update.start_download()
+                check("下载器：读取前返回 downloading", st.get("status") == "downloading"
+                      and st.get("downloaded") == 0 and not st.get("path"), str(st.get("status")))
+                deadline = time.time() + 20
+                begin.set()
+                seen = verifying.wait(20)
+                mid = update.download_state()
+                check("下载器：完整读入后进入 verifying，重入返回相同进度",
+                      seen and mid.get("status") == "verifying" and not mid.get("path")
+                      and mid.get("downloaded") == mid.get("total") == len(payload)
+                      and mid.get("percent") == 100 and update.start_download() == mid,
+                      str(mid.get("status")))
+            finally:
+                begin.set()
+                finish.set()
         last = st
         while time.time() < deadline:
             last = update.download_state()
@@ -614,7 +642,8 @@ def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
             if last.get("status") in ("ready", "error"):
                 break
             time.sleep(0.05)
-        check("下载器：sha256 不符时拒绝（error）", last.get("status") == "error", str(last.get("status")))
+        check("下载器：sha256 不符时拒绝（error）", last.get("status") == "error"
+              and "sha256" in str(last.get("error")).lower(), str(last.get("status")))
         check("下载器：坏包不会留下成品/临时文件",
               not final.is_file() and not (updates / (name + ".part")).is_file())
     finally:

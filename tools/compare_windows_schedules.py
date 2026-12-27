@@ -24,14 +24,14 @@ WORKFLOW = ".github/workflows/compare-isolated.yml"
 OVERLAY = (".github", "tools", "work/audit")
 LIMIT = 480
 # Reviewed product plans from signed baselines. Each tuple pins the product commit,
-# original plan, and recomputed plan following the frame.js IPC rule change.
+# original plan, and recomputed plan after the IPC and cross-screen coverage changes.
 FIXTURES = {
     "style": ("2896da3b3166f15f4d909510763f594bb10ba30e",
               "3207fcf2a74f9d31c3fc2d7828b43af29214964755e5673561cec76f43e6bb4b",
-              "35877400d231cef026694d5c2d27e4556293e4327ba34b2b9b75b9f651ab56ea"),
+              "346dabe23f904f39eaabe03ab0ecb70075a06833fef616194cba91198e6e8090"),
     "replay": ("ab77af6f1f12d002edbe8a35140d262736f6286f",
                "c26d45a5114d36ae486ce1444d905ed4b6ff97216af46743e816e1f2c30320b1",
-               "2d6a3317eb1d617c95e28f4fbe948be4af40c15eb0a8d8e43cb11d6353331709"),
+               "a7e5482548dd8f324b0d3acf17ace915898b270554a472db8be5ce76e0c9afcc"),
 }
 
 

@@ -1,5 +1,9 @@
 {
-  "version": "1.1",
+  "version": "1.2",
+  "cross_checks": {
+    "clip_webkit": ["dock", "drop", "library"],
+    "trim_controls_ui": ["library"]
+  },
   "entry": "work/audit/verify_{name}.py",
   "modes": {
     "both": "49 套中的双端入口，每个平台独立留证",

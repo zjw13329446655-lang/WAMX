@@ -41,8 +41,13 @@ def main():
         executable = root / "clip-webkit"
         env = dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, TMPDIR=tmp)
         start = time.monotonic()
-        subprocess.run(["xcrun", "swiftc", "-module-cache-path", str(root/"module-cache"),
-                        str(swift), "-o", str(executable)], check=True, env=env, timeout=240)
+        try:
+            subprocess.run(["xcrun", "swiftc", "-module-cache-path", str(root/"module-cache"),
+                            str(swift), "-o", str(executable)], check=True, env=env, timeout=240)
+        except subprocess.TimeoutExpired:
+            # The server and WKWebView have not started. A compiler error is still fatal.
+            print("WAMX_WEBKIT_COMPILE_TIMEOUT_BEFORE_LAUNCH", flush=True)
+            raise SystemExit(75) from None
         print(f"WKWebView fixture compiled in {time.monotonic() - start:.2f}s", flush=True)
         port = tasks.free_port()
         server = tasks.start_server(lib, port)

@@ -314,7 +314,12 @@ def _test_list(catalog, suites, modules, changes, level, full, current):
         chosen = module in modules or (product and name in
                 ("build_info", "update_core", "release_pipeline", "release_journey", "windows_update", "update_gate"))
         reason = "测试入口本身变化" if changed else catalog["groups"][module]["title"] + "及其依赖"
-        if chosen and module not in modules:
+        # Suites are scheduled once under their owning module. Some also cover other screens.
+        links = sorted(set(catalog["cross_checks"].get(name, ())) & modules)
+        if product and not changed and not chosen and links:
+            chosen = True
+            reason = "跨模块回归也覆盖" + "、".join(catalog["groups"][m]["title"] for m in links)
+        elif chosen and module not in modules:
             reason = "双端发布基础项的常驻回归"
         args = catalog["arguments"].get(name, "")
         command = ("python " + path + " " + args).rstrip()
@@ -372,9 +377,15 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
     if type(minimum) is not int or minimum not in range(5) or type(full) is not bool or not isinstance(notes, str):
         raise ValueError("计划参数无效")
     catalog = json.loads(CATALOG.read_bytes(), object_pairs_hook=_unique)
-    if catalog["version"] != "1.1":
+    if catalog["version"] != "1.2":
         raise ValueError("验收目录与当前规则版本不同")
     groups = catalog["groups"]
+    owners = {n for group in groups.values() for slot in ("both", "local", "extra")
+              for n in group.get(slot, [])}
+    for name, links in catalog["cross_checks"].items():
+        if (name not in owners or not isinstance(links, list) or not links
+                or not set(links) <= groups.keys() or len(set(links)) != len(links)):
+            raise ValueError(f"跨模块验收映射无效 {name}")
     blockers = []
     base = current = manifest_hash = version = ""
     folder = None
@@ -490,8 +501,15 @@ def _verify_coverage(plan):
     if plan["rules_version"] == "1.0":
         # 旧对照回执仍可读取。正式签发一律通过 revalidate 重新计算。
         return
-    if plan["rules_version"] != "1.1" or type(plan["engineering"]) is not bool:
+    if plan["rules_version"] not in ("1.1", "1.2") or type(plan["engineering"]) is not bool:
         raise ValueError("未知验收规则")
+    if plan["rules_version"] == "1.2" and plan["level"] != "L0":
+        modules = set(plan["modules"])
+        linked = {"mac:verify_clip_webkit"} if modules & {"dock", "drop", "library"} else set()
+        if "library" in modules:
+            linked.update(f"{p}:verify_trim_controls_ui" for p in PLATFORMS)
+        if not linked.issubset(plan["suggested"]):
+            raise ValueError("多选浮坞、投递或素材库的跨模块验收缺项")
     if plan["engineering"]:
         for platform in PLATFORMS:
             for name in ENGINEERING:

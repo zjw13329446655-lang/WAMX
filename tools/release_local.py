@@ -72,6 +72,13 @@ def run_one(repo, base, plan, test, run, timeout):
             status = "passed" if code == 0 else "failed"
             if code:
                 detail = f"exit={code}"
+            if (code == 75 and test["id"] == "mac:verify_clip_webkit"
+                    and rel == Path("work/audit/verify_clip_webkit.py")):
+                out.flush()
+                lines = log.read_bytes().splitlines()
+                if (lines[-1:] == [b"WAMX_WEBKIT_COMPILE_TIMEOUT_BEFORE_LAUNCH"]
+                        and not any(line.startswith(b"WKWebView fixture compiled") for line in lines)):
+                    status, detail = "interrupted", "swiftc timeout before WKWebView launch"
         except (subprocess.TimeoutExpired, OSError) as exc:
             code, status, detail = None, "interrupted", str(exc)
         elapsed = time.monotonic() - start
