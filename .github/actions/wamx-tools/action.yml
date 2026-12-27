@@ -1,0 +1,68 @@
+name: WAMX Windows tools
+description: Isolated media and regression dependencies on a fresh Windows runner
+inputs:
+  group:
+    description: build, rust or Python regression group
+    required: true
+runs:
+  using: composite
+  steps:
+    - if: inputs.group != 'rust'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+    - if: inputs.group != 'rust'
+      shell: pwsh
+      env:
+        GROUP: ${{ inputs.group }}
+      run: |
+        python -m venv .venv
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        ./.venv/Scripts/python.exe -m pip install -e . pyinstaller requests httpx numpy 'Pillow>=10.1' playwright
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($env:GROUP -ne 'build') {
+          ./.venv/Scripts/python.exe -m playwright install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+        ./tools/fetch_ffmpeg_win.ps1
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $ff = './tools/ffmpeg/win-amd64/ffmpeg.exe'
+        foreach ($test in @(
+          @{ option = '-protocols'; pattern = '(?m)^\s*fd\s*$' }
+          @{ option = '-encoders'; pattern = '\blibx264\b' }
+          @{ option = '-encoders'; pattern = '\baac\b' }
+          @{ option = '-filters'; pattern = '\bsubtitles\b' }
+        )) {
+          $list = & $ff -hide_banner $test.option
+          if ($LASTEXITCODE -or ($list -join "`n") -notmatch $test.pattern) { throw "FFmpeg 缺少 $($test.pattern)" }
+        }
+        $dir = Join-Path $PWD 'tools/ffmpeg/win-amd64'
+        "QCMIX_FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
+        $dir >> $env:GITHUB_PATH
+        (Join-Path $PWD '.venv/Scripts') >> $env:GITHUB_PATH
+    - if: inputs.group == 'rust' || inputs.group == 'build'
+      shell: pwsh
+      run: rustup default stable
+    - if: inputs.group == 'rust'
+      shell: pwsh
+      run: |
+        # Tauri's build.rs reads the resource directories even for isolated Rust unit tests.
+        foreach ($name in 'server','web','models','tools') {
+          New-Item -ItemType Directory -Path "desktop/tauri/bundle/$name" | Out-Null
+          New-Item -ItemType File -Path "desktop/tauri/bundle/$name/test-only" | Out-Null
+        }
+    - if: inputs.group == 'rust'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: wamx-rust-${{ hashFiles('desktop/tauri/src-tauri/Cargo.lock') }}
+    - if: inputs.group == 'build'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          models/whisper-medium
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: windows-2025-${{ hashFiles('desktop/tauri/src-tauri/Cargo.lock', 'backend/qcmix/model_files.py', 'tools/release_model.py') }}

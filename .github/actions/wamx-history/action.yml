@@ -1,0 +1,42 @@
+name: WAMX verified history
+description: Restore one exact signed release input and save it before testing.
+inputs:
+  version:
+    description: Source version in the frozen plan
+    required: true
+  kind:
+    description: program or installer
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: spec
+      shell: pwsh
+      env:
+        SOURCE_VERSION: ${{ inputs.version }}
+        KIND: ${{ inputs.kind }}
+      run: python tools/release_cache.py key $env:SOURCE_VERSION $env:KIND --github-output
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      continue-on-error: true
+      with:
+        path: ${{ steps.spec.outputs.path }}
+        key: ${{ steps.spec.outputs.key }}
+    - id: fetch
+      shell: pwsh
+      env:
+        SOURCE_VERSION: ${{ inputs.version }}
+        KIND: ${{ inputs.kind }}
+        RESTORED: ${{ steps.restore.outputs.cache-hit }}
+        RESTORE_RESULT: ${{ steps.restore.outcome }}
+      run: python tools/release_ci.py history $env:SOURCE_VERSION $env:KIND
+    - id: save
+      if: steps.fetch.outputs.save == 'true' && github.event.repository.private && github.repository != 'zjw13329446655-lang/WAMX'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      continue-on-error: true
+      with:
+        path: ${{ steps.spec.outputs.path }}
+        key: ${{ steps.spec.outputs.key }}
+    - if: steps.save.outcome == 'failure' || steps.restore.outcome == 'failure'
+      shell: pwsh
+      run: Write-Warning '历史缓存服务异常，本次仍使用已核对全文件摘要的本地副本。'

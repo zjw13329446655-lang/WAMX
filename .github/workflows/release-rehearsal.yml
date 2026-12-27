@@ -1,0 +1,211 @@
+name: release-rehearsal
+run-name: Isolated Windows rehearsal · ${{ github.sha }}
+on:
+  push:
+    branches: ['codex/release-rehearsal/*']
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full SHA on the private rehearsal branch
+        required: true
+        type: string
+      baseline:
+        description: Replay from this archived signed release
+        type: choice
+        options: ['0.9.12', '0.9.13']
+        default: '0.9.12'
+      interrupt_097:
+        description: Exercise the recovery of only 0.9.7 on attempt 1
+        type: boolean
+        default: true
+      history_generation:
+        description: Positive exact cache generation
+        default: '1'
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: rehearsal-${{ github.sha }}
+  cancel-in-progress: false
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  WAMX_SKIP_SINGLE_INSTANCE: '1'
+  WAMX_HISTORY_GENERATION: ${{ inputs.history_generation || '1' }}
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  plan:
+    if: >-
+      github.event.repository.private && github.repository != 'zjw13329446655-lang/WAMX' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/release-pipeline-optimization' && inputs.candidate_sha == github.sha) ||
+       (github.event_name == 'push' && github.ref == format('refs/heads/codex/release-rehearsal/{0}', github.sha)))
+    runs-on: windows-2025
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.freeze.outputs.digest }}
+      suites: ${{ steps.freeze.outputs.suites }}
+      installs: ${{ steps.freeze.outputs.installs }}
+      id: ${{ steps.save.outputs.artifact-id }}
+      digest: ${{ steps.save.outputs.artifact-digest }}
+      attempt: ${{ steps.freeze.outputs.attempt }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - id: freeze
+        env:
+          BASELINE: ${{ inputs.baseline || '0.9.12' }}
+        run: python tools/release_ci.py freeze
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frozen-plan/
+          retention-days: 14
+          if-no-files-found: error
+
+  regression:
+    name: test-${{ matrix.group }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.suites) }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *python
+      - &read-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROZEN: ${{ toJSON(needs.plan.outputs) }}
+        run: python tools/release_ci.py restore-plan
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: ${{ matrix.group }}
+      - &test
+        name: Execute tests
+        env:
+          GROUP: ${{ matrix.group }}
+        run: python tools/release_ci.py test $env:GROUP
+      - &save-result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: result-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/history-*.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  build:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      attempt: ${{ steps.record.outputs.attempt }}
+      id: ${{ steps.retry.outputs.artifact-id || steps.save.outputs.artifact-id }}
+      digest: ${{ steps.retry.outputs.artifact-digest || steps.save.outputs.artifact-digest }}
+      retry: ${{ steps.retry.outcome }}
+    steps:
+      - *checkout
+      - *python
+      - *read-plan
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: build
+      - run: python tools/release_model.py --fetch
+      - env:
+          WAMX_BUILD_COMMIT: ${{ github.sha }}
+        run: ./tools/build_windows_tauri.ps1 -Prepared
+      - run: python tools/release_pipeline.py windows
+      - id: record
+        run: python tools/release_ci.py record
+      - id: save
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: &payload |
+            dist-release/${{ github.sha }}/windows/
+            dist-release/${{ github.sha }}/build.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - id: retry
+        if: steps.save.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: retry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: *payload
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  install:
+    name: test-${{ matrix.group }}
+    needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.installs) }}
+    runs-on: windows-2025
+    timeout-minutes: 80
+    steps:
+      - *checkout
+      - *python
+      - *read-plan
+      - name: Inject a local interruption at the historical download boundary
+        if: matrix.group == '0.9.7' && github.run_attempt == 1 && (github.event_name == 'push' || inputs.interrupt_097)
+        run: throw 'Injected 0.9.7 interruption. Rerun test-0.9.7 and its dependent summary only.'
+      - if: matrix.group != 'fresh'
+        uses: ./.github/actions/wamx-history
+        with:
+          version: ${{ matrix.group }}
+          kind: program
+      - if: matrix.group == '0.9.12' || matrix.group == '0.9.13'
+        uses: ./.github/actions/wamx-history
+        with:
+          version: ${{ matrix.group }}
+          kind: installer
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ toJSON(needs.build.outputs) }}
+        run: python tools/release_ci.py receive
+      - *test
+      - *save-result
+
+  summary:
+    if: always() && github.event.repository.private && github.repository != 'zjw13329446655-lang/WAMX' && needs.plan.result != 'skipped'
+    needs: [plan, regression, build, install]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *python
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python tools/release_ci.py summary
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-summary.json
+          if-no-files-found: error
+          retention-days: 14

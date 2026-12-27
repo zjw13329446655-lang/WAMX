@@ -1,0 +1,126 @@
+"""Run the frozen Mac regression list in an isolated checkout. Never build or sign."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+import release_evidence as ev
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", *args], cwd=repo, encoding="utf-8").strip()
+
+
+def check(repo, head):
+    ev.require(git(repo, "rev-parse", "HEAD") == head and not git(repo, "status", "--porcelain"),
+               "需要与计划相同的干净独立副本")
+    ev.require(not any((repo / path).exists() for path in
+                       ("library", "output", "work/.keys", "work/.data", "window-state.json")),
+               "请使用不含资料、授权或密钥的隔离副本")
+
+
+def isolated_env(repo, tmp, name):
+    home = tmp / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if k in {
+        "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM", "__CF_USER_TEXT_ENCODING",
+        "PLAYWRIGHT_BROWSERS_PATH", "QCMIX_FFMPEG_DIR", "XPC_FLAGS", "XPC_SERVICE_NAME"}}
+    env.update(HOME=str(home), TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1",
+               HF_HUB_OFFLINE="1", WAMX_JY_SESSION="", RUN=str(tmp),
+               PLAYWRIGHT_BROWSERS_PATH=env.get("PLAYWRIGHT_BROWSERS_PATH",
+                                                str(Path.home() / "Library/Caches/ms-playwright")),
+               WAMX_DATA_ROOT=str(tmp / "data"), QCMIX_DATA_ROOT=str(tmp / "data"),
+               QCMIX_OUTPUT_DIR=str(tmp / "out"), QCMIX_LIBRARY_DIR=str(tmp / "library"),
+               NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
+    if name != "verify_update_core":
+        env["WAMX_UPDATE_DISABLE"] = "1"
+    for key in ("RENAME", "CONTROLS", "ORDER", "DROP", "TRIM_CONTROLS", "G5",
+                "DELIVERY", "INTERACTIONS", "DOCK", "CLIP"):
+        env["WAMX_" + key + "_SHOTS"] = str(tmp / "shots")
+    (tmp / "shots").mkdir()
+    return env
+
+
+def run_one(repo, base, plan, test, run, timeout):
+    bound = ev.binding(plan, test, {})
+    old = ev.latest(base, bound)
+    if old["status"] in ("passed", "failed"):
+        return dict(old, reused=True)
+    rel = Path(test["script"])
+    ev.require(rel.parent == Path("work/audit") and rel.name.startswith("verify_")
+               and rel.suffix == ".py" and not (repo / rel).is_symlink(), "回归入口不符合目录")
+    name = rel.stem
+    attempt = old.get("attempt", 0) + 1
+    root = base / "sessions" / run / name
+    root.mkdir(parents=True)
+    log = root / "run.log"
+    start = time.monotonic()
+    print("START", run, name, attempt, flush=True)
+    detail = ""
+    with log.open("x", encoding="utf-8") as out:
+        print(run, plan["candidate"], name, attempt, file=out, flush=True)
+        try:
+            code = subprocess.run([sys.executable, "-u", str(rel)], cwd=repo,
+                                  env=isolated_env(repo, root, name), timeout=timeout, stdout=out,
+                                  stderr=subprocess.STDOUT).returncode
+            status = "passed" if code == 0 else "failed"
+            if code:
+                detail = f"exit={code}"
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            code, status, detail = None, "interrupted", str(exc)
+        elapsed = time.monotonic() - start
+        print(status, detail, elapsed, file=out)
+    ev.record(base, bound, run=run, job=test["module"], attempt=attempt, status=status,
+              log=log, elapsed=elapsed, exit_code=code, detail=detail)
+    print(status, run, name, f"{elapsed:.2f}", flush=True)
+    return dict(ev.latest(base, bound), reused=False)
+
+
+def main():
+    import release_plan
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", type=Path)
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--workers", type=int, default=4, choices=range(1, 7))
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args()
+    repo, base = args.repo.resolve(), args.base.resolve()
+    ev.require(sys.platform == "darwin" and repo != Path(__file__).resolve().parents[1],
+               "请使用独立的 Mac 验收副本")
+    plan = ev.read(base / "release-plan.json")
+    release_plan.verify_plan(plan)
+    check(repo, plan["candidate"])
+    tests = [t for t in plan["tests"] if t["platform"] == "mac" and t["mode"] == "regression"
+             and t["id"] in plan["required"]]
+    ev.require(tests, "计划内无本机回归")
+    run = time.strftime("mac-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
+    started = time.monotonic()
+    # Start historically slow suites early. Each test uses an independent HOME and data root.
+    slow = ("verify_v463_s4s5_ui", "verify_clip_webkit", "verify_interactions_ui", "verify_clips_ui")
+    tests.sort(key=lambda t: Path(t["script"]).stem not in slow)
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        pending = {t["id"]: pool.submit(run_one, repo, base, plan, t, run, args.timeout) for t in tests}
+        results = {}
+        for name, future in pending.items():
+            try:
+                results[name] = future.result()
+            except Exception as exc:
+                results[name] = dict(status="invalid", detail=str(exc))
+    elapsed = time.monotonic() - started
+    report = dict(run=run, commit=plan["candidate"], plan=plan["digest"], results=results,
+                  elapsed=elapsed, workers=args.workers,
+                  total_seconds=sum(r.get("elapsed", 0) for r in results.values() if not r.get("reused")))
+    ev.write(base / (run + ".json"), report)
+    check(repo, plan["candidate"])
+    bad = [name for name, row in results.items() if row["status"] != "passed"]
+    print(run, "seconds", elapsed, "failed", bad, flush=True)
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,7 +1,7 @@
 """Windows 更新。普通测试只使用隔离文件，NSIS 和原生助手只在 Windows CI 运行。"""
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import http.client
 import json
@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,8 @@ from qcmix.version import __version__ as VERSION
 
 # 旧工作流按 0.9.12 → 0.9.13 回放。签名、精确大小及 SHA-256 由历史清单提供。
 V8_VERSION = "0.9.12"
+V8_SOURCES = (V8_VERSION, "0.9.13")
+LEGACY_SOURCES = ("0.9.7", "0.9.10", "0.9.11")
 
 
 def history(version, kind="program"):
@@ -83,6 +86,71 @@ class PrepareTests(unittest.TestCase):
             install_v8(other, ROOT)
         with self.assertRaises(RuntimeError):
             packaged(other, ROOT)
+
+        for job in ("fresh", *LEGACY_SOURCES, *V8_SOURCES):
+            with self.subTest(job=job), self.assertRaises(RuntimeError):
+                installation_job(job, other, ROOT)
+
+    def test_source_version(self):
+        for source in (*LEGACY_SOURCES, V8_VERSION):
+            validate_source(source, "0.9.13")
+        for source in ("0.9.13", "0.9.14", "0.9.9", "undefined"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                validate_source(source, "0.9.13")
+
+    def test_isolated_dispatch(self):
+        """只验证调度、隔离与顺序。安装、升级及 WebView2 仍由托管机分别实测。"""
+        import release_pipeline as flow
+        module = sys.modules[__name__]
+        dest = self.folder / "wamx-install-check"
+        head = "e" * 40
+        out = ROOT / "dist-release" / head / "windows"
+        for job, expected in [
+            ("fresh", ["fresh_install"]),
+            ("0.9.12", ["upgrade_v8"]),
+            ("0.9.13", ["upgrade_v8"]),
+            ("combined-v8", ["upgrade_v8", "fresh_install"]),
+            ("0.9.7", ["seed_old", "install", "check_payload", "check_overlay", "check_legacy"]),
+            ("0.9.10", ["install", "check_payload", "check_legacy"]),
+            ("0.9.11", ["install", "check_payload", "check_legacy"]),
+        ]:
+            with self.subTest(job=job), ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ, LOCALAPPDATA=str(self.folder), GITHUB_SHA=head))
+                stack.enter_context(patch.object(module, "VERSION", "0.9.14"))
+                stack.enter_context(patch.object(module, "isolated_runner", return_value=self.folder))
+                stack.enter_context(patch.object(flow, "check_source", return_value=head))
+                check = stack.enter_context(patch.object(flow, "check_artifacts"))
+                stack.enter_context(patch.object(module, "digest", return_value="fixture"))
+                calls = Mock()
+                for name in ("fresh_install", "upgrade_v8", "seed_old", "install",
+                             "check_payload", "check_overlay", "check_legacy"):
+                    fn = stack.enter_context(patch.object(module, name))
+                    calls.attach_mock(fn, name)
+                calls.install.side_effect = lambda _exe, path: path.mkdir()
+                installation_job(job, dest, out)
+                check.assert_called_once_with(out, flow.WIN, head)
+                self.assertEqual([call[0] for call in calls.mock_calls], expected)
+                if job in LEGACY_SOURCES:
+                    self.assertEqual(calls.check_legacy.call_args.args[-1], job)
+                if job in V8_SOURCES:
+                    self.assertEqual(calls.upgrade_v8.call_args.args[-1], job)
+                self.assertFalse(dest.exists())
+
+    def test_temporary_lock(self):
+        locked = PermissionError("fixture")
+        locked.winerror = 32
+        with patch.object(time, "sleep") as sleep:
+            action = Mock(side_effect=[locked, 42])
+            self.assertEqual(retry_locked(action), 42)
+            sleep.assert_called_once_with(1)
+            action = Mock(side_effect=locked)
+            with self.assertRaises(PermissionError):
+                retry_locked(action)
+            self.assertEqual(action.call_count, 4)
+            action = Mock(side_effect=AssertionError("data"))
+            with self.assertRaises(AssertionError):
+                retry_locked(action)
+            self.assertEqual(action.call_count, 1)
 
     def setUp(self):
         t = tempfile.TemporaryDirectory(prefix="WAMX 中文 目录 [2026] ")
@@ -209,10 +277,6 @@ class PrepareTests(unittest.TestCase):
         self.assertFalse(self.stage.exists())
 
 
-def legacy_archive():
-    return history("0.9.7")
-
-
 def isolated_runner(dest: Path):
     """历史安装和新装路径仅限托管 Windows 验收机的指定临时目录。"""
     if (not __debug__ or sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
@@ -229,7 +293,7 @@ def seed_old(dest: Path):
     isolated_runner(dest)
     if dest.exists():
         raise RuntimeError("试装目录已存在")
-    old = legacy_archive()
+    old = history("0.9.7")
     with zipfile.ZipFile(old) as z:
         z.extractall(dest)
     assert json.loads((dest / "server/BUILD-INFO.json").read_bytes())["version"] == "0.9.7"
@@ -491,78 +555,141 @@ def webview_ui(dest, data):
             time.sleep(5)  # WebView2 releases its cache after the shell exits.
 
 
-def install_v8(dest, out):
-    """先装固定的 0.9.12，再覆盖安装。限空白 Actions runner，同一安装路径做新装与历史用例。"""
-    runner = isolated_runner(dest)
-    if dest.exists():
-        raise RuntimeError("试装目录已存在")
-    assert not (Path(os.environ["LOCALAPPDATA"]) / "WAMX").exists()
-    sys.path.insert(0, str(ROOT / "tools"))
-    import release_pipeline as flow
-    head = flow.check_source()
-    baseline = release_cache.package(V8_VERSION)
-    assert head == os.environ["GITHUB_SHA"] and head != baseline.commit and VERSION != V8_VERSION
-    assert out == ROOT / "dist-release" / head / "windows"
-    flow.check_artifacts(out, flow.WIN, head)
-    setup, candidate = (out / name for name in flow.FILES[flow.WIN])
+def retry_locked(action):
+    """只复试已退出进程的文件占用，不重跑安装、业务断言或程序启动。"""
+    for wait in (1, 2, 4, None):
+        try:
+            return action()
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (32, 33) or wait is None:
+                raise
+            print(f"文件仍被占用，{wait}s 后重试清理: {error}", flush=True)
+            time.sleep(wait)
 
-    def install(exe):
-        # NSIS 的 /D= 必须是最后一个参数且路径不加引号。
-        print(f"NSIS {exe.name} -> {dest}", flush=True)
-        subprocess.run(f'"{exe}" /S /D={dest}', executable=exe, check=True, timeout=360)
-        assert (dest / "WAMX.exe").is_file(), "安装器未写入指定临时目录"
 
-    with tempfile.TemporaryDirectory(dir=runner) as tmp:
+@contextmanager
+def install_scratch(runner):
+    tmp = tempfile.TemporaryDirectory(dir=runner)
+    try:
+        yield Path(tmp.name)
+    finally:
+        retry_locked(tmp.cleanup)
+
+
+def validate_source(previous, version):
+    if (previous not in (*V8_SOURCES, *LEGACY_SOURCES)
+            or update.parse_version(previous) >= update.parse_version(version)):
+        raise ValueError(f"无对应隔离用例或升级来源不早于目标版本 {previous} -> {version}")
+
+
+def install(exe, dest):
+    isolated_runner(dest)
+    # NSIS 的 /D= 必须是最后一个参数且路径不加引号。
+    print(f"NSIS {exe.name} -> {dest}", flush=True)
+    subprocess.run(f'"{exe}" /S /D={dest}', executable=exe, check=True, timeout=360)
+    assert (dest / "WAMX.exe").is_file(), "安装器未写入指定临时目录"
+
+
+def upgrade_v8(dest, head, setup, candidate, version):
+    baseline = release_cache.package(version)
+    assert head != baseline.commit
+    with install_scratch(isolated_runner(dest)) as tmp:
         # Windows 默认把 library、output 置于安装目录，覆盖时不能绕开它们。
         env = smoke_env(dest)
-        previous = history(V8_VERSION, "installer")
-        old = history(V8_VERSION)
-        install(previous)
-        check_payload(dest, old, V8_VERSION, baseline.commit, nsis=True)
-        launch(dest, dest, V8_VERSION, env)
+        previous = history(version, "installer")
+        old = history(version)
+        install(previous, dest)
+        check_payload(dest, old, version, baseline.commit, nsis=True)
+        launch(dest, dest, version, env)
         before = seed_v8(dest)
-        launch(dest, dest, V8_VERSION, env)
+        launch(dest, dest, version, env)
         check_v8(dest, before)
         # 独立程序升级分支使用旧安装的模型和工具，完整覆盖分支仍从原始旧版开始。
-        check_native_update(dest, candidate, old, V8_VERSION, baseline.sha256)
-        check_payload(dest, old, V8_VERSION, baseline.commit, nsis=True)
-        install(setup)
+        check_native_update(dest, candidate, old, version, baseline.sha256)
+        check_payload(dest, old, version, baseline.commit, nsis=True)
+        install(setup, dest)
         check_payload(dest, candidate, VERSION, head, nsis=True)
         check_v8(dest, before)
         for _ in range(2):
             launch(dest, dest, VERSION, env)
             check_v8(dest, before)
-        print(f"PASS NSIS {V8_VERSION} -> {VERSION}, v8 history and second start", flush=True)
-        # 保留注册表所用的安装路径。只移动刚核对过的自建临时安装目录。
-        dest.rename(Path(tmp) / "checked-upgrade")
-    with tempfile.TemporaryDirectory(dir=runner) as tmp:
+        print(f"PASS NSIS {version} -> {VERSION}, v8 history and second start", flush=True)
+        retry_locked(lambda: dest.rename(tmp / "checked-upgrade"))
+
+
+def fresh_install(dest, head, setup, candidate):
+    with install_scratch(isolated_runner(dest)) as tmp:
         assert not dest.exists()
-        install(setup)
+        install(setup, dest)
         check_payload(dest, candidate, VERSION, head, nsis=True)
-        launch(dest, Path(tmp), VERSION, smoke_env(Path(tmp)))
-        assert (Path(tmp) / "library/library.db").is_file()
+        launch(dest, tmp, VERSION, smoke_env(tmp))
+        assert (tmp / "library/library.db").is_file()
         print(f"PASS NSIS {VERSION} clean install path and new library", flush=True)
-        webview_ui(dest, Path(tmp) / "webview-test")
+        webview_ui(dest, tmp / "webview-test")
         check_payload(dest, candidate, VERSION, head, nsis=True)
-        dest.rename(Path(tmp) / "checked-fresh")
+        retry_locked(lambda: dest.rename(tmp / "checked-fresh"))
 
 
-def packaged(installed: Path, candidate: Path):
-    """Exercise the original installer path and the native updaters on temporary clients."""
-    isolated_runner(installed)
-    assert candidate.name == f"wamx-program-{VERSION}.zip"
+def check_overlay(installed):
     for folder in ("library", "output"):
         assert (installed / folder / "keep.txt").read_bytes() == b"untouched"
     print("NSIS in-place installation over 0.9.7 preserved library and output")
-    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-        launch(installed, Path(tmp), VERSION, smoke_env(Path(tmp)))
-    for previous in ("0.9.7", "0.9.10", "0.9.11"):
-        check_native_update(installed, candidate, history(previous), previous, release_cache.package(previous).sha256)
+    with install_scratch(isolated_runner(installed)) as tmp:
+        launch(installed, tmp, VERSION, smoke_env(tmp))
+
+
+def check_legacy(installed, candidate, previous):
+    validate_source(previous, VERSION)
+    check_native_update(installed, candidate, history(previous), previous, release_cache.package(previous).sha256)
+
+
+def installation_job(job, dest, out):
+    """每个独立作业从空白托管机开始。combined-v8 仅供旧工作流的原顺序回放。"""
+    runner = isolated_runner(dest)
+    if dest.exists() or dest.is_symlink() or (Path(os.environ["LOCALAPPDATA"]) / "WAMX").exists():
+        raise RuntimeError("试装环境不为空")
+    if job != "fresh":
+        validate_source(V8_VERSION if job == "combined-v8" else job, VERSION)
+    import release_pipeline as flow
+    head = flow.check_source()
+    assert head == os.environ["GITHUB_SHA"]
+    assert out == ROOT / "dist-release" / head / "windows"
+    flow.check_artifacts(out, flow.WIN, head)
+    setup, candidate = (out / name for name in flow.FILES[flow.WIN])
+    if job in V8_SOURCES or job == "combined-v8":
+        upgrade_v8(dest, head, setup, candidate, V8_VERSION if job == "combined-v8" else job)
+    if job in ("fresh", "combined-v8"):
+        fresh_install(dest, head, setup, candidate)
+    if job in LEGACY_SOURCES:
+        # 旧版未提供完整的媒体工具和模型。每台机器都装一份已核对的候选作测试宿主。
+        with install_scratch(runner) as tmp:
+            if job == "0.9.7":
+                seed_old(dest)
+            install(setup, dest)
+            check_payload(dest, candidate, VERSION, head, nsis=True)
+            if job == "0.9.7":
+                assert digest(dest / "server/BUILD-INFO.json") == digest(out / "BUILD-INFO.json")
+                check_overlay(dest)
+            check_legacy(dest, candidate, job)
+            retry_locked(lambda: dest.rename(tmp / "checked-history"))
+
+
+def install_v8(dest, out):
+    installation_job("combined-v8", dest, out)
+
+
+def packaged(installed: Path, candidate: Path):
+    """兼容旧入口，沿用 --seed 后的 NSIS 目录，一次验证三条历史路径。"""
+    isolated_runner(installed)
+    assert candidate.name == f"wamx-program-{VERSION}.zip"
+    check_overlay(installed)
+    for previous in LEGACY_SOURCES:
+        check_legacy(installed, candidate, previous)
 
 
 def check_native_update(installed: Path, candidate: Path, old: Path, previous: str, checksum: str):
-    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-        root = Path(tmp) / "中文 内测 [WAMX]"
+    with install_scratch(isolated_runner(installed)) as tmp:
+        root = tmp / "中文 内测 [WAMX]"
         assert digest(old) == checksum
         with zipfile.ZipFile(old) as z:
             z.extractall(root)
@@ -582,7 +709,7 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
             assert not (Path(check) / "new").exists()
         env = smoke_env(root)
         db = root / "library/library.db"
-        if previous in ("0.9.11", V8_VERSION):
+        if previous == "0.9.11" or previous in V8_SOURCES:
             # NSIS 已校验过模型。测试树与试装目录同卷，仅链接只读资源，避免再拷贝 1.5 GB。
             for folder in ("models", "tools"):
                 shutil.copytree(installed / folder, root / folder, copy_function=os.link, dirs_exist_ok=True)
@@ -592,7 +719,7 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
             check_history(db, 7)
             run_helper(root, installed, candidate, previous, env, rollback="swap")
             check_history(db, 7)
-        if previous == V8_VERSION:
+        if previous in V8_SOURCES:
             before = seed_v8(root)
             launch(root, root, previous, env)
             check_v8(root, before)
@@ -615,7 +742,7 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
             check_v8(root, before)
             print(f"PASS {previous} damaged ZIP rejected, launch failure restored old app and v8 data", flush=True)
         build = run_helper(root, installed, candidate, previous, env)
-        if previous == V8_VERSION:
+        if previous in V8_SOURCES:
             check_payload(root, candidate, VERSION, os.environ["GITHUB_SHA"])
             check_v8(root, before)
             launch(root, root, VERSION, env)
@@ -688,7 +815,7 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 assert (root / folder / "keep.txt").read_bytes() == b"untouched"
             assert not (session / "backup").exists()
             time.sleep(6)  # allow smoke-mode WebView and sidecar to release their handles
-            if previous in ("0.9.11", V8_VERSION):
+            if previous == "0.9.11" or previous in V8_SOURCES:
                 check_navigation(root, VERSION, env)
         finally:
             if worker.poll() is None:
@@ -702,7 +829,11 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--install-v8"]:
+    if sys.argv[1:2] == ["--job"]:
+        if len(sys.argv) != 5 or sys.argv[2] not in ("fresh", *V8_SOURCES, *LEGACY_SOURCES):
+            raise SystemExit("用法: --job <fresh|0.9.7|0.9.10|0.9.11|0.9.12|0.9.13> DEST OUT")
+        installation_job(sys.argv[2], Path(sys.argv[3]).resolve(), Path(sys.argv[4]).resolve())
+    elif sys.argv[1:2] == ["--install-v8"]:
         install_v8(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
     elif sys.argv[1:2] == ["--seed"]:
         seed_old(Path(sys.argv[2]).resolve())
