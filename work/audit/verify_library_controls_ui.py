@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -37,6 +38,15 @@ def geometry(rows):
     })""")
 
 
+def wait_for_intercept(p, routes, name):
+    # The skeleton can paint before Playwright delivers the route callback.
+    # Keep dispatching page events until the request is actually held.
+    deadline = time.monotonic() + 5
+    while not routes and time.monotonic() < deadline:
+        p.wait_for_timeout(20)
+    assert routes, f"未截获{name}请求"
+
+
 def skeleton(p, change, mode):
     held = []
     p.route(re.compile(r"/api/media\?"), lambda r: held.append(r), times=1)
@@ -45,6 +55,7 @@ def skeleton(p, change, mode):
     expect(loader.first).to_be_visible()
     before = geometry(loader)
     shot(p, mode)
+    wait_for_intercept(p, held, mode + " 素材")
     assert len(held) == 1, "未捕获唯一素材请求"
     held[0].continue_()
     cards = p.locator(".media-collection .card")
@@ -80,6 +91,7 @@ def loading_and_views(p, base):
     expect(second).to_have_class(re.compile("ui-thumb-err"))
     assert second.evaluate("e=>getComputedStyle(e,'::before').animationName") == "none"
     rects = geometry(cards)
+    wait_for_intercept(p, delayed, "125 封面")
     for route in delayed:
         route.continue_()
     expect(first).to_have_class(re.compile("ui-thumb-ready"))

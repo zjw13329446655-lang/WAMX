@@ -309,4 +309,4 @@ class ClipTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    paths.run_database_suite()

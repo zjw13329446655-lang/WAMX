@@ -340,10 +340,35 @@ def chapters(page, preview):
     video.evaluate("v => v.currentTime=1.6")
     expect(selected).to_have_count(0)
     expect(bar.locator("[aria-pressed=true]")).to_have_count(0)
-    video.evaluate("async v => {v.muted=true; v.currentTime=0.7; await v.play()}")
-    expect(items.first).to_have_attribute("aria-pressed", "true")
-    expect(items.last).to_have_attribute("aria-pressed", "true")
-    expect(main.last).to_have_attribute("aria-pressed", "true")
+    # 两处高亮共用同一播放时钟。按帧在浏览器内同时取证，避免两次跨进程断言跨过段尾。
+    seen = video.evaluate("""async v => {
+      const box = v.closest('.preview-body');
+      const list = box.querySelectorAll('.seg-item');
+      const bar = box.querySelectorAll('.ui-chapter-seg[aria-pressed]');
+      v.muted = true;
+      v.currentTime = .7;
+      await v.play();
+      return new Promise((resolve, reject) => {
+        const hits = [];
+        const timeout = setTimeout(() => {
+          cancelAnimationFrame(frame);
+          reject(Error('章节联动超时 ' + JSON.stringify({hits, time:v.currentTime})));
+        }, 5000);
+        function sample() {
+          const t = v.currentTime, i = hits.length ? 2 : 0;
+          const active = e => e.getAttribute('aria-pressed') === 'true';
+          if (!v.paused && !v.seeking && (i ? t >= 1.84 && t < 3.84 : t >= .4 && t < 1.4)
+              && active(list[i]) && active(bar[i])) hits.push([i, t]);
+          if (hits.length === 2) {
+            clearTimeout(timeout);
+            resolve(hits);
+          } else frame = requestAnimationFrame(sample);
+        }
+        let frame = requestAnimationFrame(sample);
+      });
+    }""")
+    print("章节播放同步高亮", seen, flush=True)
+    assert [i for i, t in seen] == [0, 2], seen
     video.evaluate("v => {v.pause(); v.currentTime=5.5}")
     expect(selected).to_have_count(0)
     expect(bar.locator("[aria-pressed=true]")).to_have_count(0)

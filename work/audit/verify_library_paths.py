@@ -7,7 +7,9 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -24,11 +26,30 @@ with (patch.object(sys, "path", [str(ROOT / "backend"), *sys.path]),
     from qcmix import api, db, library, media_paths, tasks
 
 
+_suite_root = None
+
+
+def run_database_suite():
+    """Windows 的请求线程可能在用例结束后仍持有 SQLite 句柄。由父进程收尾。"""
+    global _suite_root
+    if sys.platform == "win32":
+        if sys.argv[1:2] != ["--database-worker"]:
+            with clip_workspace("wamx-db-suite-") as root:
+                result = subprocess.run([sys.executable, "-B", sys.argv[0],
+                                         "--database-worker", str(root), *sys.argv[1:]])
+            # 不重跑用例。保留断言退出码，工作目录删除失败也必须报错。
+            raise SystemExit(result.returncode)
+        _suite_root = Path(sys.argv[2])
+        del sys.argv[1:3]
+    unittest.main(verbosity=2)
+
+
 class LibraryTest(unittest.TestCase):
     def setUp(self):
-        # ClipTest 共用此夹具。清理按后进先出顺序关闭连接、客户端并回收循环引用，
-        # 最后仅在 Windows 仍报共享/锁冲突时重试删除本次临时目录。
-        self.root = root = self.enterContext(clip_workspace("wamx-paths-"))
+        # ClipTest 共用此夹具。每例独立建库，仍按后进先出关闭连接和客户端。
+        self.root = root = (self.enterContext(clip_workspace("wamx-paths-"))
+                            if _suite_root is None else
+                            Path(tempfile.mkdtemp(prefix="wamx-paths-", dir=_suite_root)))
         self.addCleanup(gc.collect)
         lib = root / "library"
         self.enterContext(patch.multiple(
@@ -661,4 +682,4 @@ class LibraryTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    run_database_suite()
