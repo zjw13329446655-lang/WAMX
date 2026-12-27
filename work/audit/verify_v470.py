@@ -118,6 +118,46 @@ def cls_on(pg) -> bool:
     return pg.evaluate("document.documentElement.classList.contains('is-scrolling')")
 
 
+def wheel_sample(pg, target, dy: int, delay: int) -> tuple[bool, str]:
+    """从目标收到真实滚轮事件时计时，同一帧采集 class 和滑块颜色。"""
+    target.hover(timeout=8000)
+    probe = target.evaluate_handle("""(el, delay) => ({ sample: new Promise(resolve => {
+        const armed = performance.now();
+        const missing = () => {
+            el.removeEventListener("wheel", onWheel, true);
+            resolve("8 秒内目标未收到可信滚轮事件");
+        };
+        const late = () => resolve("滚轮已到达，900ms 内未取得有效显示帧");
+        const arrival = setTimeout(missing, 8000);
+        function onWheel(event) {
+            if (!event.isTrusted || event.deltaY <= 0) return;
+            const start = performance.now();
+            clearTimeout(arrival);
+            if (start - armed >= 8000) return missing();
+            el.removeEventListener("wheel", onWheel, true);
+            const frame = setTimeout(late, 900);
+            requestAnimationFrame(function read() {
+                const elapsed = performance.now() - start;
+                if (elapsed < delay) return requestAnimationFrame(read);
+                clearTimeout(frame);
+                if (elapsed >= 900) return late();
+                if (!el.isConnected) return resolve("滚轮已到达，但目标已卸载");
+                resolve([document.documentElement.classList.contains("is-scrolling"),
+                         getComputedStyle(el, "::-webkit-scrollbar-thumb").backgroundColor]);
+            });
+        }
+        el.addEventListener("wheel", onWheel, {capture: true, passive: true});
+    }) })""", delay)
+    try:
+        pg.mouse.wheel(0, dy)
+        sample = probe.evaluate("p => p.sample")
+        if isinstance(sample, str):
+            raise RuntimeError(f"{target} {sample}")
+        return sample[0], sample[1]
+    finally:
+        probe.dispose()
+
+
 def run(browser, width: int, theme: str) -> None:
     tag = f"{width}-{theme}"
     ctx = new_ctx(browser, width, theme)
@@ -131,7 +171,6 @@ def run(browser, width: int, theme: str) -> None:
         " return el && el.scrollHeight > el.clientHeight + 40; }", timeout=15000)
     pg.wait_for_timeout(300)
     body = pg.locator(".page[data-page='lib'] .content-body")
-    bb = body.bounding_box()
     w0 = body.evaluate("el => el.clientWidth")
     # 0) 滚动条宽度 6px（v4.71：由 10px 收细）
     sbw = body.evaluate("el => getComputedStyle(el, '::-webkit-scrollbar').width")
@@ -139,11 +178,9 @@ def run(browser, width: int, theme: str) -> None:
     # 1) 空闲：隐藏
     check(f"{tag}：空闲时滚动条滑块透明", alpha(thumb_bg(pg)) == 0, thumb_bg(pg))
     # 2) 滚动中：出现
-    pg.mouse.move(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
-    pg.mouse.wheel(0, 700)
-    pg.wait_for_timeout(150)
-    check(f"{tag}：滚动时 html.is-scrolling 出现", cls_on(pg))
-    check(f"{tag}：滚动时滑块不透明（alpha ≥ 0.2）", alpha(thumb_bg(pg)) >= 0.2, thumb_bg(pg))
+    active, bg = wheel_sample(pg, body, 700, 150)
+    check(f"{tag}：滚动时 html.is-scrolling 出现", active)
+    check(f"{tag}：滚动时滑块不透明（alpha ≥ 0.2）", alpha(bg) >= 0.2, bg)
     w1 = body.evaluate("el => el.clientWidth")
     check(f"{tag}：滚动条显示不引起布局抖动（clientWidth 不变）", w0 == w1, f"{w0} → {w1}")
     SHOTS.mkdir(parents=True, exist_ok=True)
@@ -156,18 +193,14 @@ def run(browser, width: int, theme: str) -> None:
     check(f"{tag}：隐藏后 clientWidth 不变", w0 == w2, f"{w0} → {w2}")
     pg.screenshot(path=str(SHOTS / f"{tag}-idle.png"))
     # 4) 筛选栏 / 抽屉表单也触发
-    side = pg.locator(".side-scroll"); sb = side.bounding_box()
-    pg.mouse.move(sb["x"] + sb["width"] / 2, sb["y"] + sb["height"] / 2)
-    pg.mouse.wheel(0, 260); pg.wait_for_timeout(120)
-    check(f"{tag}：筛选栏滚动触发 is-scrolling", cls_on(pg))
+    side = pg.locator(".side-scroll")
+    active, _ = wheel_sample(pg, side, 260, 120)
+    check(f"{tag}：筛选栏滚动触发 is-scrolling", active)
     pg.wait_for_timeout(1200)
     pg.locator(".rail [aria-label='任务后台']").click(); pg.wait_for_timeout(600)
     pg.locator(".task-next").click(); pg.wait_for_timeout(700)
-    form = pg.locator(".pack-drawer .pd-form"); fb = form.bounding_box()
-    pg.mouse.move(fb["x"] + fb["width"] / 2, fb["y"] + fb["height"] / 2)
-    pg.mouse.wheel(0, 420); pg.wait_for_timeout(120)
-    drawer_cls = cls_on(pg)
-    drawer_bg = thumb_bg(pg, ".pack-drawer .pd-form")
+    form = pg.locator(".pack-drawer .pd-form")
+    drawer_cls, drawer_bg = wheel_sample(pg, form, 420, 120)
     check(f"{tag}：抽屉表单滚动触发并显示滑块", drawer_cls and alpha(drawer_bg) >= 0.2, f"{drawer_cls} {drawer_bg}")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     ctx.close()
