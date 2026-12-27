@@ -384,7 +384,30 @@ def test_overlays_inside_card(browser) -> None:
     pg.wait_for_timeout(200)
     pg.locator(".task-next").click()
     pg.locator(".pack-drawer").wait_for(state="visible", timeout=3000)
-    pg.wait_for_timeout(500)
+    # visible 可能仍处于进场首帧。等动画结束且连续两帧位置和尺寸相同，再按原边界测量。
+    pg.locator(".pack-drawer").evaluate("""el => new Promise((resolve, reject) => {
+        let previous;
+        const start = performance.now();
+        const timeout = () => reject(new Error("5 秒内抽屉进场未结束或几何未稳定"));
+        const timer = setTimeout(timeout, 5000);
+        requestAnimationFrame(function frame() {
+            if (performance.now() - start >= 5000) return timeout();
+            if (!el.isConnected) return reject(new Error("抽屉在测量前被移除"));
+            if (el.classList.contains("packdrawer-enter-active") ||
+                el.getAnimations().some(a => a.playState !== "finished")) {
+                previous = null;
+            } else {
+                const r = el.getBoundingClientRect();
+                const current = [r.x, r.y, r.width, r.height];
+                if (previous && current.every((n, i) => n === previous[i])) {
+                    clearTimeout(timer);
+                    return resolve();
+                }
+                previous = current;
+            }
+            requestAnimationFrame(frame);
+        });
+    })""")
     drawer = rect(pg, ".pack-drawer")
     inside = drawer and drawer["x"] >= -1 and drawer["y"] >= -1 and drawer["x"] + drawer["w"] <= 1367 and drawer["y"] + drawer["h"] <= 801
     check("输出与包装抽屉在卡片内", inside, drawer and f'{drawer["x"]:.0f},{drawer["y"]:.0f} {drawer["w"]:.0f}×{drawer["h"]:.0f}')
