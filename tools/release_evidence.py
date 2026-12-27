@@ -126,6 +126,13 @@ def verify_build(base, platform, head):
     import release_pipeline as flow
 
     build = read(base / "builds" / (platform + ".json"))
+    require(type(build["attempt"]) is int and build["attempt"] >= 1
+            and build["run_id"] and build["artifact_id"]
+            and ((platform == flow.WIN and build["run_id"].isdecimal()
+                  and build["artifact_id"].isdecimal()
+                  and build["workflow"] == ".github/workflows/windows-build.yml")
+                 or (platform == flow.MAC and build["workflow"] == "local:build_mac")),
+            "构建工作流或编号不符")
     require(build["id"] == digest({k: v for k, v in build.items() if k != "id"})
             and build["platform"] == platform and build["commit"] == head
             and build["dependencies"] == fingerprint(flow.ROOT), f"{platform} 构建来源已变化")
@@ -150,7 +157,7 @@ def binding(plan, test, builds):
     sources = {item["name"]: item["sha256"] for item in plan["history"]
                if test.get("source") and item["version"] == test["source"]
                and item["platform"] == platform and item["required"]}
-    return dict(id=test["id"], commit=plan["candidate"], plan=plan["digest"],
+    return dict(id=test["id"], commit=plan["candidate"], plan=plan["digest"], command=test.get("command", ""),
                 builds=refs, sources=sources)
 
 
@@ -167,6 +174,8 @@ def record(base, bound, *, run, job, attempt, status, log, detail="", elapsed=No
     require(log.is_file() and not log.is_symlink() and log.stat().st_size, "证据文件缺失")
     require(status == "passed" or detail.strip(), "非通过项必须保留原因")
     require(status != "passed" or exit_code in (None, 0), "有失败退出码")
+    if status == "passed" and bound["command"]:
+        require(type(exit_code) is int and exit_code == 0, "命令测试须记录真实退出码")
     folder = receipt_dir(base, bound["id"]) / (str(time.time_ns()) + "-" + uuid.uuid4().hex)
     folder.mkdir(parents=True)
     shutil.copyfile(log, folder / "log")
@@ -179,15 +188,19 @@ def record(base, bound, *, run, job, attempt, status, log, detail="", elapsed=No
 def latest(base, bound):
     paths = sorted(receipt_dir(base, bound["id"]).glob("*"))
     result = {"status": "untested", "detail": "缺少匹配本次计划和候选的记录"}
+    attempts = {}
     for folder in paths:
         row = read(folder / "result.json")
         checksum = row.pop("digest")
         require(digest(row) == checksum and row["binding"]["id"] == bound["id"], "验收记录被修改")
+        # A product failure is terminal for this commit, even with new packaging or notes.
+        if row["status"] == "failed" and row["binding"]["commit"] == bound["commit"]:
+            return row
         if row["binding"] != bound:
             continue
-        # A product failure is terminal for this input. Infrastructure interruption is not.
-        if row["status"] == "failed":
-            return row
+        job = (row["run_id"], row["job"])
+        require(row["attempt"] > attempts.get(job, 0), "尝试号重复或倒退")
+        attempts[job] = row["attempt"]
         result = dict(row, evidence=str(folder.relative_to(base)))
     if "evidence" in result:
         log = base / result["evidence"] / "log"
@@ -222,6 +235,7 @@ def main():
     cli.add_argument("--job")
     cli.add_argument("--attempt", type=int)
     cli.add_argument("--detail", default="")
+    cli.add_argument("--exit-code", type=int)
     args = cli.parse_args()
     plan = read(args.base / "release-plan.json")
     release_plan.verify_plan(plan)
@@ -231,8 +245,11 @@ def main():
         require(args.id in plan["required"] and args.run and args.job and args.attempt
                 and args.log and args.status, "请指定计划内项目、运行、作业、尝试、证据、状态")
         test = next(t for t in plan["tests"] if t["id"] == args.id)
-        print(record(args.base, binding(plan, test, builds), run=args.run, job=args.job,
-                     attempt=args.attempt, log=args.log, detail=args.detail, status=args.status))
+        from release_gate import exclusive
+        with exclusive(args.base):
+            print(record(args.base, binding(plan, test, builds), run=args.run, job=args.job,
+                         attempt=args.attempt, log=args.log, detail=args.detail, status=args.status,
+                         exit_code=args.exit_code))
     else:
         summary = summarize(args.base, plan, builds)
         print(json.dumps(summary["missing"], ensure_ascii=False, indent=2))

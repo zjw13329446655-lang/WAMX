@@ -12,8 +12,7 @@
     # 预演（不联网，只列计划；顺带校验 manifest 签名）
     .venv/bin/python tools/wamx_update_upload.py upload --src releases --dry-run
 
-    # 正式上传（src 下若有 releases/ 目录则按原结构镜像；否则用 --dest-prefix 打平上传）
-    .venv/bin/python tools/wamx_update_upload.py upload --src releases --verify
+    # 正式 stable 上传须使用 release_pipeline.py publish 并核对验收记录。
 
     # 上传「三态自测」用的 manifest（可选，放在 releases/test/ 下，不影响 stable）
     .venv/bin/python tools/wamx_update_upload.py upload \
@@ -133,6 +132,13 @@ def cmd_upload(args) -> int:
     if args.dry_run:
         print("\n（--dry-run：只预演，不联网）")
         return 0
+
+    if args.bucket == DEFAULT_BUCKET:
+        for _, key in items:
+            parts = key.replace("\\", "/").strip("/").split("/")
+            if (any(x in ("", ".", "..") or "%" in x for x in parts)
+                    or parts[:2] in (["releases", "stable"], ["releases", "locks"])):
+                raise SystemExit("正式通道和发布锁仅允许由 release_pipeline.py 管理")
 
     print(f"· 连接 COS：{args.scheme}://{args.bucket}.cos.{args.region}.myqcloud.com（超时 {args.timeout}s）")
     client = make_client(args.bucket, args.region, timeout=args.timeout, scheme=args.scheme)

@@ -1,5 +1,6 @@
 """使用临时密钥、测试包和内存对象存储验收。没有生产写权限，也无需网络。"""
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,20 @@ class Store:
     def __init__(self, pair):
         self.data = dict(zip((flow.MANIFEST, flow.SIGNATURE), pair))
         self.events = []
+        self.busy = False
+
+    @contextmanager
+    def lock(self):
+        if self.busy:
+            raise ValueError("second writer")
+        self.busy = True
+        try:
+            yield
+        finally:
+            self.busy = False
+
+    def exists(self, name):
+        return name in self.data
 
     def read(self, name):
         return self.data[name]
@@ -70,7 +85,14 @@ class ReleaseTests(unittest.TestCase):
                         z.writestr(root + "Resources/server/BUILD-INFO.json", json.dumps(info))
                         z.writestr(root + "Info.plist", plistlib.dumps({"CFBundleShortVersionString": version}))
                 flow.record(d, p, meta, cls.head)
-            cls.doc = flow.prepare(cls.base, cls.head, tmp_key, "本地演练", False, cls.public)
+            # The protocol fixture supplies a synthetic review. verify_release_recovery
+            # exercises the complete gate, including real git and the signed baseline.
+            review = dict(version=version, commit=cls.head, notes="本地演练", mandatory=False,
+                          builds={p: dict(files=flow.evidence.files(cls.base / p),
+                                          build_info=flow.read(cls.base / p / "BUILD-INFO.json"))
+                                  for p in flow.PLATFORMS})
+            with patch.object(flow.gate, "authorize", return_value=review):
+                cls.doc = flow.prepare(cls.base, cls.head, tmp_key, "本地演练", False, cls.public)
         cls.candidate = flow.load_candidate(cls.base, cls.head, cls.public)
 
     @classmethod

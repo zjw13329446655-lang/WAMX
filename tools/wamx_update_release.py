@@ -42,12 +42,12 @@ manifest 结构（schema=1；2026-12-14 起 files 带 `platform`，单 manifest 
     manifest.json.minisig = 74 字节包（"Ed"+keyid+64B 签名）+ trusted comment + 全局签名；
     trusted comment 固定为 `WAMX update manifest v{version} ({channel})` —— 后端会校验前缀与版本。
 
-用法（发版时）：
+测试密钥用法（正式签发统一通过 release_pipeline.py）：
     .venv/bin/python tools/wamx_update_release.py build \
         --artifacts dist-release/0.9.0 \
         --version 0.9.0 --channel stable --notes "首个公测版" \
         --out releases --expect-commit $(git rev-parse HEAD)
-然后按 `<out>/UPLOAD.md` 里的 coscli 命令上传（需要对象存储密钥，仓库里不放）。
+不要把演练制品上传到生产存储。
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from qcmix import minisign  # noqa: E402
+from qcmix import minisign, update  # noqa: E402
 from qcmix.build_info import build_info as current_build_info  # noqa: E402
 from qcmix.version import __version__ as CODE_VERSION  # noqa: E402
 
@@ -245,7 +245,11 @@ def cmd_build(args) -> int:
                               mandatory=args.mandatory, build=manifest_build(build_meta))
     body = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
+    if Path(args.key).resolve() == DEFAULT_KEY.resolve():
+        raise SystemExit("正式签名须通过 release_pipeline.py 的双端验收门禁")
     key = json.loads(Path(args.key).read_text(encoding="utf-8"))
+    if bytes.fromhex(key["public_key"]) == minisign.parse_public_key(update.UPDATE_PUBLIC_KEY)["public_key"]:
+        raise SystemExit("正式签名须通过 release_pipeline.py 的双端验收门禁")
     trusted = f"WAMX update manifest v{args.version} ({args.channel})"
     sig = minisign.sign_payload(body, bytes.fromhex(key["secret_key"]),
                                 bytes.fromhex(key["public_key"]),

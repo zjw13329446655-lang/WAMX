@@ -1,0 +1,384 @@
+"""T08–T14. Tiny synthetic packages, temporary signing key and fault-injected memory store only."""
+from copy import deepcopy
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from verify_release_pipeline import Store
+import release_pipeline as flow
+import release_cache as cache
+import release_gate as gate
+import release_plan as planner
+import release_evidence as ev
+from qcmix import _ed25519, minisign
+
+ROOT = flow.ROOT
+HEAD = cache.package("0.9.13").commit
+NOTES = "隔离回放投递与多选"
+RUN = "810001"
+OLD = "0.9.12"
+
+
+def mark(test, **fields):
+    print(json.dumps(dict(test=test, production=False, storage="isolated", **fields),
+                     sort_keys=True, ensure_ascii=False), flush=True)
+
+
+def payload(path, platform, head, version):
+    info = dict(version=version, build_id=f"{version}+{head[:12]}", dirty=False,
+                build_commit=head, build_platform=flow.PLATFORMS[platform], model=flow.MODEL)
+    with zipfile.ZipFile(path, "x") as z:
+        if platform == "windows":
+            for name in ("WAMX.exe", "server/wamx-server.exe", "web/index.html"):
+                z.writestr(name, "rehearsal")
+            z.writestr("server/BUILD-INFO.json", json.dumps(info))
+        else:
+            root = "WAMX.app/Contents/"
+            z.writestr(root + "MacOS/WAMX", "rehearsal")
+            z.writestr(root + "Resources/server/BUILD-INFO.json", json.dumps(info))
+            z.writestr(root + "Info.plist", plistlib.dumps({"CFBundleShortVersionString": version}))
+    return info
+
+
+def make_previous(base, key, public):
+    folder = base / "previous-stable"
+    folder.mkdir()
+    doc = ev.read(cache.HISTORY)[OLD]["manifest"]
+    sources = {}
+    for item in doc["files"]:
+        path = folder / item["name"]
+        platform = "windows" if item["platform"].startswith("windows") else "mac"
+        kind = "installer" if item["kind"] == "installer" else "program"
+        if kind == "program":
+            payload(path, platform, doc["build"]["build_commit"], OLD)
+        else:
+            path.write_bytes(b"old installer")
+        item.update(size=path.stat().st_size, sha256=ev.sha(path))
+        sources[platform, kind] = path
+    body = json.dumps(doc, ensure_ascii=False).encode()
+    signature = minisign.sign_payload(body, *key, f"WAMX update manifest v{OLD} (stable)").encode()
+    (folder / "manifest.json").write_bytes(body)
+    (folder / "manifest.json.minisig").write_bytes(signature)
+    for (platform, kind), path in sources.items():
+        item = cache.package(OLD, kind, platform, folder, public_key=public)
+        target = folder / "files" / platform / item.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path.rename(target)
+    return body, signature
+
+
+def build(base, platform, attempt):
+    folder = base / platform
+    folder.mkdir()
+    installer, archive = flow.FILES[platform]
+    (folder / installer).write_bytes(f"mock {platform} installer {attempt}".encode())
+    meta = payload(folder / archive, platform, HEAD, flow.VERSION)
+    ev.write(base / "meta.json", meta)
+    flow.record(folder, platform, base / "meta.json", HEAD)
+    fields = dict(run=RUN, attempt=attempt, artifact=str(91000 + attempt), reason="fixture" if attempt > 1 else "")
+    if platform == "windows":
+        outer = base / "input.zip"
+        with zipfile.ZipFile(outer, "x") as z:
+            for p in folder.iterdir():
+                z.write(p, p.name)
+        fields.update(archive=outer, archive_sha=ev.sha(outer), workflow=".github/workflows/windows-build.yml")
+    else:
+        fields.update(workflow="local:build_mac", artifact="fixture-mac")
+    return ev.register(base, platform, HEAD, **fields)
+
+
+class RecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.template = Path(temp.name)
+        seed, key_id = os.urandom(32), os.urandom(8)
+        pub = _ed25519.publickey(seed)
+        cls.public = minisign.encode_public_key(pub, key_id)
+        ev.write(cls.template / "test-key.json", dict(key_id=key_id.hex(), public_key=pub.hex(), secret_key=seed.hex()))
+        cls.old = make_previous(cls.template, (seed, pub, key_id), cls.public)
+        mini = patch.object(flow, "MIN_INSTALLER_SIZE", 8)
+        mini.start()
+        cls.addClassCleanup(mini.stop)
+        # Reproduce a fixed past snapshot even after the product advances.
+        for attr, value in (("VERSION", "0.9.13"),
+                            ("FILES", {p: tuple(cache.package("0.9.13", k, p).name for k in
+                                               ("installer", "program")) for p in flow.PLATFORMS})):
+            mock = patch.object(flow, attr, value)
+            mock.start()
+            cls.addClassCleanup(mock.stop)
+        cls.plan = planner.build_plan(ROOT, HEAD, cls.template / "previous-stable", notes=NOTES,
+                                      public_key=cls.public)
+        planner.freeze(cls.plan, cls.template)
+        cls.builds = {p: build(cls.template, p, 1) for p in flow.PLATFORMS}
+        cls.tests = {t["id"]: t for t in cls.plan["tests"] if t["required"]}
+        cls.legacy = "windows:verify_windows_update:legacy:0.9.7"
+        cls.current = "windows:verify_windows_update:current:0.9.12"
+        assert not cls.plan["blockers"] and cls.current in cls.tests and cls.legacy in cls.tests
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name) / "fixture"
+        shutil.copytree(self.template, self.base)
+        self.key = self.base / "test-key.json"
+        self.trace = self.base / "log.txt"
+        self.live = patch.object(gate, "public_pair", return_value=self.old)
+        self.live.start()
+        self.addCleanup(self.live.stop)
+        self.builds = deepcopy(self.builds)
+
+    def note(self, name, status="passed", attempt=1):
+        bound = ev.binding(self.plan, self.tests[name], self.builds)
+        self.trace.write_text(f"synthetic {name} {status} {attempt}", "utf-8")
+        return ev.record(self.base, bound, run=RUN, job=name, attempt=attempt, log=self.trace,
+                         status=status, exit_code=0 if status == "passed" else 1, detail="fault injection")
+
+    def fill(self, except_name=None):
+        for name in self.tests:
+            if name != except_name:
+                self.note(name)
+
+    def report(self):
+        return ev.summarize(self.base, self.plan, self.builds)
+
+    def review(self):
+        decision = gate.evaluate(self.base, HEAD, NOTES, False, key=self.public)
+        ev.write(self.base / "acceptance.json", decision)
+        return decision
+
+    def sign(self, run=RUN):
+        return flow.prepare(self.base, HEAD, self.key, NOTES, False, self.public, requested_run=run)
+
+    def approved(self):
+        self.fill()
+        self.review()
+        self.sign()
+        return flow.load_candidate(self.base, HEAD, self.public)
+
+    def test_T08_block_product_failure(self):
+        self.fill(self.legacy)
+        self.note(self.legacy, "failed")
+        self.note(self.legacy, "passed", 2)
+        self.assertEqual(self.report()["missing"], {self.legacy: "failed"})
+        with self.assertRaisesRegex(ValueError, "0.9.7"):
+            self.sign()
+        restored = ev.verify_build(self.base, "windows", HEAD)
+        mark("T08", retained=restored["archive_sha256"], rejected=self.legacy, attempts=2)
+        self.assertFalse((self.base / "signed.json").exists())
+
+    def test_T09_retry_only_interrupted_job(self):
+        self.fill(self.legacy)
+        self.note(self.legacy, "interrupted")
+        first = self.report()
+        self.assertEqual(first["missing"], {self.legacy: "interrupted"})
+        self.note(self.legacy, attempt=2)
+        second = self.report()
+        self.assertFalse(second["missing"])
+        self.assertEqual(first["builds"], second["builds"])
+        changed = [k for k in self.tests if first["results"][k] != second["results"][k]]
+        self.assertEqual(changed, [self.legacy])
+        self.assertEqual(second["results"][self.current]["attempt"], 1)
+        self.assertEqual(ev.verify_build(self.base, "windows", HEAD), self.builds["windows"])
+        mark("T09", run=RUN, attempts=[1, 2], changed=changed, unchanged=len(self.tests)-1,
+             build=self.builds["windows"], extra_builds=0, new_summaries=1)
+
+    def test_T10_tag(self):
+        self.fill()
+        accepted = self.review()
+        doc = self.sign()
+        self.assertFalse(doc["mandatory"])
+        tag = "v" + flow.VERSION
+        first = gate.tag_receipt(self.base, tag, HEAD, accepted)
+        with patch.object(flow.minisign, "sign_payload", side_effect=AssertionError("duplicate sign")):
+            self.assertEqual(self.sign(), doc)
+            self.assertEqual(gate.tag_receipt(self.base, tag, HEAD, accepted), first)
+        with self.assertRaises(ValueError):
+            gate.tag_receipt(self.base, tag, "a"*40, accepted)
+        with self.assertRaises(ValueError):
+            gate.tag_receipt(self.base, "v0.9.11", HEAD, accepted)
+        with gate.exclusive(self.base), self.assertRaises(ValueError), gate.exclusive(self.base):
+            self.fail("second local writer")
+        mark("T10", reuse=first, extra_builds=0, extra_signatures=0, uploads=0)
+
+    def test_T11_identity(self):
+        self.fill()
+        decision = self.review()
+        win = self.builds["windows"]
+        with self.assertRaises(ValueError):
+            ev.verify_build(self.base, "windows", "f"*40)
+        with self.assertRaises(ValueError):
+            self.sign("990001")
+        with self.assertRaises(ValueError):
+            flow.prepare(self.base, HEAD, self.key, NOTES, True, self.public)
+        damaged = self.base / "archives" / (win["archive_sha256"] + ".zip")
+        original = damaged.read_bytes()
+        damaged.write_bytes(original[::-1])
+        with self.assertRaises(ValueError):
+            self.sign()
+        damaged.write_bytes(original)
+        index = self.base / "builds/windows.json"
+        expired = dict(win, expires_at=time.time()-1)
+        expired.pop("id")
+        ev.write(index, dict(expired, id=ev.digest(expired)))
+        with self.assertRaisesRegex(ValueError, "过期"):
+            self.sign()
+        ev.write(index, win)
+        (self.base / "windows").rename(self.base / "superseded")
+        self.builds["windows"] = build(self.base, "windows", 2)
+        report = self.report()
+        self.assertIn(self.current, report["missing"])
+        self.assertNotIn("windows:verify_build_info", report["missing"])
+        self.assertNotIn("mac:B09", report["missing"])
+        self.assertIn("mac:B02", report["missing"])
+        with self.assertRaises(ValueError):
+            self.sign()
+        mark("T11", invalidated=sorted(report["missing"]), original=decision["builds"]["windows"]["id"],
+             replacement=self.builds["windows"]["id"])
+
+    def test_T12_missing(self):
+        candidate = self.approved()
+        name = "mac:B09"
+        for i, status in enumerate(("skipped", "cancelled", "partial", "untested", "n/a"), 2):
+            self.note(name, status, i)
+            self.assertEqual(self.report()["missing"], {name: status})
+        folder = self.note(name, attempt=7)
+        (folder / "log").unlink()
+        self.assertEqual(self.report()["missing"], {name: "invalid"})
+        # Enter the same paths as CLI auto/prepare with both directories populated.
+        from argparse import Namespace
+        original_prepare = flow.prepare
+        def with_test_key(*args, **kwargs):
+            return original_prepare(*args, public_key=self.public, **kwargs)
+        with patch.dict(os.environ, CI=""), patch.object(flow, "check_source", return_value=HEAD), \
+                patch.object(flow, "prepare", side_effect=with_test_key):
+            for mode, run in (("auto", "latest"), ("prepare", RUN), ("prepare", None)):
+                args = Namespace(action=mode, run=run, key=self.key, notes=NOTES, mandatory=False)
+                with self.assertRaisesRegex(ValueError, "mac:B09"):
+                    flow.execute(args, self.base, HEAD)
+            store = Store(self.old)
+            with self.assertRaisesRegex(ValueError, "mac:B09"):
+                flow.promote(candidate, store, self.public, base=self.base, head=HEAD,
+                             confirm=hashlib.sha256(candidate[0]).hexdigest())
+            self.assertFalse(store.events)
+        mark("T12", rejected=["auto", "prepare --run", "prepare existing", "publish"],
+             missing=self.report()["missing"], writes=0)
+
+    def test_T13_upload(self):
+        candidate = self.approved()
+        paths = [x[1] for x in candidate[2]]
+        class Interrupted(Store):
+            partial = True
+            def upload(inner, name, file):
+                if name == paths[2] and inner.partial:
+                    inner.partial = False
+                    raise ConnectionResetError("multipart interrupted")
+                super().upload(name, file)
+        store = Interrupted(self.old)
+        def promote():
+            with patch.dict(os.environ, CI=""):
+                return flow.promote(candidate, store, self.public, base=self.base, head=HEAD,
+                                    confirm=hashlib.sha256(candidate[0]).hexdigest())
+        with self.assertRaises(ConnectionResetError):
+            promote()
+        self.assertEqual(store.events, paths[:2])
+        self.assertEqual(promote(), "pending-client-verification")
+        self.assertEqual(promote(), "pending-client-verification")
+        self.assertEqual(store.events, paths + [flow.SIGNATURE, flow.MANIFEST])
+        # Model the separate post-release operator records. No native OS is claimed.
+        self.assertFalse((self.base / "post-release.json").exists())
+        claim = dict(commit=HEAD, manifest=hashlib.sha256(candidate[0]).hexdigest(), results={})
+        for p in flow.PLATFORMS:
+            for case in ("discovery", "no-repeat", "isolated-upgrade", "rollback"):
+                claim["results"][p + ":" + case] = dict(mode="native", log=self.trace.name, status="passed",
+                                                         sha256=ev.sha(self.trace))
+        case = claim["results"]["windows:isolated-upgrade"]
+        with patch.object(gate, "public_pair", return_value=candidate[:2]):
+            case["mode"] = "simulated"
+            ev.write(self.base / "post-check.json", claim)
+            with self.assertRaisesRegex(ValueError, "非实装"):
+                gate.complete(self.base, HEAD, self.base, store.matches, key=self.public)
+            case["mode"] = "native"
+            ev.write(self.base / "post-check.json", claim)
+            gate.complete(self.base, HEAD, self.base, store.matches, key=self.public)
+        self.assertEqual(ev.read(self.base / "post-release.json")["status"], "verified")
+        mark("T13", attempts=3, reused=paths[:2], events=store.events, journal_entries=len(list(
+             (self.base / "promotion").glob("*-verified.json"))))
+
+    def test_T12_legacy_tools_cannot_write_stable(self):
+        from argparse import Namespace
+        import wamx_update_release as legacy
+        import wamx_update_upload as upload
+        args = Namespace(bucket=upload.DEFAULT_BUCKET, region=upload.DEFAULT_REGION, src=self.base,
+                         dest_prefix="releases/stable", dry_run=False)
+        with patch.object(upload, "collect", return_value=[
+                (self.base / "meta.json", "releases/stable/manifest.json.minisig")]), patch.object(upload, "make_client") as client:
+            with self.assertRaisesRegex(SystemExit, "release_pipeline"):
+                upload.cmd_upload(args)
+            client.assert_not_called()
+        self.assertEqual(legacy.DEFAULT_KEY.name, "wamx-update-secret.json")
+        with self.assertRaisesRegex(ValueError, "真实退出码"):
+            ev.record(self.base, ev.binding(self.plan, self.tests[self.current], self.builds),
+                      run=RUN, job=self.current, attempt=1, status="passed", log=self.base / "meta.json")
+
+    def test_T14_uncertain_switch(self):
+        candidate = self.approved()
+        body, sig, _ = candidate
+        class Fault(Store):
+            def put(inner, name, data):
+                if name == flow.MANIFEST:
+                    raise TimeoutError("between writes")
+                super().put(name, data)
+        store = Fault(self.old)
+        with self.assertRaises(TimeoutError):
+            flow.promote(candidate, store, self.public)
+        self.assertEqual((store.read(flow.MANIFEST), store.read(flow.SIGNATURE)), self.old)
+        flow.signed_manifest(*self.old, self.public)
+        class Concurrent(Store):
+            def put(inner, name, data):
+                super().put(name, data)
+                if name == flow.SIGNATURE:
+                    inner.data[flow.MANIFEST] = b"another writer"
+        third = Concurrent(self.old)
+        with self.assertRaises(ValueError):
+            flow.promote(candidate, third, self.public)
+        self.assertEqual(third.read(flow.MANIFEST), b"another writer")
+        self.assertNotIn(flow.MANIFEST, third.events)
+        with third.lock(), self.assertRaises(ValueError):
+            flow.promote(candidate, third, self.public)
+        class LostAck(Store):
+            def put(inner, name, data):
+                super().put(name, data)
+                if name == flow.MANIFEST:
+                    raise TimeoutError("written but ack lost")
+        lost = LostAck(self.old)
+        self.assertEqual(flow.promote(candidate, lost, self.public), "pending-client-verification")
+        self.assertEqual(lost.events.count(flow.MANIFEST), 1)
+        self.assertEqual((lost.read(flow.MANIFEST), lost.read(flow.SIGNATURE)), (body, sig))
+        # A fresh process encountering an unknown mixed pair may not write anything.
+        mixed = Store((self.old[0], sig))
+        journal = self.base / "promotion"
+        with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
+            flow.promotion.switch(candidate, mixed, self.public, previous=self.old, journal=journal)
+        self.assertFalse(mixed.events)
+        ev.write(journal / "1-switching.json", dict(candidate=flow.promotion.checksum(body),
+                 previous=flow.promotion.checksum(self.old[0]), signature=flow.promotion.checksum(sig)))
+        with self.assertRaisesRegex(ValueError, "已恢复旧签名对"):
+            flow.promotion.switch(candidate, mixed, self.public, previous=self.old, journal=journal)
+        self.assertEqual(mixed.events, [flow.SIGNATURE])
+        self.assertEqual(mixed.read(flow.SIGNATURE), self.old[1])
+        mark("T14", restored_old=True, concurrent_writer_preserved=True, lost_ack_manifest_writes=1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

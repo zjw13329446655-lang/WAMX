@@ -13,6 +13,11 @@ import sys
 import tempfile
 import time
 import zipfile
+import uuid
+
+import release_evidence as evidence
+import release_gate as gate
+import release_promotion as promotion
 
 from release_model import MODEL, ensure_model, sha
 from qcmix import minisign, update
@@ -175,15 +180,34 @@ def fetch_windows(dest, head, run_id):
         if runs[0]["status"] != "completed":
             subprocess.run(command + ["watch", str(run_id), "--repo", REPO, "--exit-status",
                                       "--interval", "20"], timeout=6400, check=True)
-    query = command + ["view", str(run_id), "--repo", REPO, "--json",
-                       "headSha,conclusion,workflowName,headBranch"]
-    result = json.loads(subprocess.check_output(query))
-    require(result["conclusion"] == "success" and result["workflowName"] == "windows-build"
-            and result["headSha"] == head and result["headBranch"] in ("main", "v" + VERSION),
-            "仅接收同一提交的 main 或版本标签成功构建")
-    subprocess.run(command + ["download", str(run_id), "--repo", REPO,
-                              "--name", f"WAMX-windows-{head}", "--dir", dest], check=True)
+    require(str(run_id).isdecimal(), "运行编号无效")
+    api = [gh, "api", f"repos/{REPO}/actions/runs/{run_id}"]
+    run = json.loads(subprocess.check_output(api))
+    require(run["conclusion"] == "success" and run["status"] == "completed"
+            and run["id"] == int(run_id) and run["repository"]["full_name"] == REPO
+            and run["head_repository"]["full_name"] == REPO
+            and run["path"] == ".github/workflows/windows-build.yml"
+            and run["event"] in ("push", "workflow_dispatch") and run["head_sha"] == head
+            and run["head_branch"] in ("main", "v" + VERSION), "仅接收同仓同提交的正式成功构建")
+    data = json.loads(subprocess.check_output([*api[:-1], api[-1] + "/artifacts?per_page=100"]))
+    artifact, = [a for a in data["artifacts"] if a["name"] == f"WAMX-windows-{head}"]
+    require(data["total_count"] == len(data["artifacts"]) and artifact["expired"] is False
+            and artifact["workflow_run"]["id"] == run["id"] and artifact["workflow_run"]["head_sha"] == head
+            and artifact["created_at"] >= run["run_started_at"]
+            and artifact["digest"].startswith("sha256:") and int(artifact["id"]) > 0,
+            "制品已过期、来源尝试或摘要不明")
+    folder = dest.parent
+    path = folder / "artifact.zip"
+    with path.open("xb") as out:
+        subprocess.run([gh, "api", f"repos/{REPO}/actions/artifacts/{int(artifact['id'])}/zip"],
+                       stdout=out, check=True, timeout=1800)
+    expected = artifact["digest"][7:]
+    require(path.stat().st_size == artifact["size_in_bytes"], "候选大小错误")
+    dest.mkdir()
+    evidence.check_archive(path, expected, [*FILES[WIN], "BUILD-INFO.json", "SHA256SUMS.txt"], dest)
     check_artifacts(dest, WIN, head)
+    return dict(run=run_id, attempt=run["run_attempt"], artifact=artifact["id"],
+                workflow=run["path"], archive=path, archive_sha=expected)
 
 
 def signed_manifest(body, signature, key):
@@ -197,7 +221,18 @@ def signed_manifest(body, signature, key):
     return doc
 
 
-def prepare(base, head, key_path, notes, mandatory, public_key=update.UPDATE_PUBLIC_KEY):
+def prepare(base, head, key_path, notes, mandatory, public_key=update.UPDATE_PUBLIC_KEY, *, requested_run=None):
+    accepted = gate.authorize(base, head, notes, mandatory, requested_run=requested_run, key=public_key)
+    out = base / "candidate"
+    if out.exists():
+        body, _, _ = load_candidate(base, head, public_key)
+        doc = json.loads(body)
+        gate.verify_doc(doc, accepted)
+        binding = read(base / "signed.json")
+        require(binding == {"acceptance": evidence.digest(accepted), "manifest": hashlib.sha256(body).hexdigest()},
+                "已有签名与本次验收不一致")
+        return doc
+    require(not os.environ.get("CI") or public_key != update.UPDATE_PUBLIC_KEY, "禁止 CI 正式签名")
     items, builds = [], {}
     for platform in PLATFORMS:
         folder = base / platform
@@ -212,15 +247,22 @@ def prepare(base, head, key_path, notes, mandatory, public_key=update.UPDATE_PUB
     manifest = release.build_manifest(VERSION, "stable", notes, "0.1.0", items,
                                       mandatory=mandatory, build=info)
     body = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+    gate.verify_doc(manifest, accepted)
     key = read(key_path)
+    require(bytes.fromhex(key["public_key"]) == minisign.parse_public_key(public_key)["public_key"],
+            "签名公钥与预期不一致")
     sig = minisign.sign_payload(body, bytes.fromhex(key["secret_key"]), bytes.fromhex(key["public_key"]),
                                 bytes.fromhex(key["key_id"]), f"WAMX update manifest v{VERSION} (stable)").encode()
     signed_manifest(body, sig, public_key)
     # 只写清单和签名。大文件保持在经过校验的两个独立目录，不递归上传。
-    out = base / "candidate"
-    out.mkdir(exist_ok=True)
-    (out / "manifest.json.minisig").write_bytes(sig)
-    (out / "manifest.json").write_bytes(body)
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        staged = Path(tmp) / "pair"
+        staged.mkdir()
+        (staged / "manifest.json.minisig").write_bytes(sig)
+        (staged / "manifest.json").write_bytes(body)
+        evidence.write(base / "signed.json", dict(acceptance=evidence.digest(accepted),
+                                                  manifest=hashlib.sha256(body).hexdigest()))
+        staged.rename(out)
     print(f"候选版 {info['build_id']} · 强制更新 {mandatory} · 仅本地签名")
     return manifest
 
@@ -251,52 +293,49 @@ MANIFEST = "releases/stable/manifest.json"
 SIGNATURE = MANIFEST + ".minisig"
 
 
-def promote(candidate, store, key=update.UPDATE_PUBLIC_KEY):
-    """先验证旧版，再上传和回读四个版本文件，最后切换签名与清单。"""
-    body, sig, plan = candidate
-    new = signed_manifest(body, sig, key)
-    previous = store.read(MANIFEST), store.read(SIGNATURE)
-    old = signed_manifest(*previous, key)
-    require(update.parse_version(new["version"]) > update.parse_version(old["version"]),
-            "线上版本相同或更高，禁止覆盖。请增加版本号")
-    for file, path, digest in plan:
-        store.upload(path, file)
-        require(store.matches(path, digest), f"远端文件校验失败 {file.name}")
-    require((store.read(MANIFEST), store.read(SIGNATURE)) == previous, "线上版本已发生变化，请重新核对")
-    try:
-        store.put(SIGNATURE, sig)
-        store.put(MANIFEST, body)
-        require((store.read(MANIFEST), store.read(SIGNATURE)) == (body, sig), "线上清单回读失败")
-    except Exception:
-        # 避免覆盖另一个发布进程的新版本。客户端遇到暂时不匹配的签名会保持原版。
-        current = store.read(MANIFEST), store.read(SIGNATURE)
-        if current[0] in (previous[0], body) and current[1] in (previous[1], sig):
-            store.put(SIGNATURE, previous[1])
-            store.put(MANIFEST, previous[0])
-            require((store.read(MANIFEST), store.read(SIGNATURE)) == previous, "旧版回滚需要人工核实")
-        raise
+def promote(candidate, store, key=update.UPDATE_PUBLIC_KEY, *, base=None, head=None, confirm=None):
+    body, sig, _ = candidate
+    doc = signed_manifest(body, sig, key)
+    if key != update.UPDATE_PUBLIC_KEY and not isinstance(store, CosStore) and base is None:
+        # Original isolated test API. No COS client or production signature is accepted.
+        return promotion.switch(candidate, store, key)
+    require(base and head and not os.environ.get("CI"), "必须在本地核对验收记录")
+    require(hashlib.sha256(body).hexdigest() == confirm, "确认摘要与签名清单不一致")
+    require((store is not None and not isinstance(store, CosStore)) or key == update.UPDATE_PUBLIC_KEY,
+            "演练不可使用生产存储")
+    def recheck():
+        if key == update.UPDATE_PUBLIC_KEY:
+            require(check_source() == head and base == ROOT / "dist-release" / head, "最终提交或目录不符")
+        accepted = gate.authorize(base, head, doc["notes"], doc["mandatory"], key=key, check_live=False)
+        gate.verify_doc(doc, accepted)
+        require(read(base / "signed.json") == dict(acceptance=evidence.digest(accepted), manifest=confirm),
+                "签名与验收记录不一致")
+    recheck()
+    if store is None:
+        store = CosStore()
+    return promotion.switch(candidate, store, key, previous=gate.previous(base), journal=base / "promotion",
+                            before_switch=recheck)
 
 
-class CosStore:
+class CosStore(promotion.RemoteLock):
     def __init__(self):
         self.bucket = upload.DEFAULT_BUCKET
         self.client = upload.make_client(self.bucket, upload.DEFAULT_REGION, timeout=120)
 
     def read(self, path):
-        return update._http_get(f"{update.DEFAULT_BASE_URL}/{path}")
-
-    def put(self, path, body):
-        self.client.put_object(Bucket=self.bucket, Key=path, Body=body, CacheControl="no-cache, max-age=0",
-                               ContentType=upload.CONTENT_TYPES[Path(path).suffix])
+        return update._http_get(f"{update.DEFAULT_BASE_URL}/{path}?check={time.time_ns()}")
 
     def upload(self, path, file):
-        self.client.upload_file(Bucket=self.bucket, Key=path, LocalFilePath=str(file),
-                                PartSize=8, MAXThread=4, ContentType="application/octet-stream",
-                                CacheControl="public, max-age=86400")
+        from release_parts import upload as upload_parts
+        return upload_parts(self, path, file)
 
-    def matches(self, path, digest):
+    @staticmethod
+    def matches(path, digest):
         import urllib.request
-        with urllib.request.urlopen(f"{update.DEFAULT_BASE_URL}/{path}", timeout=120) as response:
+        url = f"{update.DEFAULT_BASE_URL}/{path}?check={time.time_ns()}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Cache-Control": "no-cache"}),
+                                    timeout=120) as response:
+            require(response.geturl() == url, "回读来源发生变化")
             h = hashlib.sha256()
             for chunk in iter(lambda: response.read(1024 * 1024), b""):
                 h.update(chunk)
@@ -308,6 +347,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     for p in PLATFORMS:
         actions.add_parser(p)
+    receive = actions.add_parser("receive", help="仅接收并保存已验证的 Windows 归档")
+    receive.add_argument("--run", required=True)
     for action in ("prepare", "auto"):
         candidate = actions.add_parser(action, help="本地验收和签名" if action == "prepare"
                                        else "本机打包 Mac，等待 Windows 构建并合并验收")
@@ -321,6 +362,11 @@ def main():
     args = parser.parse_args()
     head = check_source()
     base = ROOT / "dist-release" / head
+    with gate.exclusive(base):
+        execute(args, base, head)
+
+
+def execute(args, base, head):
     if args.action in PLATFORMS or (args.action == "auto" and not (base / MAC).exists()):
         platform = MAC if args.action == "auto" else args.action
         parent = base / platform
@@ -331,31 +377,38 @@ def main():
             (build_mac if platform == MAC else build_windows)(dest, head)
             require(head == check_source(), "构建中源码发生变化")
             dest.rename(parent)
+            if platform == MAC:
+                evidence.register(base, MAC, head, run=uuid.uuid4().hex, attempt=1,
+                                  artifact=uuid.uuid4().hex, workflow="local:build_mac")
             print(parent)
         if args.action != "auto":
             return
     require(not os.environ.get("CI"), "正式签名与发布只能在本地执行")
-    if args.action in ("auto", "prepare"):
-        if args.action == "auto" and args.run == "latest" and (base / WIN).exists():
-            args.run = None
-        if args.run:
+    if args.action in ("auto", "prepare", "receive"):
+        if args.run and not (base / WIN).exists():
             require(args.run == "latest" or args.run.isdecimal(), "请提供数字运行编号或 latest")
             require(not (base / WIN).exists(), "已有 Windows 产物，禁止覆盖")
             base.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=base) as tmp:
                 folder = Path(tmp) / WIN
-                fetch_windows(folder, head, args.run)
+                info = fetch_windows(folder, head, args.run)
                 folder.rename(base / WIN)
+                evidence.register(base, WIN, head, **info)
+        if args.action == "receive":
+            result = evidence.verify_build(base, WIN, head)
+            require(args.run in ("latest", result["run_id"]), "已保存其他运行，禁止覆盖")
+            print(result["artifact_id"], result["id"])
+            return
         require(head == check_source(), "构建过程中源码有变化")
         require(args.notes.strip(), "需要填写用户可读的更新说明")
-        prepare(base, head, args.key, args.notes, args.mandatory)
+        prepare(base, head, args.key, args.notes.strip(), args.mandatory, requested_run=args.run)
         path = base / "candidate/manifest.json"
         print("请先验收双端，再确认发布", path, sha(path))
         return
     verified = load_candidate(base, head)
     require(hashlib.sha256(verified[0]).hexdigest() == args.confirm, "确认摘要与签名清单不一致")
-    promote(verified, CosStore())
-    print("正式通道回读已通过", VERSION)
+    print(promote(verified, None, base=base, head=head, confirm=args.confirm))
+    print("清单、签名和四包回读通过。仍需验收旧版发现、新版无提示、隔离升级和回退点", VERSION)
 
 
 if __name__ == "__main__":
