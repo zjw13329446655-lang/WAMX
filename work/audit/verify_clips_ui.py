@@ -50,7 +50,7 @@ def exercise(page, port, lib, root):
     mid = tasks.scanned_video(job, api, video)["id"]
     assert not api("/api/frameworks")
     tasks.open_fixture_page(page, base)
-    page.reload()
+    page.reload(timeout=30000)
     page.locator("#splash").wait_for(state="hidden", timeout=8000)
     assert page.evaluate("[0,59.99,60,3723.25,null].map(videoClock)") == [
         "00:00.00", "00:59.99", "01:00.00", "01:02:03.25", "--:--.--"]
@@ -80,10 +80,30 @@ def exercise(page, port, lib, root):
     expect(start).to_have_value("0.00")
     page.keyboard.press("i")
     expect(start).to_have_value("12.37")
-    page.keyboard.press("Space")
-    page.wait_for_function("!window.testVideo.paused")
-    page.keyboard.press("Space")
-    page.wait_for_function("window.testVideo.paused")
+    # Setting currentTime and the display clock does not mean Chromium has
+    # completed the seek. Verify the decoded frame before exercising Space.
+    page.wait_for_function("""() => {
+        const v = window.testVideo;
+        return !v.seeking && v.readyState >= 2 && v.paused && !v.error &&
+               Math.abs(v.currentTime - 12.37) < .001;
+    }""")
+    player.evaluate("""v => {
+        window.trimEvents = [];
+        for (const event of ["play", "playing", "pause", "ended", "error", "waiting"]) {
+            v.addEventListener(event, () => window.trimEvents.push([event, v.currentTime]));
+        }
+    }""")
+    try:
+        page.keyboard.press("Space")
+        page.wait_for_function("!window.testVideo.paused")
+        page.keyboard.press("Space")
+        page.wait_for_function("window.testVideo.paused")
+        assert not player.evaluate("v => v.ended || !!v.error"), "未通过空格键暂停"
+    finally:
+        print("Space playback", player.evaluate("""v => ({
+            events: window.trimEvents, paused: v.paused, seeking: v.seeking, time: v.currentTime,
+            ready: v.readyState, error: v.error?.code, focus: document.activeElement?.tagName
+        })"""), flush=True)
     page.keyboard.press("o")
     assert float(end.input_value()) >= 12.37
     start.fill("1.23")

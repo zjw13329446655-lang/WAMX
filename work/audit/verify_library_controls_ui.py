@@ -5,7 +5,6 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -46,6 +45,7 @@ def skeleton(p, change, mode):
     expect(loader.first).to_be_visible()
     before = geometry(loader)
     shot(p, mode)
+    assert len(held) == 1, "未捕获唯一素材请求"
     held[0].continue_()
     cards = p.locator(".media-collection .card")
     expect(cards).to_have_count(60)
@@ -67,7 +67,14 @@ def loading_and_views(p, base):
     delayed = []
     p.route(base + "/api/thumb/125", lambda r: delayed.append(r))
     p.route(base + "/api/thumb/124", lambda r: r.fulfill(status=404))
-    skeleton(p, lambda: server.open_fixture_page(p, base), "grid")
+    # This case intentionally holds the media response and first thumbnail.
+    # The full load event can depend on them. Release both before waiting for it.
+    def navigate():
+        response = p.goto(base + "/?frame=frameless&glass=brand",
+                          wait_until="domcontentloaded", timeout=30000)
+        assert response is not None and response.status == 200, "素材库测试首页响应异常"
+
+    skeleton(p, navigate, "grid")
     p.locator("#splash").wait_for(state="hidden")
     expect(first).to_have_class(re.compile("ui-thumb-loading"))
     expect(second).to_have_class(re.compile("ui-thumb-err"))
@@ -78,6 +85,8 @@ def loading_and_views(p, base):
     expect(first).to_have_class(re.compile("ui-thumb-ready"))
     p.unroute(base + "/api/thumb/125")
     p.unroute(base + "/api/thumb/124")
+    p.wait_for_load_state("load", timeout=30000)
+    print("PASS 07 释放媒体、封面后完成整页加载", flush=True)
     ready = geometry(cards)
     assert rects == ready, ("慢图加载前后", rects, ready)
     for control in (".lib-origin select", ".lib-sort select", ".lib-footer select"):
@@ -224,8 +233,8 @@ def rename(p, base, lib, requests):
 
 
 def run(browser, width, height, theme, scale):
-    with TemporaryDirectory(prefix="wamx-g2-") as tmp:
-        root = server.CACHE = Path(tmp).resolve()
+    with server.clip_workspace("wamx-g2-") as root:
+        server.CACHE = root
         lib = root / "library"
         os.environ.update(QCMIX_LIBRARY_DIR=str(lib), QCMIX_DATA_ROOT=str(root / "data"),
                           WAMX_DATA_ROOT=str(root / "data"), QCMIX_OUTPUT_DIR=str(root / "out"),
@@ -233,9 +242,8 @@ def run(browser, width, height, theme, scale):
         seed(lib)
         port = server.free_port()
         base = f"http://127.0.0.1:{port}"
-        proc = server.start_server(lib, port)
         print(base, width, height, theme, scale, flush=True)
-        try:
+        with server.clip_server(lib, port):
             with browser.new_context(viewport={"width":width,"height":height}, color_scheme=theme,
                                      device_scale_factor=scale,
                                      reduced_motion="reduce" if theme=="dark" else "no-preference") as ctx:
@@ -255,9 +263,6 @@ def run(browser, width, height, theme, scale):
                     shot(p, "异常")
                     print("页面异常", errors, "写入", requests, flush=True)
                     raise
-        finally:
-            proc.terminate()
-            proc.wait(timeout=10)
 
 
 if __name__ == "__main__":

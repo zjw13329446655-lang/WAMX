@@ -5,7 +5,6 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -368,8 +367,8 @@ def exercise(p, lib, base, video_a, video_b):
 
 
 def main():
-    with TemporaryDirectory(prefix="wamx-drop-ui-") as temp:
-        root = server.CACHE = Path(temp).resolve()
+    with tasks.clip_workspace("wamx-drop-ui-") as root:
+        server.CACHE = tasks.CACHE = root
         lib = root / "library"
         os.environ.update(WAMX_UPDATE_DISABLE="1", WAMX_JY_SESSION="", WAMX_DATA_ROOT=str(root / "home"),
                           QCMIX_DATA_ROOT=str(root / "data"), QCMIX_LIBRARY_DIR=str(lib),
@@ -378,8 +377,9 @@ def main():
         server.make_video(a, 1.2)
         server.make_video(b, 1.5, "smptebars")
         port = server.free_port()
-        proc = server.start_server(lib, port)
-        try:
+        # On Windows a venv launcher can exit before its server closes library.db.
+        # Wait for the actual server to drain before cleaning the isolated library.
+        with tasks.clip_server(lib, port):
             with sync_playwright() as pw:
                 browser = pw.chromium.launch()
                 try:
@@ -388,9 +388,6 @@ def main():
                     exercise(page, lib, f"http://127.0.0.1:{port}", a, b)
                 finally:
                     browser.close()
-        finally:
-            proc.terminate()
-            proc.wait(timeout=10)
 
 
 if __name__ == "__main__":
