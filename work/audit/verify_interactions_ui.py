@@ -158,18 +158,44 @@ def search(page, scope, tag, rows, adjacent, api, name):
     """四个入口检验同一场景。框架选材按回车才提交，另三处也支持自动搜索。"""
     field = scope.locator(".ui-rubber-search input")
     expect(rows).to_have_count(2)
+    # 焦点切换可能取消旧过渡并启动新过渡。每轮重读搜索框子树和弹窗祖先，
+    # 连续两帧无待完成动画且输入框矩形不变，才测量相邻控件。
+    settle = """async el => {
+      let timer, last;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('搜索框布局在 4 秒内未稳定')), 4000);
+      });
+      try {
+        for (;;) {
+          await Promise.race([new Promise(requestAnimationFrame), deadline]);
+          if (!el.isConnected) throw new Error('搜索框已从页面移除');
+          const animations = el.parentElement.getAnimations({subtree:true});
+          for (let node = el.parentElement.parentElement; node; node = node.parentElement)
+            animations.push(...node.getAnimations());
+          const active = animations.filter(a => a.playState !== 'finished' &&
+                                                   a.effect.getTiming().iterations !== Infinity);
+          if (active.length) {
+            last = undefined;
+            await Promise.race([Promise.all(active.map(a => a.finished.catch(error => {
+              if (!(a instanceof CSSTransition || a instanceof CSSAnimation) ||
+                  !(error instanceof DOMException && error.name === 'AbortError')) throw error;
+            }))), deadline]);
+            continue;
+          }
+          const {x, y, width, height} = el.getBoundingClientRect();
+          const rect = [x, y, width, height];
+          if (last && rect.every((value, i) => value === last[i])) return;
+          last = rect;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }"""
     field.blur()
-    # 等待弹窗入场和搜索框回缩都结束，避免量到动画中的矩形。
-    field.evaluate("""el => new Promise(resolve => requestAnimationFrame(() => {
-      let animations = [];
-      for (let node = el; node; node = node.parentElement) animations.push(...node.getAnimations());
-      Promise.allSettled(animations.filter(a => a.effect.getTiming().iterations !== Infinity)
-                                  .map(a => a.finished)).then(resolve);
-    }))""")
+    field.evaluate(settle)
     before = adjacent.bounding_box()
     field.focus()
-    # 页头与弹窗搜索动画为 320ms。
-    field.evaluate("el => Promise.all(el.parentNode.getAnimations({subtree:true}).map(a=>a.finished))")
+    field.evaluate(settle)
     after = adjacent.bounding_box()
     assert abs(before["x"] - after["x"]) < 1 and abs(before["y"] - after["y"]) < 1, (name, before, after)
     expect(adjacent).to_be_in_viewport()
