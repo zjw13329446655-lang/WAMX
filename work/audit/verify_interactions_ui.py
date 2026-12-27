@@ -346,7 +346,7 @@ def check_batch_tag_geometry(dialog):
 def library(page, base, reduced):
     lib = page.locator("[data-page=lib]")
     rows = lib.locator(".media-collection .card")
-    page.goto(base + "/?frame=frameless&glass=brand")
+    server.open_fixture_page(page, base)
     page.locator("#splash").wait_for(state="hidden")
     expect(rows).to_have_count(2)
     resources = page.evaluate("performance.getEntriesByType('resource').map(r=>r.name)")

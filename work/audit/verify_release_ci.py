@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import release_ci as ci
 import release_local as local
+
+
+class WindowProbeTests(unittest.TestCase):
+    def test_delayed_native_title_and_ipc_errors(self):
+        script = Path(__file__).parent / "fixtures" / "window_probe.cjs"
+        subprocess.run(["node", str(script)], check=True, timeout=20)
 
 
 class TransportTests(unittest.TestCase):

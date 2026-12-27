@@ -87,7 +87,7 @@ def groups(plan):
             require(group in {"fresh", "0.9.7", "0.9.10", "0.9.11", "0.9.12", "0.9.13"}
                     and group not in installs, "不支持或重复的升级来源")
             installs[group] = [t]
-        elif mode in {"regression", "engineering"} or t["id"] == "windows:cargo-test":
+        elif mode in {"regression", "engineering"} or t["id"] in {"windows:static", "windows:cargo-test"}:
             if mode == "regression":
                 group, = [g for g, domains in DOMAINS.items() if t["module"] in domains]
             else:
@@ -286,7 +286,10 @@ def test_group(ctx, plan, group):
         result["candidate"] = read(temp() / "candidate.json")
         result["history"] = [read(p) for p in sorted(temp().glob("history-*.json"))]
     for t in items:
-        if group == "rust":
+        if t["id"] == "windows:static":
+            args = ["git", "diff", "--check", plan["baseline"], ctx["commit"]]
+            print(" ".join(args), flush=True)
+        elif group == "rust":
             args = ["cargo", "test", "--locked", "--manifest-path", "desktop/tauri/src-tauri/Cargo.toml"]
         else:
             require(re.fullmatch(r"work/audit/verify_\w+\.py", t["script"]), "计划脚本路径异常")

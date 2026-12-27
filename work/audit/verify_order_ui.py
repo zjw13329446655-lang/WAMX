@@ -221,7 +221,7 @@ def exercise(page, base, lib):
               "原位/边界/取消 0 写，拖放和键盘各 1 写，失败各 1 次恢复，过期 409、重复 400，F2 焦点正常")
 
     baseline = data()
-    page.goto(base + "/?frame=frameless&glass=brand")
+    server.open_fixture_page(page, base)
     page.locator("#splash").wait_for(state="hidden")
     for key in LISTS:
         sort(key)

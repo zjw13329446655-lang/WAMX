@@ -21,7 +21,7 @@ def exercise(page, url: str, target: Path):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("request", lambda req: writes.append(req.url) if req.method in ("POST", "PUT") else None)
     page.set_default_timeout(15000)
-    page.goto(url)
+    tasks.open_fixture_url(page, url)
     page.locator("#splash").wait_for(state="hidden")
     page.evaluate("""target => window.__TAURI__ = {core:{async invoke(cmd, args) {
         if (cmd !== "plugin:dialog|open" || !args.options.directory || args.options.multiple) throw Error();

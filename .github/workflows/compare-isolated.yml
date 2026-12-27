@@ -1,0 +1,43 @@
+name: Windows isolated schedule comparison
+run-name: Paired Windows regression · ${{ github.sha }}
+on:
+  push:
+    branches: ['codex/isolated-comparison/*']
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: >-
+      github.event.repository.private &&
+      github.repository == 'zjw13329446655-lang/WAMX-release-rehearsal-20261227' &&
+      github.ref == format('refs/heads/codex/isolated-comparison/{0}', github.sha)
+    name: compare-${{ matrix.sample }}-${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [replay, style]
+        group: [legacy, platform, editing, delivery]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      WAMX_SKIP_SINGLE_INSTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: regression
+      - name: Compare signed replay
+        env:
+          GROUP: ${{ matrix.group }}
+          SAMPLE: ${{ matrix.sample }}
+        run: python -B -u tools/compare_windows_schedules.py

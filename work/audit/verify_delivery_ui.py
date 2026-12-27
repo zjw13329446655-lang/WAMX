@@ -105,7 +105,7 @@ class Desktop:
         self.receipt = None
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.route("**/*", self.route)
-        page.goto(self.url + "/?shell=tauri&frame=frameless")
+        tasks.open_fixture_url(page, self.url + "/?shell=tauri&frame=frameless")
         page.locator("#splash").wait_for(state="hidden")
         page.evaluate("""target => {
           window.dispatches = [];

@@ -218,6 +218,9 @@ def _classify(path, change, versions, groups, repo, base, head):
                         _git(repo, "show", f"{head}:{path}")):
                     return hit("storage release", "数据代际或表结构变化")
             return hit(BACKEND[name], "后端模块及关联链路")
+    if path == "web/static/frame.js":
+        # This file controls the native Tauri window, including the IPC probe used after rollback.
+        return hit("release engineering ui", "桌面窗口控制与原生 IPC，复核两端安装、历史升级和回退")
     if path.startswith("web/static/") and path.endswith((".js", ".css")):
         page = path.removeprefix("web/static/").rsplit(".", 1)[0]
         if page in PAGES:

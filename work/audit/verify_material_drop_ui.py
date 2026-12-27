@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 import verify_p0_import as server
+import verify_p0_task_status as tasks
 
 VM = "document.querySelector('#app')._vnode.component.proxy"
 UPLOAD = re.compile(r"/api/upload\?")
@@ -85,7 +86,7 @@ def exercise(p, lib, base, video_a, video_b):
         }""", dict(events=events, files=files, internal=internal))
 
     def open_lib():
-        p.goto(base + "/?frame=frameless&glass=brand")
+        tasks.open_fixture_page(p, base)
         p.locator("#splash").wait_for(state="hidden")
         wait("!v.loading && v.tags.length===2 && v.folders.length===1")
         p.evaluate("videos => window._videos = videos", {

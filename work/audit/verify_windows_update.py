@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -67,10 +68,33 @@ class PrepareTests(unittest.TestCase):
         self.assertTrue(probe_complete(label + final, set()))
         self.assertTrue(probe_complete(label + initial, {initial, final}))
         self.assertFalse(probe_complete(label + initial, {initial}))
+        self.assertTrue(probe_complete(label + initial, {initial}, confirmed=final))
+        self.assertFalse(probe_complete(label + initial, set(), confirmed=final))
+        self.assertFalse(probe_complete(label + initial, {initial + "-max"}, confirmed=final))
+        self.assertFalse(probe_complete(label + initial + "-fail", {initial}, confirmed=final))
         self.assertFalse(probe_complete("", {final}))
         self.assertFalse(probe_complete(label + initial + "-fail", {final}))
         self.assertFalse(probe_complete(label + initial, {initial + "-fail", final}))
         self.assertFalse(probe_complete(label + final + "-other", set()))
+        self.assertFalse(probe_complete(label + final, {initial + "-max"}))
+        self.assertFalse(probe_complete(label + final, {initial + "-unknown"}))
+        self.assertFalse(probe_complete(label + initial, {initial + "-fail", initial, final}))
+        self.assertFalse(probe_complete(label + initial + "\n" + label + final, {final}))
+
+    def test_legacy_receipt_cannot_satisfy_candidate_or_conflicting_titles(self):
+        initial = {"title": "WAMX-IPC-PROBE", "status": "resolved"}
+        done = dict(initial, title=initial["title"] + "-ok")
+        data = dict(url="exact", writes=[initial, done])
+        self.assertEqual(legacy_terminal([data], "0.9.11", "exact"), done["title"])
+        for version in (VERSION, "0.9.7"):
+            with self.assertRaises(AssertionError):
+                legacy_terminal([data], version, "exact")
+        for bad in ([], [data, data], [dict(data, url="wrong")],
+                    [dict(data, writes=[initial, dict(done, status="rejected")])],
+                    [dict(data, writes=[initial, dict(done, title=initial["title"]+"-fail")])],
+                    [dict(data, writes=[initial, initial])], [dict(data, writes=[done, initial])]):
+            with self.assertRaises(AssertionError):
+                legacy_terminal(bad, "0.9.11", "exact")
 
     def test_failed_executable_launch(self):
         start = f"主程序已退出，开始安装 v{VERSION}\n"
@@ -89,7 +113,7 @@ class PrepareTests(unittest.TestCase):
             logs = root / "logs"
             logs.mkdir()
             env = {"WAMX_PORT": "9999", "RUNNER_TEMP": folder}
-            url = "http://127.0.0.1:9999/?probe=1&v=0.9.12"
+            url = "http://127.0.0.1:9999/?probe=1&v=" + VERSION
             state = json.dumps(dict(page_loaded=True, url=url))
             (logs / "shell-smoke.json").write_text(state)
             pending = "WAMX-IPC-PROBE"
@@ -97,7 +121,7 @@ class PrepareTests(unittest.TestCase):
             path = logs / "desktop-shell.log"
             def check(text, seen):
                 path.write_text(text, encoding="utf-8")
-                check_navigation(root, "0.9.12", env, seen)
+                check_navigation(root, VERSION, env, seen)
             with self.assertRaises(ProbeWindowExpired):
                 check(log, {pending})
             for text, seen in [(log, set()), (log, {pending, pending+"-fail"}),
@@ -105,7 +129,7 @@ class PrepareTests(unittest.TestCase):
                                (log.split("结束")[0], {pending}), (log.replace(url, "wrong"), {pending})]:
                 with self.assertRaises(AssertionError):
                     check(text, seen)
-            args = (root, root, "0.9.12", env)
+            args = (root, root, VERSION, env)
             with patch(__name__ + "._launch_once", side_effect=[ProbeWindowExpired(), None,
                                                                ProbeWindowExpired()]) as launch_one, \
                     patch("time.sleep"):
@@ -366,17 +390,21 @@ class ProbeWindowExpired(TimeoutError):
     """The smoke host closed normally before the pending IPC returned."""
 
 
-def probe_complete(log, observed):
-    # The shell samples once 1.6s after navigation. A pending title is not a pass.
-    # Only accept a later final title read from the very same running process.
+def probe_complete(log, observed, *, confirmed=None):
+    # Legacy probes send the initial title concurrently. A real terminal
+    # title can therefore precede the pending value sampled by the shell.
     label = "IPC 探针窗口标题："
     titles = [s.split(label, 1)[1] for s in log.splitlines() if label in s]
     good = {"WAMX-IPC-PROBE-max", "WAMX-IPC-PROBE-ok"}
-    return (len(titles) == 1 and "WAMX-IPC-PROBE-fail" not in observed
-            and (titles[0] in good or (titles[0] == "WAMX-IPC-PROBE" and bool(good & observed))))
+    values = set(titles) | set(observed)
+    if confirmed is not None:
+        if confirmed not in good or not observed:
+            return False
+        values.add(confirmed)
+    return len(titles) == 1 and values <= good | {"WAMX-IPC-PROBE"} and len(values & good) == 1
 
 
-def observe_smoke(*, client=None, relaunched=None, seconds=45):
+def observe_smoke(*, client=None, relaunched=None, seconds=45, ready=None, stop=None):
     """Probe only our child PID or the helper's unique isolated WAMX executable."""
     import ctypes
     from ctypes import wintypes as wt
@@ -408,42 +436,126 @@ def observe_smoke(*, client=None, relaunched=None, seconds=45):
         finally:
             kernel.CloseHandle(proc)
 
+    windows, trace, errors = {}, [], []
+    owner_windows = set()
+
     @visitor
     def collect(window, _):
-        pid = wt.DWORD()
-        user.GetWindowThreadProcessId(window, ctypes.byref(pid))
-        if matches(pid.value):
-            text = ctypes.create_unicode_buffer(128)
-            if user.GetWindowTextW(window, text, len(text)) and text.value.startswith("WAMX-IPC-PROBE"):
-                owners.add(pid.value)
-                seen.add(text.value)
+        try:
+            pid = wt.DWORD()
+            user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            if matches(pid.value):
+                windows[window] = pid.value
+        except Exception as error:
+            errors.append(error)
+            return False
         return True
 
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and (client is None or client.poll() is None):
-        if not user.EnumWindows(collect, 0):
-            raise ctypes.WinError(ctypes.get_last_error())
-        time.sleep(0.1)
-    print(f"IPC native pid={sorted(owners)} observations={sorted(seen)}", flush=True)
-    assert len(owners) <= 1, "IPC 实测包含多个实例"
+    started = time.perf_counter()
+    deadline = started + seconds
+    scan, absent = started, None
+    text = ctypes.create_unicode_buffer(128)
+    if ready:
+        ready.set()
+    while time.perf_counter() < deadline:
+        if stop and stop.is_set():
+            break
+        if client is not None and client.poll() is not None:
+            break
+        now = time.perf_counter()
+        if now >= scan:
+            windows.clear()
+            if not user.EnumWindows(collect, 0):
+                raise errors[0] if errors else ctypes.WinError(ctypes.get_last_error())
+            scan = now + (0.08 if windows else 0.02)
+        # Re-enumerating the desktop per sample would miss millisecond-long
+        # titles. Only read handles already bound to our isolated binary.
+        for hwnd, expected in windows.items():
+            pid = wt.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != expected or not user.GetWindowTextW(hwnd, text, len(text)):
+                continue
+            value = text.value
+            if value.startswith("WAMX-IPC-PROBE"):
+                owners.add(expected)
+                owner_windows.add(hwnd)
+                seen.add(value)
+                if not trace or trace[-1][1] != value:
+                    trace.append([round(1000 * (now - started), 3), value])
+        if windows:
+            absent = None
+        elif owners:
+            absent = absent or now
+            if client is None and now - absent > 0.3:
+                break
+        # Sleep() can lose the entire interval between two consecutive
+        # WM_SETTEXTs. Poll only our windows, stop spinning once a terminal
+        # state has been captured or the short startup interval is over.
+        if not windows:
+            time.sleep(0.006)
+        elif seen - {"WAMX-IPC-PROBE"} or (trace and now - started > trace[0][0] / 1000 + 2):
+            time.sleep(0.003)
+    print(f"IPC native pid={sorted(owners)} observations={sorted(seen)} timeline_ms={trace}", flush=True)
+    assert len(owners) <= 1 and len(owner_windows) <= 1, "IPC 实测包含多个实例或窗口"
     if client is not None:
         assert client.wait(timeout=0.1) == 0
+    else:
+        assert owners and absent, "未确认助手重启窗口的身份或退出"
     return seen
 
 
-def check_navigation(data, version, env, observed=frozenset()):
+def check_port_closed(env):
+    """Check the IPv4 listener table. TIME_WAIT sockets are not listeners."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    port = int(env["WAMX_PORT"])
+    get_table = ctypes.WinDLL("iphlpapi").GetTcpTable
+    get_table.argtypes = (ctypes.c_void_p, ctypes.POINTER(wt.DWORD), wt.BOOL)
+    get_table.restype = wt.DWORD
+    deadline = time.monotonic() + 8
+    size = wt.DWORD(0)
+    while time.monotonic() < deadline:
+        data = ctypes.create_string_buffer(size.value) if size.value else None
+        rc = get_table(data, ctypes.byref(size), False)
+        if rc == 122:  # ERROR_INSUFFICIENT_BUFFER, including the initial size query
+            continue
+        if rc:
+            raise ctypes.WinError(rc)
+        raw = data.raw
+        count = int.from_bytes(raw[:4], "little")
+        assert 4 + 20 * count <= len(raw)
+        # MIB_TCPROW starts with state, local address and network-order port.
+        if not any(int.from_bytes(raw[i:i+4], "little") == 2 and
+                   int.from_bytes(raw[i+8:i+10], "big") == port
+                   for i in range(4, 4 + 20 * count, 20)):
+            print("PASS sidecar port released", port, flush=True)
+            return
+        time.sleep(0.1)
+    raise AssertionError("退出后 sidecar 仍占用端口")
+
+
+def check_navigation(data, version, env, observed, receipts=None):
     logs = data / "logs"
     state = json.loads((logs / "shell-smoke.json").read_bytes())
     assert state["page_loaded"] and state["url"].startswith(f"http://127.0.0.1:{env['WAMX_PORT']}/?")
     assert state["url"].endswith("&v=" + version), state
     log = (logs / "desktop-shell.log").read_text(encoding="utf-8")
     probe = log.rsplit("页面导航完成：" + state["url"], 1)
-    if len(probe) == 2 and observed == {"WAMX-IPC-PROBE"}:
+    terminal = None
+    if receipts is not None:
+        terminal = legacy_terminal(receipts, version, state["url"])
+        print("IPC legacy same-window original writes (temporary observer page)", receipts, flush=True)
+        assert observed and observed <= {"WAMX-IPC-PROBE", terminal}
+        assert len(probe) == 2 and "结束 sidecar 完成" in probe[1]
+        if observed == {"WAMX-IPC-PROBE"}:
+            print("IPC legacy native title pending, terminal proven by original setTitle receipt", flush=True)
+    if terminal is None and len(probe) == 2 and observed == {"WAMX-IPC-PROBE"}:
         label = "IPC 探针窗口标题："
         titles = [s.split(label, 1)[1] for s in probe[1].splitlines() if label in s]
         if titles == ["WAMX-IPC-PROBE"] and "结束 sidecar 完成" in probe[1]:
             raise ProbeWindowExpired(state["url"] + probe[1][-1200:])
-    assert len(probe) == 2 and probe_complete(probe[1], observed), log[-1200:]
+    assert len(probe) == 2 and probe_complete(probe[1], observed, confirmed=terminal), log[-1200:]
     print(f"WebView2 page loaded, IPC passed: {state['url']}", flush=True)
 
 
@@ -467,7 +579,8 @@ def launch(program, data, version, env):
 
 def _launch_once(program, data, version, env):
     (data / "logs/shell-smoke.json").unlink(missing_ok=True)
-    with ThreadPoolExecutor(max_workers=1) as observer, \
+    with historical_observer(program, version, env) as (env, receipts), \
+            ThreadPoolExecutor(max_workers=1) as observer, \
             subprocess.Popen([program / "WAMX.exe"], cwd=program, env=env) as client:
         try:
             observations = observer.submit(observe_smoke, client=client, seconds=135)
@@ -494,7 +607,8 @@ def _launch_once(program, data, version, env):
                 url = f"/static/{name}?v={version}"
                 assert url.encode() in html and read(url) == (program / "web/static" / name).read_bytes(), url
             observed = observations.result()
-            check_navigation(data, version, env, observed)
+            check_port_closed(env)
+            check_navigation(data, version, env, observed, receipts)
         finally:
             if client.poll() is None:
                 client.kill()
@@ -623,9 +737,7 @@ def check_payload(root, archive, version, head, *, nsis=False):
     print(f"PASS {version} installed payload, model and BUILD-INFO {head}", flush=True)
 
 
-def webview_fixture(web, origin):
-    """给临时页面副本添加测试入口。只监听本机，回执限本轮页面和随机路径。"""
-    import base64
+def receipt_server(origin):
     import secrets
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -648,8 +760,63 @@ def webview_fixture(web, origin):
 
     endpoint = HTTPServer(("127.0.0.1", 0), Receipt)
     endpoint.timeout = 0.5
+    return endpoint, receipts, f"http://127.0.0.1:{endpoint.server_port}{route}"
+
+
+@contextmanager
+def historical_observer(program, version, env):
+    """Use the installed executable, server and DB, with an observer on a temporary web copy."""
+    if version == VERSION or version not in {"0.9.11", "0.9.12", "0.9.13"}:
+        yield env, None
+        return
+    runner = isolated_runner(Path(os.environ["RUNNER_TEMP"]).resolve() / "wamx-install-check")
+    assert program.resolve().is_relative_to(runner) and env["WAMX_SHELL_SMOKE"] == "1"
+    frame = program / "web/static/frame.js"
+    original = "56b67f3b37d4bb901298504b296527e2703d5b1235b48df954c8a39309d02aa9"
+    assert digest(frame) == original
+    origin = f"http://127.0.0.1:{env['WAMX_PORT']}"
+    with install_scratch(runner) as resources:
+        web = resources / "web"
+        shutil.copytree(program / "web", web)
+        for name in ("tools", "models"):
+            if (program / name).is_dir():
+                shutil.copytree(program / name, resources / name, copy_function=os.link)
+        marker = b'<script src="/static/frame.js">'
+        index = web / "index.html"
+        html = index.read_bytes()
+        assert html.count(marker) == 1 and digest(web / "static/frame.js") == original
+        index.write_bytes(html.replace(marker, b'<script src="/static/ipc-observe.js"></script>' + marker))
+        endpoint, receipts, address = receipt_server(origin)
+        with endpoint:
+            script = Path(__file__).parent / "fixtures/observe_legacy.js"
+            with (web / "static/ipc-observe.js").open("x", encoding="utf-8") as js:
+                js.write("window.wamxProbeReceipt=" + json.dumps(address) + ";\n" + script.read_text(encoding="utf-8"))
+            thread = threading.Thread(target=endpoint.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield dict(env, WAMX_RESOURCE_ROOT=str(resources),
+                           WAMX_SIDECAR_BIN=str(program / "server/wamx-server.exe")), receipts
+            finally:
+                endpoint.shutdown()
+                thread.join()
+        assert digest(frame) == digest(web / "static/frame.js") == original
+
+
+def legacy_terminal(receipts, version, url):
+    assert version != VERSION and version in {"0.9.11", "0.9.12", "0.9.13"}
+    assert len(receipts) == 1 and receipts[0]["url"] == url, "原版 IPC 缺少唯一回执"
+    initial, final = receipts[0]["writes"]
+    assert initial == {"title": "WAMX-IPC-PROBE", "status": "resolved"}
+    assert final["status"] == "resolved" and final["title"] in ("WAMX-IPC-PROBE-ok", "WAMX-IPC-PROBE-max")
+    return final["title"]
+
+
+def webview_fixture(web, origin):
+    """给临时页面副本添加测试入口。只监听本机，回执限本轮页面和随机路径。"""
+    import base64
+    endpoint, receipts, address = receipt_server(origin)
     videos = [base64.b64encode((ROOT / "samples" / name).read_bytes()).decode() for name in ("sA.mp4", "sB.mp4")]
-    config = dict(videos=videos + ["YWJj"], report=f"http://127.0.0.1:{endpoint.server_port}{route}")
+    config = dict(videos=videos + ["YWJj"], report=address)
     fixture = (Path(__file__).parent / "fixtures/webview_selection.js").read_text(encoding="utf-8")
     with (web / "static/wamx-ui-check.js").open("x", encoding="utf-8") as script:
         script.write("window.wamxUiTest=" + json.dumps(config) + ";\n" + fixture)
@@ -759,15 +926,40 @@ def upgrade_v8(dest, head, setup, candidate, version):
         retry_locked(lambda: dest.rename(tmp / "checked-upgrade"))
 
 
-def fresh_install(dest, head, setup, candidate):
+def check_offline_render(dest, head, tmp):
+    """Use the installed FFmpeg and server. The source cannot already contain text."""
+    import verify_packaged
+    ffmpeg = dest / "tools/ffmpeg/win-amd64/ffmpeg.exe"
+    sample = tmp / "speech.mp4"
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "color=0x001537:s=360x640:r=25:d=6", "-i", ROOT / "samples/sA.mp4",
+                    "-map", "0:v", "-map", "1:a", "-t", "6", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", sample], timeout=90, check=True)
+    pixels = subprocess.check_output([ffmpeg, "-nostdin", "-v", "error", "-i", sample,
+                                      "-vf", "fps=2,format=gray", "-f", "rawvideo", "-"], timeout=60)
+    assert pixels and max(pixels) < 80, "字幕测试底图应为纯深色"
+    result = verify_packaged.render(dest, tmp / "offline", sample, VERSION, head)
+    assert 5.5 < result["seconds"] < 6.5 and result["transcript"].strip()
+    print("PASS installed offline render", json.dumps(dict(**result, source=digest(sample),
+                                                           input_peak=max(pixels))), flush=True)
+
+
+def fresh_install(dest, head, setup, candidate, *, offline=False):
     with install_scratch(isolated_runner(dest)) as tmp:
         assert not dest.exists()
         install(setup, dest)
         check_payload(dest, candidate, VERSION, head, nsis=True)
-        launch(dest, tmp, VERSION, smoke_env(tmp))
-        assert (tmp / "library/library.db").is_file()
+        env = smoke_env(tmp)
+        for _ in range(2):
+            launch(dest, tmp, VERSION, env)
+            assert (tmp / "library/library.db").is_file()
+            with closing(sqlite3.connect(tmp / "library/library.db")) as db:
+                assert db.execute("SELECT COUNT(*) FROM media").fetchone() == (0,)
+        print("PASS NSIS isolated empty library on first and second start", flush=True)
         print(f"PASS NSIS {VERSION} clean install path and new library", flush=True)
         webview_ui(dest, tmp / "webview-test")
+        if offline:
+            check_offline_render(dest, head, tmp)
         check_payload(dest, candidate, VERSION, head, nsis=True)
         retry_locked(lambda: dest.rename(tmp / "checked-fresh"))
 
@@ -801,7 +993,7 @@ def installation_job(job, dest, out):
     if job in V8_SOURCES or job == "combined-v8":
         upgrade_v8(dest, head, setup, candidate, V8_VERSION if job == "combined-v8" else job)
     if job in ("fresh", "combined-v8"):
-        fresh_install(dest, head, setup, candidate)
+        fresh_install(dest, head, setup, candidate, offline=job == "fresh")
     if job in LEGACY_SOURCES:
         # 旧版未提供完整的媒体工具和模型。每台机器都装一份已核对的候选作测试宿主。
         with install_scratch(runner) as tmp:
@@ -860,6 +1052,7 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
             seed_history(db)
             check_history(db, 7)
             run_helper(root, installed, candidate, previous, env, rollback="swap")
+            check_payload(root, old, previous, release_cache.package(previous).commit)
             check_history(db, 7)
         if previous in V8_SOURCES:
             before = seed_v8(root)
@@ -905,6 +1098,11 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
 
 
 def run_helper(root, installed, candidate, previous, env, rollback=None):
+    with historical_observer(root, previous if rollback else VERSION, env) as (settings, receipts):
+        return _run_helper(root, installed, candidate, previous, settings, rollback, receipts)
+
+
+def _run_helper(root, installed, candidate, previous, env, rollback, receipts):
     state = root / "logs/shell-smoke.json"
     state.unlink(missing_ok=True)
     parent = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
@@ -918,6 +1116,8 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
         shutil.copyfile(shell / "WAMX.exe", helper)
         worker = subprocess.Popen([helper, "--finish-windows-update", str(parent.pid), VERSION, root],
                                   cwd=root, env=env)
+        observer = ThreadPoolExecutor(max_workers=1)
+        stop = threading.Event()
         try:
             end = time.monotonic() + 20
             while not (session / "READY").exists():
@@ -930,6 +1130,13 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
             elif rollback == "launch":
                 # 完整替换后启动失败。只损坏已解包的临时副本，候选包和旧程序不动。
                 (session / "new/WAMX.exe").write_bytes(b"invalid executable for rollback test")
+            if rollback or previous == "0.9.11" or previous in V8_SOURCES:
+                # The smoke file is written *after* sampling. Observe the actual
+                # helper child from before COMMIT, including early title writes.
+                ready = threading.Event()
+                future = observer.submit(observe_smoke, relaunched=root / "WAMX.exe",
+                                         seconds=140, ready=ready, stop=stop)
+                assert ready.wait(timeout=5), "未启动回退窗口监测"
             (session / "COMMIT").write_bytes(b"1")
             parent.communicate(timeout=15)
             code = worker.wait(timeout=120)
@@ -941,8 +1148,9 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 while not state.is_file():
                     assert time.monotonic() < end, "rollback did not relaunch the previous version"
                     time.sleep(0.2)
-                observed = observe_smoke(relaunched=root / "WAMX.exe", seconds=5)
-                check_navigation(root, previous, env, observed)
+                observed = future.result(timeout=140)
+                check_port_closed(env)
+                check_navigation(root, previous, env, observed, receipts)
                 assert json.loads((root / "server/BUILD-INFO.json").read_bytes())["version"] == previous
                 assert "已恢复原文件" in log
                 if rollback == "launch":
@@ -957,11 +1165,14 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 assert (root / folder / "keep.txt").read_bytes() == b"untouched"
             assert not (session / "backup").exists()
             if previous == "0.9.11" or previous in V8_SOURCES:
-                observed = observe_smoke(relaunched=root / "WAMX.exe", seconds=6)
+                observed = future.result(timeout=140)
+                check_port_closed(env)
                 check_navigation(root, VERSION, env, observed)
             else:
                 time.sleep(6)  # allow smoke-mode WebView and sidecar to release their handles
         finally:
+            stop.set()
+            observer.shutdown(wait=True)
             if worker.poll() is None:
                 worker.kill()
                 worker.wait()

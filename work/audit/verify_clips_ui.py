@@ -49,7 +49,7 @@ def exercise(page, port, lib, root):
     job = api("/api/scan", {"dir": str(source)})["job_id"]
     mid = tasks.scanned_video(job, api, video)["id"]
     assert not api("/api/frameworks")
-    page.goto(base + "/?frame=frameless&glass=brand")
+    tasks.open_fixture_page(page, base)
     page.reload()
     page.locator("#splash").wait_for(state="hidden", timeout=8000)
     assert page.evaluate("[0,59.99,60,3723.25,null].map(videoClock)") == [

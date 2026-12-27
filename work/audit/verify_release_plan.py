@@ -145,6 +145,31 @@ class PlanTests(unittest.TestCase):
         self.assertIn("drop", plan["modules"])
         self.assertIn("work/audit/fixtures/webview_selection.js", plan["test_changes"])
 
+    def test_T03_frame_probe_alone_requires_full_history(self):
+        # A native window probe change must not inherit the selection-page L3 mapping.
+        path = "web/static/frame.js"
+        edit = self.s.change(path, 'win.setTitle("WAMX-IPC-PROBE");',
+                             'win.setTitle("WAMX-IPC-PROBE-init");')
+        plan = self.plan({path: edit}, notes="调整浮坞配色")
+        self.assertEqual((plan["level"], plan["blockers"]), ("L4", []))
+        self.assertEqual([c["paths"] for c in plan["changes"]], [[path]])
+        self.assertEqual(plan["suggested"], plan["required"])
+        self.assertTrue({"engineering", "release"} <= set(plan["modules"]))
+        for platform in rp.PLATFORMS:
+            for item in ("B03", "B09", "recovery", "assistant"):
+                self.assertIn(platform + ":" + item, plan["suggested"])
+        legacy = {f"windows:verify_windows_update:legacy:0.9.{v}" for v in (7, 10, 11, 12)}
+        self.assertTrue(legacy <= set(plan["suggested"]))
+        # Recomputing the transport checksum cannot turn an L4 omission into a valid plan.
+        bad = copy.deepcopy(plan)
+        bad["suggested"] = [k for k in bad["suggested"] if k not in legacy]
+        for test in bad["tests"]:
+            if test["id"] in legacy:
+                test["suggested"] = False
+        bad["digest"] = rp.plan_digest(bad)
+        with self.assertRaisesRegex(ValueError, "全量验收不得缩减"):
+            rp.verify_plan(bad)
+
     def test_T15_unknown_deleted_moved_shared(self):
         path = "backend/qcmix/selection.py"
         for edits in ({"backend/qcmix/unknown.py": "unknown"}, {"web/static/vendor/vue.global.prod.js": "changed"},

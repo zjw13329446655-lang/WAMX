@@ -169,7 +169,7 @@ def run(browser, base, width, height, theme, reduced):
             localStorage.setItem('wamx-theme','{theme}');
             localStorage.setItem('wamx-motion','{"reduce" if reduced else "auto"}');
             localStorage.setItem('wamx-transparency','{"solid" if reduced else "glass"}');""")
-        page.goto(base + "/?frame=frameless&glass=brand")
+        server.open_fixture_page(page, base)
         page.locator("#splash").wait_for(state="hidden")
         expect(page.locator("html")).to_have_attribute("data-theme", theme)
         lib = page.locator("[data-page=lib]")

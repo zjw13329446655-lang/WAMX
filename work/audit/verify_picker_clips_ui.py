@@ -38,7 +38,7 @@ def run(page,port):
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.set_default_timeout(15000)
-    page.goto(f"http://127.0.0.1:{port}/?frame=frameless&glass=brand")
+    server.open_fixture_page(page, f"http://127.0.0.1:{port}")
     page.locator("#splash").wait_for(state="hidden")
     page.locator(".rail [aria-label='框架库']").click()
     page.locator('[data-slot="1"] button').first.click()

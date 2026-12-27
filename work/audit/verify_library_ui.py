@@ -29,7 +29,7 @@ def exercise(p, url, lib):
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.set_default_timeout(5000)
-    p.goto(url)
+    tasks.open_fixture_url(p, url)
     p.locator('#splash').wait_for(state='hidden', timeout=7000)
     base = url.split("/?")[0]
     version = p.request.get(base + "/api/version").json()["data"]

@@ -147,10 +147,14 @@ else:
 
 
 def open_fixture_page(page, base):
+    open_fixture_url(page, base + "/?frame=frameless&glass=brand")
+
+
+def open_fixture_url(page, url):
     """给首次本地导航独立的加载时限，保留各脚本原来的交互等待和断言。"""
     started = time.monotonic()
     try:
-        response = page.goto(base + "/?frame=frameless&glass=brand", timeout=30000)
+        response = page.goto(url, timeout=30000)
         assert response is not None and response.status == 200, "本地测试首页响应异常"
     finally:
         print(f"Initial page load: {time.monotonic() - started:.3f}s", flush=True)

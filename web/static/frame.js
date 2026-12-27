@@ -80,18 +80,21 @@
   chrome.setAttribute("data-frame-ipc", "ok");
 
   // 冒烟探针（仅壳以 ?probe=1 启动时）：用窗口标题回报「IPC 是否真的通」，
-  // 壳在 smoke 模式里读窗口标题写进 logs/shell-smoke.json，验收脚本断言。
-  try {
-    if (new URLSearchParams(location.search).get("probe") === "1" && win.setTitle) {
-      win.setTitle("WAMX-IPC-PROBE");
-      var dark = html.getAttribute("data-theme") === "dark";
-      var tauri2 = window.__TAURI__;
-      Promise.resolve(tauri2 && tauri2.core && tauri2.core.invoke("set_material_theme", { dark: dark }))
-        .then(function () { return win.isMaximized(); })
-        .then(function (m) { win.setTitle("WAMX-IPC-PROBE-" + (m ? "max" : "ok")); })
-        .catch(function () { win.setTitle("WAMX-IPC-PROBE-fail"); });
-    }
-  } catch (e) {}
+  // 标题写入也是异步 IPC。先确认初始写入完成，防止迟到的初始值覆盖成功或失败。
+  if (new URLSearchParams(location.search).get("probe") === "1" && win.setTitle) {
+    (async function probeWindow() {
+      try {
+        await win.setTitle("WAMX-IPC-PROBE");
+        var dark = html.getAttribute("data-theme") === "dark";
+        await window.__TAURI__.core.invoke("set_material_theme", { dark: dark });
+        var maximized = await win.isMaximized();
+        if (typeof maximized !== "boolean") throw new TypeError("Invalid window state");
+        await win.setTitle("WAMX-IPC-PROBE-" + (maximized ? "max" : "ok"));
+      } catch (error) {
+        await win.setTitle("WAMX-IPC-PROBE-fail");
+      }
+    })().catch(function () { console.error("WAMX IPC probe could not report window status"); });
+  }
 
   function act(name) {
     try {
