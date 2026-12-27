@@ -386,22 +386,24 @@ def run_page_theme(browser, width: int, height: int, theme: str) -> None:
     check(f"{tag} 减少透明：背景 = --bg-1", parse_color(solid["bg"])[:3] == parse_color(solid["bg1"])[:3],
           f"{solid['bg']} vs {solid['bg1']}")
     shot(pg, VS / f"{tag}-solid.png")
-    pg.evaluate("document.documentElement.removeAttribute('data-transparency')")
+    pg.evaluate("document.documentElement.setAttribute('data-transparency','glass')")
 
-    # 5b) prefers-reduced-transparency（CDP 模拟媒体特性）
-    try:
-        cdp = ctx.new_cdp_session(pg)
-        cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
-        pg.wait_for_timeout(250)
-        red = pg.evaluate("""() => {
-          const el = document.querySelector('.page[data-page="lib"] .content-sheet');
-          const s = getComputedStyle(el);
-          return { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || 'none' };
-        }""")
-        check(f"{tag} 系统减少透明：内容纸不透明 + 无 blur", alpha_of(red["bg"]) == 1.0 and red["bf"] in ("none", ""),
-              f"{red['bg']} / {red['bf']}")
-    except Exception as e:  # CDP 不可用时如实记录（不作为失败）
-        check(f"{tag} 系统减少透明：CDP 模拟不可用（跳过，见报告）", True, str(e)[:80])
+    # 5b) 只用系统媒体特性触发降级。模拟或读取失败时让用例失败。
+    cdp = ctx.new_cdp_session(pg)
+    cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
+    pg.wait_for_timeout(250)
+    red = pg.evaluate("""() => {
+      const el = document.querySelector('.page[data-page="lib"] .content-sheet');
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || 'none',
+               stored: localStorage.getItem('wamx-transparency'),
+               app: document.documentElement.dataset.transparency,
+               reduce: matchMedia('(prefers-reduced-transparency: reduce)').matches };
+    }""")
+    check(f"{tag} 系统减少透明：应用保持 glass 且系统 reduce 生效",
+          red["stored"] == red["app"] == "glass" and red["reduce"], str(red))
+    check(f"{tag} 系统减少透明：内容纸不透明 + 无 blur", alpha_of(red["bg"]) == 1.0 and red["bf"] in ("none", ""),
+          f"{red['bg']} / {red['bf']}")
 
     ctx.close()
 

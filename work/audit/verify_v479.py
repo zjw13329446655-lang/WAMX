@@ -296,17 +296,19 @@ def test_brand(browser) -> None:
 def test_downgrade(browser) -> None:
     print("[D] 减少透明降级：设置项 + 系统偏好")
     for mode, cdp in (("设置", False), ("系统", True)):
-        ctx = new_ctx(browser, 1366, 768, "light", "solid")
-        if cdp:
-            pg = ctx.new_page()
-            cdp_sess = ctx.new_cdp_session(pg)
-            cdp_sess.send("Emulation.setEmulatedMedia", {"features": [
-                {"name": "prefers-reduced-transparency", "value": "reduce"}]})
-        else:
-            pg = ctx.new_page()
+        ctx = new_ctx(browser, 1366, 768, "light", "glass" if cdp else "solid")
+        pg = ctx.new_page()
+        cdp_sess = ctx.new_cdp_session(pg)
+        cdp_sess.send("Emulation.setEmulatedMedia", {"features": [
+            {"name": "prefers-reduced-transparency", "value": "reduce" if cdp else "no-preference"}]})
         watch(pg, f"solid-{mode}")
         pg.goto(BASE + "/?shell=tauri&glass=native", wait_until="networkidle"); pg.wait_for_timeout(800)
         st = page_state(pg)
+        pref = pg.evaluate("""() => [localStorage.getItem('wamx-transparency'),
+          document.documentElement.dataset.transparency,
+          matchMedia('(prefers-reduced-transparency: reduce)').matches]""")
+        check(f"[{mode}] 应用设置与系统减少透明分别生效",
+              pref == (["glass", "glass", True] if cdp else ["solid", "solid", False]), str(pref))
         check(f"[{mode}] 根回 --bg-0 实底", parse_color(st["htmlBg"])[3] == 1, st["htmlBg"])
         check(f"[{mode}] 柔化层隐藏", st["washDisplay"] == "none", st["washDisplay"])
         check(f"[{mode}] 内容纸回不透明 + 无 blur",

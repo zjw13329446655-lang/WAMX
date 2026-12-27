@@ -142,6 +142,53 @@ def alpha_of(color: str) -> float:
     return parse_color(color)[3]
 
 
+def settled_chip(pg) -> dict:
+    """样式变更后，等待自身过渡结束及连续两帧一致，不以期望颜色为等待条件。"""
+    probe = pg.evaluate_handle("""() => {
+      const el = document.querySelector('.page[data-page="lib"] .content-head > .search-wrap');
+      let previous, armed = false;
+      return () => {
+        if (!armed) { armed = true; return false; }
+        if (!el || !el.isConnected) throw new Error("页头搜索浮片不存在或已被移除");
+        const s = getComputedStyle(el);
+        const value = { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || 'none',
+          shadow: s.boxShadow, border: s.borderTopColor,
+          line: getComputedStyle(document.documentElement).getPropertyValue('--line-1').trim(),
+          solid: document.documentElement.dataset.transparency === 'solid',
+          reduced: matchMedia('(prefers-reduced-transparency: reduce)').matches };
+        if (el.getAnimations().some(a => a.playState !== 'finished')) {
+          previous = null;
+          return false;
+        }
+        const current = JSON.stringify(value);
+        if (current === previous) return value;
+        previous = current;
+        return false;
+      };
+    }""")
+    try:
+        sample = pg.wait_for_function("next => next()", arg=probe, polling="raf", timeout=5000)
+        try:
+            return sample.json_value()
+        finally:
+            sample.dispose()
+    finally:
+        probe.dispose()
+
+
+def line_border(chip: dict) -> bool:
+    expected = chip["line"]
+    return (bool(re.fullmatch(r"rgba?\([^)]+\)|#[0-9a-fA-F]{3,6}", expected))
+            and parse_color(chip["border"]) == parse_color(expected) and alpha_of(chip["border"]) < 0.2)
+
+
+def ordinary_glass(chip: dict, theme: str) -> bool:
+    return (not chip["solid"] and not chip["reduced"] and abs(alpha_of(chip["bg"]) - 0.42) < 0.005
+            and "blur(24px)" in chip["bf"] and ("1.5" in chip["bf"] or "150%" in chip["bf"])
+            and "inset" in chip["shadow"]
+            and abs(alpha_of(chip["border"]) - (0.55 if theme == "light" else 0.18)) < 0.02)
+
+
 def wait_splash(pg) -> None:
     """等开屏动画消失（否则截图会被 WAMX 故障入场盖住）。"""
     for _ in range(50):
@@ -243,43 +290,28 @@ def run_page_theme(browser, width: int, height: int, theme: str) -> None:
 
     # 3) 减少透明降级（用户设置）
     pg.evaluate("document.documentElement.setAttribute('data-transparency','solid')")
-    pg.wait_for_timeout(250)
-    solid = pg.evaluate("""() => {
-      const el = document.querySelector('.page[data-page="lib"] .content-head > .search-wrap');
-      const s = getComputedStyle(el);
-      const bg1 = getComputedStyle(document.documentElement).getPropertyValue('--bg-1').trim();
-      return { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || 'none',
-               shadow: s.boxShadow, border: s.borderTopColor, bg1 };
-    }""")
-    check(f"{tag} 减少透明：页头浮片不透明（alpha = 1）", alpha_of(solid["bg"]) == 1.0, solid["bg"])
+    solid = settled_chip(pg)
+    check(f"{tag} 减少透明：页头浮片不透明（alpha = 1）", solid["solid"] and alpha_of(solid["bg"]) == 1.0, solid["bg"])
     check(f"{tag} 减少透明：页头浮片无 backdrop-filter", solid["bf"] in ("none", ""), solid["bf"])
     check(f"{tag} 减少透明：页头浮片无内高光", "inset" not in solid["shadow"], solid["shadow"])
-    check(f"{tag} 减少透明：边框回 --line-1",
-          parse_color(solid["border"])[:3] == parse_color(solid["border"])[:3] and alpha_of(solid["border"]) < 0.2,
-          solid["border"])
+    check(f"{tag} 减少透明：边框回 --line-1", line_border(solid), f"{solid['border']} vs {solid['line']}")
     SHOTS.mkdir(parents=True, exist_ok=True)
     pg.screenshot(path=str(SHOTS / f"verify-{tag}-solid.png"))
     pg.evaluate("document.documentElement.removeAttribute('data-transparency')")
+    glass = settled_chip(pg)
+    check(f"{tag} 系统模拟前恢复普通玻璃", ordinary_glass(glass, theme), glass)
 
-    # 3b) 系统 prefers-reduced-transparency（CDP 模拟）
-    try:
-        cdp = ctx.new_cdp_session(pg)
-        cdp.send("Emulation.setEmulatedMedia",
-                 {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
-        pg.wait_for_timeout(250)
-        red = pg.evaluate("""() => {
-          const el = document.querySelector('.page[data-page="lib"] .content-head > .search-wrap');
-          const s = getComputedStyle(el);
-          return { bg: s.backgroundColor, bf: s.backdropFilter || s.webkitBackdropFilter || 'none',
-                   shadow: s.boxShadow };
-        }""")
-        check(f"{tag} 系统减少透明：页头浮片不透明 + 无 blur + 无内高光",
-              alpha_of(red["bg"]) == 1.0 and red["bf"] in ("none", "") and "inset" not in red["shadow"],
-              f"{red['bg']} / {red['bf']}")
-        cdp.send("Emulation.setEmulatedMedia", {"features": []})
-        pg.wait_for_timeout(200)
-    except Exception as e:
-        check(f"{tag} 系统减少透明：CDP 模拟不可用（跳过）", True, str(e)[:80])
+    # 3b) 系统偏好必须独立生效。CDP 或测量异常直接保留原始异常并失败。
+    cdp = ctx.new_cdp_session(pg)
+    cdp.send("Emulation.setEmulatedMedia",
+             {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
+    red = settled_chip(pg)
+    check(f"{tag} 系统减少透明：页头浮片不透明 + 无 blur + 无内高光",
+          red["reduced"] and not red["solid"] and alpha_of(red["bg"]) == 1.0
+          and red["bf"] in ("none", "") and "inset" not in red["shadow"] and line_border(red), red)
+    cdp.send("Emulation.setEmulatedMedia", {"features": []})
+    restored = settled_chip(pg)
+    check(f"{tag} 清除系统模拟后恢复普通玻璃", ordinary_glass(restored, theme), restored)
 
     # 4) 抽屉与弹窗内按钮不参与玻璃
     pg.locator(".rail [aria-label='任务后台']").click(); pg.wait_for_timeout(600)
