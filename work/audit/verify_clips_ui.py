@@ -7,7 +7,6 @@ import statistics
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -47,11 +46,10 @@ def exercise(page, port, lib, root):
     def shot(label):
         page.screenshot(path=SHOTS / f"{label}.png", animations="disabled")
 
-    api("/api/scan", {"dir":str(source)})
-    page.goto(base + "/?frame=frameless&glass=brand")
-    page.wait_for_function("async () => !(await (await fetch('/api/scan/status')).json()).data.running")
+    job = api("/api/scan", {"dir": str(source)})["job_id"]
+    mid = tasks.scanned_video(job, api, video)["id"]
     assert not api("/api/frameworks")
-    mid = api("/api/media")["items"][0]["id"]
+    page.goto(base + "/?frame=frameless&glass=brand")
     page.reload()
     page.locator("#splash").wait_for(state="hidden", timeout=8000)
     assert page.evaluate("[0,59.99,60,3723.25,null].map(videoClock)") == [
@@ -401,14 +399,13 @@ def benchmark(page, card, start, end, more):
 
 def main():
     SHOTS.mkdir(exist_ok=True, parents=True)
-    with TemporaryDirectory() as tmp:
-        root = tasks.CACHE = Path(tmp).resolve()
+    with tasks.clip_workspace("wamx-clips-") as root:
+        tasks.CACHE = root
         lib = root / "library"
         os.environ.update(QCMIX_DATA_ROOT=str(root / "data"), QCMIX_LIBRARY_DIR=str(lib),
                           QCMIX_OUTPUT_DIR=str(root / "out"), WAMX_UPDATE_DISABLE="1", WAMX_JY_SESSION="")
         port = tasks.free_port()
-        server = tasks.start_server(lib, port)
-        try:
+        with tasks.clip_server(lib, port):
             with sync_playwright() as pw:
                 browser = pw.chromium.launch()
                 try:
@@ -421,9 +418,6 @@ def main():
                         raise
                 finally:
                     browser.close()
-        finally:
-            server.terminate()
-            server.wait(timeout=10)
 
 
 if __name__ == "__main__":

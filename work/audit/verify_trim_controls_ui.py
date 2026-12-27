@@ -9,7 +9,6 @@ import subprocess
 import time
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import httpx
 from playwright.sync_api import expect, sync_playwright
@@ -54,16 +53,8 @@ def source_file(folder, round_up):
 
 
 def seed(client, lib, path):
-    client.post("/api/scan", json={"dir": str(path.parent)}).raise_for_status()
-    deadline = time.monotonic() + 30
-    while True:
-        report = client.get("/api/scan/status").raise_for_status().json()["data"]
-        if not report["running"]:
-            break
-        assert time.monotonic() < deadline, report
-        time.sleep(.05)
-    assert not report["errors"] and report["added"] == 1, report
-    item, = client.get("/api/media").raise_for_status().json()["data"]["items"]
+    job = client.post("/api/scan", json={"dir": str(path.parent)}).raise_for_status().json()["data"]["job_id"]
+    item = server.scanned_video(job, lambda url: client.get(url).raise_for_status().json()["data"], path)
     assert 24 < item["duration"] < 24.07 and item["duration"] != round(item["duration"], 2), item
     # 模拟旧候选已有非零裁点及分组。
     with closing(sqlite3.connect(lib / "library.db")) as db, db:
@@ -509,8 +500,8 @@ def exercise(page, base, client, item, saves):
 
 
 def run(browser, width, height, theme, scale):
-    with TemporaryDirectory(prefix="wamx-g4-") as tmp:
-        root = server.CACHE = Path(tmp).resolve()
+    with server.clip_workspace("wamx-g4-") as root:
+        server.CACHE = root
         lib = root / "library"
         os.environ.update(QCMIX_LIBRARY_DIR=str(lib), QCMIX_DATA_ROOT=str(root / "data"),
                           WAMX_DATA_ROOT=str(root / "data"), QCMIX_OUTPUT_DIR=str(root / "out"),
@@ -519,9 +510,8 @@ def run(browser, width, height, theme, scale):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         port = server.free_port()
         base = f"http://127.0.0.1:{port}"
-        proc = server.start_server(lib, port)
         print(base, width, height, theme, scale, flush=True)
-        try:
+        with server.clip_server(lib, port):
             with httpx.Client(base_url=base, trust_env=False, timeout=30) as client, browser.new_context(
                     viewport={"width": width, "height": height}, color_scheme=theme, device_scale_factor=scale,
                     reduced_motion="reduce" if theme == "dark" else "no-preference") as ctx:
@@ -540,9 +530,6 @@ def run(browser, width, height, theme, scale):
                     shot(page, time.strftime("异常-%H%M%S"))
                     print("页面异常", errors, "保存请求", saves)
                     raise
-        finally:
-            proc.terminate()
-            proc.wait(timeout=10)
 
 
 if __name__ == "__main__":

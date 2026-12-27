@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 
@@ -30,7 +29,8 @@ def isolated_env(repo, tmp, name):
     env = {k: v for k, v in os.environ.items() if k in {
         "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM", "__CF_USER_TEXT_ENCODING",
         "PLAYWRIGHT_BROWSERS_PATH", "QCMIX_FFMPEG_DIR", "XPC_FLAGS", "XPC_SERVICE_NAME"}}
-    env.update(HOME=str(home), TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1",
+    env.update(HOME=str(home), TMPDIR=os.environ.get("TMPDIR", "/tmp"), PYTHONDONTWRITEBYTECODE="1",
+               PYTHONPATH=str(repo / "backend"), PYTHONNOUSERSITE="1",
                HF_HUB_OFFLINE="1", WAMX_JY_SESSION="", RUN=str(tmp),
                PLAYWRIGHT_BROWSERS_PATH=env.get("PLAYWRIGHT_BROWSERS_PATH",
                                                 str(Path.home() / "Library/Caches/ms-playwright")),

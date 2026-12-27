@@ -23,7 +23,9 @@ import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "work" / ".cache" / "p0-task-status"
@@ -131,11 +133,20 @@ sys.path.insert(0, os.environ["QCMIX_BACKEND"])
 from qcmix import db, library
 db.init_db(); library.migrate(); db.set_schema_version()
 from qcmix.api import app
-uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning")
+if sys.argv[1:] == ["--drain"]:
+    import threading
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning"))
+    def stop_on_eof():
+        sys.stdin.buffer.read(1)
+        server.should_exit = True
+    threading.Thread(target=stop_on_eof, daemon=True).start()
+    server.run()
+else:
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ["QCMIX_PORT"]), log_level="warning")
 """
 
 
-def start_server(lib: Path, port: int) -> subprocess.Popen:
+def start_server(lib: Path, port: int, *, drain=False) -> subprocess.Popen:
     env = dict(os.environ, QCMIX_LIBRARY_DIR=str(lib),
                QCMIX_DATA_ROOT=str(CACHE / "data"), QCMIX_OUTPUT_DIR=str(CACHE / "out"),
                QCMIX_BACKEND=str(BACKEND), QCMIX_PORT=str(port))
@@ -145,8 +156,11 @@ def start_server(lib: Path, port: int) -> subprocess.Popen:
     if sys.platform == "win32" and os.path.normcase(PY) != os.path.normcase(sys._base_executable):
         executable = sys._base_executable
         env["__PYVENV_LAUNCHER__"] = PY
-    proc = subprocess.Popen([executable, "-c", SERVER_BOOT],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    args = [executable, "-c", SERVER_BOOT]
+    if drain:
+        args.append("--drain")
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE if drain else None,
+                            stdout=subprocess.DEVNULL, stderr=None if drain else subprocess.DEVNULL, env=env)
     for _ in range(100):
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health") as r:
@@ -158,6 +172,56 @@ def start_server(lib: Path, port: int) -> subprocess.Popen:
     proc.kill()
     proc.wait(timeout=10)
     raise SystemExit("测试服务启动失败")
+
+
+@contextmanager
+def clip_server(lib: Path, port: int):
+    """浏览器先断开，服务再正常退出，等待后台缩略图线程及其 FFmpeg 结束。"""
+    proc = start_server(lib, port, drain=True)
+    try:
+        yield
+    finally:
+        proc.stdin.close()
+        try:
+            code = proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+            raise
+        if code:
+            raise RuntimeError(f"临时服务退出失败 {proc.pid=} {code=}")
+        print(f"已等待精裁服务及后台线程退出 {proc.pid=}", flush=True)
+
+
+@contextmanager
+def clip_workspace(prefix):
+    tmp = TemporaryDirectory(prefix=prefix)
+    try:
+        yield Path(tmp.name).resolve()
+    finally:
+        # 只处理本次临时目录的 Windows 共享/锁冲突，其他错误及超限均抛出。
+        from verify_windows_update import retry_locked
+        retry_locked(tmp.cleanup)
+
+
+def scanned_video(job, get, video):
+    """核对该次扫描已提交唯一的合成样片。必须在打开首页、触发路径检查前完成。"""
+    deadline = time.monotonic() + 30
+    while True:
+        report = get("/api/scan/status")
+        assert report["job_id"] == job, report
+        if not report["running"]:
+            break
+        assert time.monotonic() < deadline, report
+        time.sleep(.05)
+    print("精裁样片扫描", report, flush=True)
+    assert report["ok"] and not report["errors"] and not report["canceled"], report
+    assert report["total"] == report["done"] == report["written"] == report["added"] == 1, report
+    data = get("/api/media")
+    assert data["total"] == len(data["items"]) == 1, (report, data)
+    item, = data["items"]
+    assert Path(item["abs_path"]).samefile(video) and item["status"] == "ok", item
+    return item
 
 
 def req(port: int, method: str, path: str, body=None) -> tuple[int, dict]:
