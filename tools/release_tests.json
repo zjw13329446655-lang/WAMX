@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "entry": "work/audit/verify_{name}.py",
   "modes": {
     "both": "49 套中的双端入口，每个平台独立留证",
@@ -40,7 +40,10 @@
     "subtitle": {"title":"离线模型及字幕", "risk":3, "extra":["asr","sub","v463_s8_ui","packaged"], "also":["av","delivery","music"]},
     "license": {"title":"测试授权与试用", "risk":4, "extra":["license_shell","license_ui"], "also":["release","ui"]},
     "storage": {"title":"数据迁移与引用恢复", "risk":3, "also":["library","selection","trim","export","delivery","music","av"]},
-    "engineering": {"title":"流水线隔离演练", "risk":4}
+    "engineering": {
+      "title":"流水线隔离演练", "risk":4,
+      "sdk":"Mac 分片上传演练要求 qcloud_cos SDK 在场，SDK 跳过必须登记为部分覆盖"
+    }
   },
   "retired": {
     "b_ui":"v4.63 旧任务选择器退役，改用 v463_s3_ui",

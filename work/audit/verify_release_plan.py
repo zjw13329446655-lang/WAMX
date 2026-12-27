@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -169,6 +170,78 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(plan["suggested"], plan["required"])
                 with self.assertRaises(ValueError):
                     rp.revalidate(plan, self.s.root, self.s.original)
+
+    def test_T15_new_files_functions_and_schema(self):
+        def original(path):
+            return rp._git(self.s.root, "show", self.s.base + ":" + path)
+
+        for path, text in (
+            ("web/static/theme.css", ".new-panel { padding: 5px; }"),
+            ("web/static/music.js", "export const enabled = true;"),
+            ("web/static/music.css", original("web/static/music.css") + "\n.new-panel { opacity:.1; }"),
+            ("backend/qcmix/api.py", original("backend/qcmix/api.py") + "\ndef music_license_status(): return {}"),
+            ("backend/qcmix/db.py", original("backend/qcmix/db.py").replace(
+                "id INTEGER PRIMARY KEY AUTOINCREMENT", "id TEXT PRIMARY KEY")),
+            ("backend/qcmix/library.py", self.s.change("backend/qcmix/library.py",
+                "ALTER TABLE tasks ADD COLUMN music TEXT", "ALTER TABLE tasks ADD COLUMN music TEXT DEFAULT NULL")),
+        ):
+            with self.subTest(path=path):
+                plan = self.plan({path: text})
+                self.assertEqual((plan["level"], plan["blockers"]), ("L4", []))
+                self.assertIn("mac:verify_license_ui", plan["suggested"])
+        # CSS 已命中 trim 模块。说明中的业务改动仍应将其提到 L3。
+        page = "web/static/video.css"
+        edit = {page: self.s.change(page, "height:60vh;", "height:59vh;")}
+        self.assertEqual(self.plan(edit)["level"], "L1")
+        self.assertEqual(self.plan(edit, notes="精裁播放器交互调整")["level"], "L3")
+
+    def test_engineering_entry_removal_blocks(self):
+        plan = self.plan({"tools/release_plan.py": "new tool"})
+        self.assertTrue(plan["blockers"])
+        edits = {f"work/audit/verify_{name}.py": "test" for name in rp.ENGINEERING}
+        edits.update({rp.SDK_TEST: "test", "tools/release_plan.py": "new tool"})
+        complete = self.s.commit(edits)
+        plan = rp.build_plan(self.s.root, complete, self.s.original)
+        self.assertEqual(plan["blockers"], [])
+        self.assertIn("mac:test_release_parts", plan["required"])
+        self.assertNotIn("windows:test_release_parts", plan["required"])
+        # 保留原定项，列明缺失并阻断，即使余下入口均成功。
+        for omitted in ("work/audit/verify_release_recovery.py", rp.SDK_TEST):
+            with self.subTest(omitted=omitted):
+                head = self.s.commit({omitted: None}, complete)
+                missing = rp.build_plan(self.s.root, head, self.s.original)
+                self.assertEqual(missing["required"], plan["required"])
+                self.assertIn(omitted, str(missing["blockers"]))
+                with self.assertRaises(ValueError):
+                    rp.revalidate(missing, self.s.root, self.s.original)
+
+    def test_platform_drift_and_resealed_omission(self):
+        # 数量保持 36，改换其中一项的适用平台仍然失败。
+        catalog = json.loads(rp.CATALOG.read_bytes())
+        group = catalog["groups"]["ui"]
+        group["both"][0], group["local"][0] = group["local"][0], group["both"][0]
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d) / "catalog.json"
+            file.write_text(json.dumps(catalog))
+            with patch.object(rp, "CATALOG", file), self.assertRaisesRegex(ValueError, "windows:verify_interactions_ui"):
+                self.plan(self.s.versions)
+        plan = self.s.example("style")
+        for direction in ("mac", "windows"):
+            bad = copy.deepcopy(plan)
+            key = direction + ":verify_selection_dock_ui"
+            for field in ("required", "suggested"):
+                bad[field].remove(key)
+            bad["tests"] = [t for t in bad["tests"] if t["id"] != key]
+            bad["digest"] = rp.plan_digest(bad)
+            with self.assertRaises(ValueError):
+                rp.verify_plan(bad)
+        old = copy.deepcopy(plan)
+        old["rules_version"] = "1.0"
+        old.pop("engineering")
+        old["digest"] = rp.plan_digest(old)
+        rp.verify_plan(old)
+        with self.assertRaises(ValueError):
+            rp.revalidate(old, self.s.root, self.s.original)
 
     def test_versions_never_mask_unrelated_edits(self):
         for path, text in self.s.versions.items():

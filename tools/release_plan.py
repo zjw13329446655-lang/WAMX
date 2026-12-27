@@ -21,7 +21,22 @@ VERSION_FILES = (
     TAURI + "Cargo.toml", TAURI + "Cargo.lock", TAURI + "tauri.conf.json",
 )
 PLATFORMS = ("windows", "mac")
-ENGINEERING = {"release_cache", "release_ci", "release_plan", "release_recovery"}
+ENGINEERING = ("release_cache", "release_ci", "release_plan", "release_recovery")
+SDK_TEST = "work/audit/test_release_parts.py"
+# 来自正式 0.9.13 的 36 + 13 个入口。目录编辑不能静默让双端项变为单端，
+# 也不能以同数量的新脚本代替原入口。新增项允许另行登记。
+WINDOWS_SUITES = frozenset("""
+    build_info release_pipeline update_core windows_update interactions_ui switch_geometry v483
+    dock_geometry selection_dock_ui library_controls_ui library_paths order_ui p0_import
+    material_drop material_drop_ui framework_rename_ui picker_clips_ui selection_plan
+    clips clips_ui clip_seek trim_controls_ui clip_journey clip_recovery clip_export clip_export_ui
+    clip_render p0_av music_drop music_task_ui jianying_queue jianying_ui otio_timeline otioz
+    delivery_ui release_journey
+""".split())
+MAC_SUITES = WINDOWS_SUITES | frozenset("""
+    v475 v476 library_ui selection_ui production_ui v477 clip_webkit clip_volume selection_render
+    v463_s4s5_ui v465 v466 p0_task_status
+""".split())
 SHA = re.compile("[0-9a-f]{40}")
 # 仅登记实际审阅的文件，新增业务入口不能因目录相同而自动降级。
 BACKEND = {
@@ -137,7 +152,7 @@ def _api_changes(repo, base, head, path):
     new, new_public = definitions(head)
     names = sorted(n for n in old.keys() | new.keys() if old.get(n) != new.get(n))
     modules = set()
-    if old_public != new_public or not names:
+    if old_public != new_public or list(old) != list(new) or not names:
         modules.add("release")
     for name in names:
         matched = [m for pattern, m in API_RULES.items() if re.match(pattern, name)]
@@ -145,16 +160,30 @@ def _api_changes(repo, base, head, path):
     return names, modules
 
 
-def _dock_style(text):
-    """仅忽略明确属于浮坞的小范围外观值。选择器、交互和其他页面保持逐字比较。"""
+def _style(text, *, dock=False):
+    """仅允许既有选择器中的外观字段值变化。交互、资源和公共样式不在白名单内。"""
     def normalize(match):
         selector, props = match.groups()
-        if not all(re.search(r"\.lib-(?:selection-dock|dock-)", s) for s in selector.split(",")):
+        if dock and not all(re.search(r"\.lib-(?:selection-dock|dock-)", s) for s in selector.split(",")):
             return match[0]
-        props = re.sub(r"\b(color|background-color|box-shadow|height|width|padding|margin):"
-                       r"(?![^;{}]*url\()[\w.,# %()\-]+;", r"\1:;", props)
+        props = re.sub(r"(^|;)(\s*(?:color|background-color|box-shadow|height|width|padding|margin)\s*:)"
+                       r"(?![^;{}]*url\s*\()[\w.,# %()\-]+(?=;|$)", r"\1\2", props, flags=re.I)
         return selector + "{" + props + "}"
     return re.sub(r"([^{}]+)\{([^{}]*)\}", normalize, text)
+
+
+def _db_structure(text):
+    """按完整语句比对，捕获多行建表中的列、约束、索引以及迁移 SQL。"""
+    ddl = re.compile(r"\b(?:(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)"
+                     r"|PRAGMA\s+user_version\s*=)", re.I)
+    tree = ast.parse(text)
+    def schema_sql(n):
+        return isinstance(n, ast.Constant) and isinstance(n.value, str) and ddl.search(n.value)
+
+    return ([ast.dump(n) for n in tree.body if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "SCHEMA_VERSION" for t in n.targets)],
+            [ast.dump(n) for n in ast.walk(tree) if schema_sql(n) or
+             (isinstance(n, ast.JoinedStr) and any(map(schema_sql, n.values)))])
 
 
 def _classify(path, change, versions, groups, repo, base, head):
@@ -176,29 +205,29 @@ def _classify(path, change, versions, groups, repo, base, head):
         return hit("", "独立文档")
     if path.startswith("work/audit/"):
         return hit("", "独立记录测试代码，另选对应自测")
-    if change["status"][0] in "DR":
-        return hit("release", "业务入口删除或移动，无法排除旧入口引用")
+    if change["status"][0] in "ADR":
+        return hit("release", "业务入口新增、删除或移动，不能确认原有映射仍适用")
     if path.startswith("backend/qcmix/") and path.endswith(".py"):
         name = path.removeprefix("backend/qcmix/").removesuffix(".py")
         if name == "api" and change["status"] == "M":
             funcs, modules = _api_changes(repo, base, head, path)
             return {**hit(" ".join(modules), "API 函数及公共依赖交叉核对"), "functions": funcs}
         if name in BACKEND:
-            if name == "db" and change["status"] == "M":
-                diff = _git(repo, "diff", "-U0", base, head, "--", path)
-                if re.search(r"^[+-].*(SCHEMA_VERSION\s*=|DROP TABLE|ALTER TABLE|CREATE TABLE)", diff, re.I | re.M):
+            if name in ("db", "library"):
+                if _db_structure(_git(repo, "show", f"{base}:{path}")) != _db_structure(
+                        _git(repo, "show", f"{head}:{path}")):
                     return hit("storage release", "数据代际或表结构变化")
             return hit(BACKEND[name], "后端模块及关联链路")
     if path.startswith("web/static/") and path.endswith((".js", ".css")):
         page = path.removeprefix("web/static/").rsplit(".", 1)[0]
         if page in PAGES:
             if path.endswith(".css") and change["status"] == "M":
-                if page == "library" and _dock_style(_git(repo, "show", f"{base}:{path}")) == _dock_style(
-                        _git(repo, "show", f"{head}:{path}")):
+                before = _git(repo, "show", f"{base}:{path}")
+                after = _git(repo, "show", f"{head}:{path}")
+                if page == "library" and _style(before, dock=True) == _style(after, dock=True):
                     return hit("ui dock", "浮坞局部颜色、尺寸与间距", 1)
-                if re.search(r"^[+-].*(@import|url\(|pointer-events|visibility:|display:)",
-                             _git(repo, "diff", "-U0", base, head, "--", path), re.I | re.M):
-                    return hit("ui release", "样式涉及外部资源、可见性或交互")
+                if page in ("style", "tokens") or _style(before) != _style(after):
+                    return hit("ui release", "公共样式、选择器或交互变化，无法确认仅局部外观变化")
                 return hit("ui " + PAGES[page], "界面样式与受影响页面", 1)
             return hit(PAGES[page], "页面逻辑或资源增删")
     if path in ("web/index.html", "web/static/app.js", "design/design-tokens.css"):
@@ -211,7 +240,6 @@ def _classify(path, change, versions, groups, repo, base, head):
 
 
 def _baseline(manifest, key):
-    from release_pipeline import signed_manifest
     if not manifest:
         raise ValueError("缺少清单")
     path = Path(manifest)
@@ -219,14 +247,15 @@ def _baseline(manifest, key):
         path /= "manifest.json"
     body = path.read_bytes()
     signature = path.with_name(path.name + ".minisig").read_bytes()
-    doc = signed_manifest(body, signature, key)
+    # 与逐包校验共用验签结果。键含完整清单原文、签名及公钥，每次先重读文件。
+    doc = cache._verified(body, signature, key)
     head = doc["build"]["build_commit"]
     if not SHA.fullmatch(head) or len(doc["files"]) != 4:
         raise ValueError("基线提交或四包不完整")
     return head, doc["version"], hashlib.sha256(body).hexdigest(), path.parent
 
 
-def _suite_records(catalog, scripts):
+def _suite_records(catalog, engineering):
     path = catalog["entry"].format
     for module, group in catalog["groups"].items():
         for slot in ("both", "local", "extra"):
@@ -234,10 +263,11 @@ def _suite_records(catalog, scripts):
                 mode = "special" if slot == "extra" else "regression"
                 for platform in PLATFORMS if slot == "both" else ("mac",):
                     yield platform, name, module, mode, path(name=name)
-    for name in sorted(ENGINEERING):
-        if path(name=name) in scripts:
+    if engineering:
+        for name in ENGINEERING:
             for platform in PLATFORMS:
                 yield platform, name, "engineering", "engineering", path(name=name)
+        yield "mac", "test_release_parts", "engineering", "engineering", SDK_TEST
 
 
 def _test_list(catalog, suites, modules, changes, level, full, current):
@@ -284,8 +314,12 @@ def _test_list(catalog, suites, modules, changes, level, full, current):
         if chosen and module not in modules:
             reason = "双端发布基础项的常驻回归"
         args = catalog["arguments"].get(name, "")
-        add(platform, "verify_" + name, module, mode, changed or chosen, reason, path,
-            command=("python " + path + " " + args).rstrip(),
+        command = ("python " + path + " " + args).rstrip()
+        if path == SDK_TEST:
+            reason = catalog["groups"]["engineering"]["sdk"]
+            command = 'python -c "import qcloud_cos" && ' + command
+        add(platform, Path(path).stem, module, mode, changed or chosen, reason, path,
+            command=command,
             needs=["candidate"] if mode == "special" and name in ("mac_tauri", "packaged") else ["plan"])
 
     for platform in PLATFORMS:
@@ -335,15 +369,22 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
     if type(minimum) is not int or minimum not in range(5) or type(full) is not bool or not isinstance(notes, str):
         raise ValueError("计划参数无效")
     catalog = json.loads(CATALOG.read_bytes(), object_pairs_hook=_unique)
+    if catalog["version"] != "1.1":
+        raise ValueError("验收目录与当前规则版本不同")
     groups = catalog["groups"]
     blockers = []
     base = current = manifest_hash = version = ""
     folder = None
     changes, rules = [], []
     versions = None
-    scripts = set(_git(repo, "ls-tree", "-rz", "--name-only", candidate, "--", "work/audit").split("\0"))
-    scripts = {p for p in scripts if re.fullmatch("work/audit/verify_[^/]+[.]py", p)}
-    suites = list(_suite_records(catalog, scripts))
+    paths = set(_git(repo, "ls-tree", "-rz", "--name-only", candidate, "--", "work/audit", "tools").split("\0"))
+    scripts = {p for p in paths if re.fullmatch("work/audit/(?:verify_|test_release_)[^/]+[.]py", p)}
+    # 旧发布快照尚无优化工具；一旦引入任一新工程入口，缺失同组自测即阻断。
+    engineering = bool(paths & {"tools/release_tests.json", SDK_TEST,
+                                *(f"tools/release_{n}.py" for n in ("plan", "cache", "ci", "local", "parts",
+                                                                    "evidence", "gate", "promotion")),
+                                *(f"work/audit/verify_{n}.py" for n in ENGINEERING)})
+    suites = list(_suite_records(catalog, engineering))
     known = {s[-1] for s in suites}
     retired = {catalog["entry"].format(name=n) for n in catalog["retired"]}
     if known - scripts:
@@ -389,11 +430,11 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
         direct.add("engineering")
     for pattern, names in NOTES.items():
         if re.search(pattern, notes):
-            extra = set(names.split()) - direct
-            if extra:
-                rules.append(dict(path="更新说明", modules=sorted(extra),
-                                  level=max(groups[m]["risk"] for m in extra), reason=f"说明补充命中 {pattern}"))
-                direct.update(extra)
+            mentioned = set(names.split())
+            # 已有低风险样式映射不能抑制说明中的更高风险业务动作。
+            risk = 1 if names == "ui dock" else max(groups[m]["risk"] for m in mentioned)
+            rules.append(dict(path="更新说明", modules=sorted(mentioned), level=risk, reason=f"说明命中 {pattern}"))
+            direct.update(mentioned)
     if minimum > max((r["level"] for r in rules), default=0):
         direct.update(m for m, g in groups.items() if g["risk"] <= minimum)
         rules.append(dict(path="人工提级", modules=sorted(direct), level=minimum, reason="操作员指定最低风险等级"))
@@ -409,7 +450,7 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
         level, history = 4, []
         entries = _test_list(catalog, suites, modules, changes, level, full, current)
 
-    plan = dict(schema=1, rules_version=catalog["version"], catalog_sha256=_hash(catalog),
+    plan = dict(schema=1, rules_version=catalog["version"], catalog_sha256=_hash(catalog), engineering=engineering,
                 planner_sha256=hashlib.sha256(Path(__file__).read_text("utf-8").encode()).hexdigest(),
                 candidate=candidate, version=version, baseline=base, baseline_version=current,
                 manifest_sha256=manifest_hash, notes=notes.strip(), changes=changes, test_changes=changed_tests,
@@ -421,6 +462,38 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
     plan["digest"] = plan_digest(plan)
     verify_plan(plan)
     return plan
+
+
+def _verify_coverage(plan):
+    """目录和执行列表分开检查，防止删项或仅替换平台后仍有同样的测试数量。"""
+    rows = {t["id"]: t for t in plan["tests"]}
+    if plan["level"] not in ("L0", "L1", "L2", "L3", "L4") or plan["mode"] not in ("full", "shadow"):
+        raise ValueError("计划风险或模式无效")
+    if (plan["level"] != "L0" or plan["mode"] == "full") and set(plan["required"]) != set(rows):
+        raise ValueError("完整验收模式中不得省略已登记项目")
+    if (plan["level"] == "L4" or plan["mode"] == "full") and plan["suggested"] != plan["required"]:
+        raise ValueError("全量验收不得缩减")
+
+    def expect(platform, stem, mode):
+        key = f"{platform}:{stem}"
+        row = rows.get(key)
+        if (not row or row["platform"] != platform or row["mode"] != mode or
+                row["script"] != f"work/audit/{stem}.py"):
+            raise ValueError(f"目录缺失入口或平台、模式不符 {key}")
+
+    for platform, names in (("windows", WINDOWS_SUITES), ("mac", MAC_SUITES)):
+        for name in names:
+            expect(platform, "verify_" + name, "regression")
+    if plan["rules_version"] == "1.0":
+        # 旧对照回执仍可读取。正式签发一律通过 revalidate 重新计算。
+        return
+    if plan["rules_version"] != "1.1" or type(plan["engineering"]) is not bool:
+        raise ValueError("未知验收规则")
+    if plan["engineering"]:
+        for platform in PLATFORMS:
+            for name in ENGINEERING:
+                expect(platform, "verify_" + name, "engineering")
+        expect("mac", "test_release_parts", "engineering")
 
 
 def verify_plan(plan):
@@ -436,6 +509,7 @@ def verify_plan(plan):
                 raise ValueError("计划项目与明细不匹配")
         if not set(plan["suggested"]).issubset(plan["required"]):
             raise ValueError("对照模式缺少建议项")
+        _verify_coverage(plan)
         if plan["level"] != "L0":
             expected = {f"{p}:B{i:02}" for p in PLATFORMS for i in range(1, 11)}
             if not expected.issubset(plan["suggested"]):
