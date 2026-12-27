@@ -146,6 +146,16 @@ else:
 """
 
 
+def open_fixture_page(page, base):
+    """给首次本地导航独立的加载时限，保留各脚本原来的交互等待和断言。"""
+    started = time.monotonic()
+    try:
+        response = page.goto(base + "/?frame=frameless&glass=brand", timeout=30000)
+        assert response is not None and response.status == 200, "本地测试首页响应异常"
+    finally:
+        print(f"Initial page load: {time.monotonic() - started:.3f}s", flush=True)
+
+
 def start_server(lib: Path, port: int, *, drain=False) -> subprocess.Popen:
     env = dict(os.environ, QCMIX_LIBRARY_DIR=str(lib),
                QCMIX_DATA_ROOT=str(CACHE / "data"), QCMIX_OUTPUT_DIR=str(CACHE / "out"),

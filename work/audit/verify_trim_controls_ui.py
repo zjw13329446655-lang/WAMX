@@ -372,7 +372,7 @@ def drag(page, duration, label):
 
 def exercise(page, base, client, item, saves):
     observe_decoder(page)
-    page.goto(base + "/?frame=frameless&glass=brand")
+    server.open_fixture_page(page, base)
     page.locator("#splash").wait_for(state="hidden")
     duration = item["duration"]
     player = page.locator(VIDEO)
@@ -526,8 +526,11 @@ def run(browser, width, height, theme, scale):
                     exercise(page, base, client, item, saves)
                     assert not errors, errors
                     assert list(root.rglob("*.mp4")) == [path] and hashlib.sha256(path.read_bytes()).hexdigest() == digest
-                except Exception:
-                    shot(page, time.strftime("异常-%H%M%S"))
+                except Exception as error:
+                    try:
+                        shot(page, "异常-" + time.strftime("%H%M%S"))
+                    except Exception as capture_error:
+                        error.add_note(f"保存失败截图时发生异常 {capture_error!r}")
                     print("页面异常", errors, "保存请求", saves)
                     raise
 

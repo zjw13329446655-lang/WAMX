@@ -28,7 +28,7 @@ def exercise(page, base, db):
         value:{writeText:async text=>{window.copiedPaths=text}}
     })""")
     page.set_default_timeout(8000)
-    page.goto(base + "/?frame=frameless&glass=brand")
+    server.open_fixture_page(page, base)
     page.locator("#splash").wait_for(state="hidden")
     lib = page.locator("[data-page=lib]")
     cards = lib.locator(".media-collection .card")

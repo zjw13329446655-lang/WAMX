@@ -492,7 +492,7 @@ def run(browser, width, height, theme, scale):
                 page.route(base + "/api/tasks", lambda r: starts.append(r) if r.request.method == "POST" else r.continue_())
                 page.on("request", lambda r: sent.append(urlsplit(r.url).path) if r.method == "POST" else None)
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.goto(base + "/?frame=frameless&glass=brand")
+                server.open_fixture_page(page, base)
                 page.locator("#splash").wait_for(state="hidden")
                 expect(page.locator("html")).to_have_attribute("data-theme", theme)
                 assert page.evaluate("devicePixelRatio") == scale
