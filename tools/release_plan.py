@@ -165,6 +165,8 @@ def _classify(path, change, versions, groups, repo, base, head):
 
     if set(change["modes"]) - {"000000", "100644", "100755"}:
         return hit("release", "文件类型异常或涉及符号链接")
+    if change["status"] == "M" and len(set(change["modes"])) != 1:
+        return hit("release", "文件执行权限发生变化")
     if path in VERSION_FILES:
         if (versions and change["status"] == "M" and len(set(change["modes"])) == 1
                 and versions[0][path][0] != versions[1][path][0] and versions[0][path][1] == versions[1][path][1]):
@@ -174,6 +176,8 @@ def _classify(path, change, versions, groups, repo, base, head):
         return hit("", "独立文档")
     if path.startswith("work/audit/"):
         return hit("", "独立记录测试代码，另选对应自测")
+    if change["status"][0] in "DR":
+        return hit("release", "业务入口删除或移动，无法排除旧入口引用")
     if path.startswith("backend/qcmix/") and path.endswith(".py"):
         name = path.removeprefix("backend/qcmix/").removesuffix(".py")
         if name == "api" and change["status"] == "M":
@@ -321,8 +325,13 @@ def _history(entries, folder, public_key, manifest_hash):
 def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
                public_key=cache.update.UPDATE_PUBLIC_KEY):
     """对 git 对象做只读分析，不执行候选代码，不引用工作区差异。"""
-    if not SHA.fullmatch(candidate) or _git(repo, "rev-parse", "--verify", candidate + "^{commit}").strip() != candidate:
-        raise ValueError("需要可定位的完整候选提交")
+    if not isinstance(candidate, str) or not SHA.fullmatch(candidate):
+        raise ValueError("需要完整候选提交")
+    try:
+        if _git(repo, "rev-parse", "--verify", candidate + "^{commit}").strip() != candidate:
+            raise ValueError("候选必须指向提交")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError("无法定位候选提交") from exc
     if type(minimum) is not int or minimum not in range(5) or type(full) is not bool or not isinstance(notes, str):
         raise ValueError("计划参数无效")
     catalog = json.loads(CATALOG.read_bytes(), object_pairs_hook=_unique)
@@ -403,7 +412,7 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
     plan = dict(schema=1, rules_version=catalog["version"], catalog_sha256=_hash(catalog),
                 planner_sha256=hashlib.sha256(Path(__file__).read_text("utf-8").encode()).hexdigest(),
                 candidate=candidate, version=version, baseline=base, baseline_version=current,
-                manifest_sha256=manifest_hash, notes=notes, changes=changes, test_changes=changed_tests,
+                manifest_sha256=manifest_hash, notes=notes.strip(), changes=changes, test_changes=changed_tests,
                 rules=rules, minimum=minimum, mode="full" if full else "shadow", level=f"L{level}",
                 modules=sorted(modules), tests=entries, history=history, blockers=blockers,
                 required=[t["id"] for t in entries if t["required"]],
@@ -437,9 +446,9 @@ def verify_plan(plan):
 
 def revalidate(plan, repo, manifest, *, public_key=cache.update.UPDATE_PUBLIC_KEY):
     verify_plan(plan)
-    if plan["blockers"] or plan["level"] == "L0":
-        raise ValueError("存在来源阻断或本轮不发版")
     try:
+        if plan["blockers"] or plan["level"] == "L0":
+            raise ValueError("存在来源阻断或本轮不发版")
         actual = build_plan(repo, plan["candidate"], manifest, notes=plan["notes"], minimum=plan["minimum"],
                             full=plan["mode"] == "full", public_key=public_key)
     except (OSError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
