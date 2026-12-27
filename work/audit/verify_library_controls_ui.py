@@ -151,12 +151,27 @@ def loading_and_views(p, base):
 
 
 def split_button(p):
+    # 两次真实选择器共用同一段监听，避免在快捷键前重新启用浏览器拦截。
+    opened = []
+    def observe(event):
+        opened.append(event)
+
+    p.on("filechooser", observe)
+    try:
+        _check_split_button(p)
+        assert len(opened) == 2, f"导入菜单与快捷键应各触发一次选择器，实际 {len(opened)} 次"
+    finally:
+        p.remove_listener("filechooser", observe)
+
+
+def _check_split_button(p):
     main = p.locator(".lib-import button").first
     arrow = p.locator(".ui-split-caret")
     popup = p.locator(".lib-popup")
     arrow.click()
     with p.expect_file_chooser() as chooser:
         popup.locator("button", has_text="导入片段").click()
+    assert chooser.value.element.evaluate("el=>el===document.querySelector('.lib-import + input[type=file]')")
     chooser.value.set_files([])
     expect(main).to_contain_text("导入片段")
     for half in (main, arrow):
@@ -180,11 +195,16 @@ def split_button(p):
     p.keyboard.press("Escape")
     expect(main).to_contain_text("导入片段")
     arrow.click()
+    expect(arrow).to_have_attribute("aria-expanded", "true")
+    expect(popup.locator("button:enabled").first).to_be_focused()
     shot(p, "导入菜单")
     p.keyboard.press("Escape")
+    expect(popup).to_have_count(0)
+    expect(arrow).to_have_attribute("aria-expanded", "false")
     expect(arrow).to_be_focused()
     with p.expect_file_chooser() as chooser:
         p.keyboard.press("Control+i")
+    assert chooser.value.element.evaluate("el=>el===document.querySelector('.lib-import + input[type=file]')")
     chooser.value.set_files([])
     print("PASS 09 片段类型独立、扫描取消、重扫和关联入口、Esc 焦点、快捷键")
 

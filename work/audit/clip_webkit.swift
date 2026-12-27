@@ -98,10 +98,29 @@ final class Audit: NSObject, WKNavigationDelegate {
                 rail.dispatchEvent(new PointerEvent('pointerleave'));
                 range('1.23','4.56');
                 await wait(()=>find('.clip-summary strong').textContent.includes('00:03.33') && !v.seeking,'选段长度');
-                button('.clip-summary','预览选段');
-                await wait(()=>!v.paused && v.currentTime>=1.23 && v.currentTime<4.56,'选段未开始播放');
-                await wait(()=>v.paused && !v.seeking && now()==='00:04.56','选段未按出点停止');
-                log({preview_end:v.currentTime,clock:now()});
+                // 窗口被完全遮挡时播放器会主动暂停。记录现场，禁止自动恢复播放掩盖失败。
+                const trace=[];
+                const sample = e => trace.push({event:e.type,ms:Math.round(performance.now()),
+                    hidden:document.hidden,t:v.currentTime,paused:v.paused,seeking:v.seeking,
+                    ready:v.readyState,error:v.error?.code,clock:now()});
+                const events=['play','playing','pause','waiting','stalled','error','seeked'];
+                document.addEventListener('visibilitychange',sample);
+                for(const name of events) v.addEventListener(name,sample);
+                try {
+                    sample({type:'before'});
+                    button('.clip-summary','预览选段');
+                    await wait(()=>!v.paused && v.currentTime>=1.23 && v.currentTime<4.56,'选段未开始播放');
+                    await wait(()=>v.paused && !v.seeking && now()==='00:04.56','选段未按出点停止');
+                    sample({type:'after'});
+                    check(!trace.some(x=>x.hidden),'预览期间测试页不可见');
+                    log({preview_end:v.currentTime,clock:now(),trace});
+                } catch (error) {
+                    sample({type:'failure'});
+                    throw Error(String(error)+' preview='+JSON.stringify(trace));
+                } finally {
+                    document.removeEventListener('visibilitychange',sample);
+                    for(const name of events) v.removeEventListener(name,sample);
+                }
                 """#)
                 try await screenshot("webkit-trim")
                 try await runPage(#"""
