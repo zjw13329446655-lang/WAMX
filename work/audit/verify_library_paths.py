@@ -8,7 +8,6 @@ import os
 import shutil
 import sqlite3
 import sys
-import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -16,6 +15,8 @@ from unittest.mock import patch
 
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
+
+from verify_p0_task_status import clip_workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 with (patch.object(sys, "path", [str(ROOT / "backend"), *sys.path]),
@@ -25,8 +26,9 @@ with (patch.object(sys, "path", [str(ROOT / "backend"), *sys.path]),
 
 class LibraryTest(unittest.TestCase):
     def setUp(self):
-        self.root = root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="wamx-paths-"))).resolve()
-        # 在 Windows 清理临时目录前释放 SQLite 的循环引用和文件句柄。
+        # ClipTest 共用此夹具。清理按后进先出顺序关闭连接、客户端并回收循环引用，
+        # 最后仅在 Windows 仍报共享/锁冲突时重试删除本次临时目录。
+        self.root = root = self.enterContext(clip_workspace("wamx-paths-"))
         self.addCleanup(gc.collect)
         lib = root / "library"
         self.enterContext(patch.multiple(
