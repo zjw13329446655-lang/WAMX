@@ -512,7 +512,9 @@ def run(browser, width, height, theme, scale):
         base = f"http://127.0.0.1:{port}"
         print(base, width, height, theme, scale, flush=True)
         with server.clip_server(lib, port):
-            with httpx.Client(base_url=base, trust_env=False, timeout=30) as client, browser.new_context(
+            # 交互期间服务可能已关闭空闲连接。独立读取使用新连接，不重放写入或重试断言。
+            limits = httpx.Limits(max_keepalive_connections=0)
+            with httpx.Client(base_url=base, trust_env=False, timeout=30, limits=limits) as client, browser.new_context(
                     viewport={"width": width, "height": height}, color_scheme=theme, device_scale_factor=scale,
                     reduced_motion="reduce" if theme == "dark" else "no-preference") as ctx:
                 item = seed(client, lib, path)

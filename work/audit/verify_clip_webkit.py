@@ -5,6 +5,7 @@ import platform
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -35,13 +36,18 @@ def main():
             sid = conn.execute("INSERT INTO slots(framework_id,name,position) VALUES(?,'开场',0)", (fid,)).lastrowid
             cid = conn.execute("INSERT INTO candidates(media_id,slot_id,position,letter) VALUES(?,?,0,'a')",
                                (original,sid)).lastrowid
+        # 冷编译不占用临时端口，也不消耗 WebKit 交互的时限。
+        swift = Path(__file__).with_name("clip_webkit.swift")
+        executable = root / "clip-webkit"
+        env = dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, TMPDIR=tmp)
+        start = time.monotonic()
+        subprocess.run(["xcrun", "swiftc", "-module-cache-path", str(root/"module-cache"),
+                        str(swift), "-o", str(executable)], check=True, env=env, timeout=240)
+        print(f"WKWebView fixture compiled in {time.monotonic() - start:.2f}s", flush=True)
         port = tasks.free_port()
         server = tasks.start_server(lib, port)
         try:
-            swift = Path(__file__).with_name("clip_webkit.swift")
-            proc = subprocess.run(["xcrun", "swift", "-module-cache-path", str(root/"module-cache"),
-                                   str(swift), str(port), str(output)],
-                                  env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, TMPDIR=tmp),
+            proc = subprocess.run([str(executable), str(port), str(output)], env=env,
                                   text=True, capture_output=True, timeout=150)
             print(proc.stdout, flush=True)
             if proc.returncode:
