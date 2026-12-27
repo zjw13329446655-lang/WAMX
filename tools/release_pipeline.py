@@ -232,6 +232,8 @@ def prepare(base, head, key_path, notes, mandatory, public_key=update.UPDATE_PUB
         require(binding == {"acceptance": evidence.digest(accepted), "manifest": hashlib.sha256(body).hexdigest()},
                 "已有签名与本次验收不一致")
         return doc
+    require(not (base / "signed.json").exists() and not out.is_symlink(),
+            "已有签发记录但候选缺失，需核对并恢复原签名对")
     require(not os.environ.get("CI") or public_key != update.UPDATE_PUBLIC_KEY, "禁止 CI 正式签名")
     items, builds = [], {}
     for platform in PLATFORMS:

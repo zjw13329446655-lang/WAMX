@@ -209,6 +209,10 @@ class RecoveryTests(unittest.TestCase):
             gate.tag_receipt(self.base, "v0.9.11", HEAD, accepted)
         with gate.exclusive(self.base), self.assertRaises(ValueError), gate.exclusive(self.base):
             self.fail("second local writer")
+        (self.base / "candidate").rename(self.base / "missing-pair")
+        with patch.object(flow.minisign, "sign_payload", side_effect=AssertionError("duplicate sign")):
+            with self.assertRaisesRegex(ValueError, "已有签发记录"):
+                self.sign()
         mark("T10", reuse=first, extra_builds=0, extra_signatures=0, uploads=0)
 
     def test_T11_identity(self):
@@ -296,23 +300,71 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(promote(), "pending-client-verification")
         self.assertEqual(store.events, paths + [flow.SIGNATURE, flow.MANIFEST])
         # Model the separate post-release operator records. No native OS is claimed.
-        self.assertFalse((self.base / "post-release.json").exists())
+        latest = self.base / "post-release.json"
+        self.assertFalse(latest.exists())
+        folder = self.base / "synthetic-clients"
+        folder.mkdir()
         claim = dict(commit=HEAD, manifest=hashlib.sha256(candidate[0]).hexdigest(), results={})
         for p in flow.PLATFORMS:
-            for case in ("discovery", "no-repeat", "isolated-upgrade", "rollback"):
-                claim["results"][p + ":" + case] = dict(mode="native", log=self.trace.name, status="passed",
-                                                         sha256=ev.sha(self.trace))
+            for case in ("discovery", "platform-selection", "no-repeat", "isolated-upgrade", "rollback"):
+                log = folder / f"{p}-{case}.log"
+                log.write_text(f"synthetic {p} {case}", encoding="utf-8")
+                claim["results"][p + ":" + case] = dict(mode="native", log=log.name, status="passed",
+                                                         sha256=ev.sha(log))
+            program = flow.FILES[p][1]
+            claim["results"][p + ":platform-selection"].update(name=program,
+                                                                package_sha256=ev.sha(self.base / p / program))
+
+        def complete(matches=store.matches):
+            ev.write(folder / "post-check.json", claim)
+            gate.complete(self.base, HEAD, folder, matches, key=self.public)
+
         case = claim["results"]["windows:isolated-upgrade"]
         with patch.object(gate, "public_pair", return_value=candidate[:2]):
             case["mode"] = "simulated"
-            ev.write(self.base / "post-check.json", claim)
             with self.assertRaisesRegex(ValueError, "非实装"):
-                gate.complete(self.base, HEAD, self.base, store.matches, key=self.public)
+                complete()
             case["mode"] = "native"
-            ev.write(self.base / "post-check.json", claim)
-            gate.complete(self.base, HEAD, self.base, store.matches, key=self.public)
-        self.assertEqual(ev.read(self.base / "post-release.json")["status"], "verified")
-        mark("T13", attempts=3, reused=paths[:2], events=store.events, journal_entries=len(list(
+            selection = claim["results"].pop("windows:platform-selection")
+            with self.assertRaisesRegex(ValueError, "缺项"):
+                complete()
+            claim["results"]["windows:platform-selection"] = selection
+            for bad in (dict(name=flow.FILES["mac"][1]), dict(package_sha256="0" * 64)):
+                with patch.dict(selection, bad), self.assertRaisesRegex(ValueError, "平台选包错误"):
+                    complete()
+            complete()
+            first = ev.read(latest)
+            self.assertEqual(first["status"], "verified")
+            self.assertEqual(set(first["readbacks"]), set(paths))
+            self.assertEqual(len(first["pairs"]), 2)
+            self.assertEqual(set(first["logs"]), set(claim["results"]))
+            archive = self.base / "post-release" / first["attempt"] / "result.json"
+            self.assertEqual(ev.read(archive), first)
+
+            def failure(path, digest):
+                self.assertEqual(ev.read(latest)["status"], "checking")
+                if path == paths[2]:
+                    raise TimeoutError("post-check interrupted")
+                return store.matches(path, digest)
+
+            with self.assertRaises(TimeoutError):
+                complete(failure)
+            failed = ev.read(latest)
+            self.assertEqual(failed["status"], "failed")
+            self.assertNotEqual(first["attempt"], failed["attempt"])
+            self.assertEqual(set(failed["readbacks"]), set(paths[:2]))
+            complete()
+            self.assertEqual(ev.read(latest)["status"], "verified")
+            (folder / selection["log"]).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "已变化"):
+                complete()
+            self.assertEqual(ev.read(latest)["status"], "failed")
+            self.assertEqual(ev.read(archive), first)
+            for name, path in first["logs"].items():
+                self.assertEqual(ev.sha(self.base / path), claim["results"][name]["sha256"])
+        self.assertEqual(store.events, paths + [flow.SIGNATURE, flow.MANIFEST])
+        mark("T13", attempts=3, reused=paths[:2], events=store.events, archived_logs=len(first["logs"]),
+             readback_files=len(first["readbacks"]), interrupted=failed["status"], journal_entries=len(list(
              (self.base / "promotion").glob("*-verified.json"))))
 
     def test_T12_legacy_tools_cannot_write_stable(self):
@@ -323,6 +375,9 @@ class RecoveryTests(unittest.TestCase):
                          dest_prefix="releases/stable", dry_run=False)
         with patch.object(upload, "collect", return_value=[
                 (self.base / "meta.json", "releases/stable/manifest.json.minisig")]), patch.object(upload, "make_client") as client:
+            with self.assertRaisesRegex(SystemExit, "release_pipeline"):
+                upload.cmd_upload(args)
+            args.bucket = upload.DEFAULT_BUCKET.upper()
             with self.assertRaisesRegex(SystemExit, "release_pipeline"):
                 upload.cmd_upload(args)
             client.assert_not_called()
@@ -371,13 +426,134 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
             flow.promotion.switch(candidate, mixed, self.public, previous=self.old, journal=journal)
         self.assertFalse(mixed.events)
-        ev.write(journal / "1-switching.json", dict(candidate=flow.promotion.checksum(body),
-                 previous=flow.promotion.checksum(self.old[0]), signature=flow.promotion.checksum(sig)))
+        class AbruptStop(Store):
+            def put(inner, name, data):
+                if name == flow.MANIFEST:
+                    raise KeyboardInterrupt("process stopped between writes")
+                super().put(name, data)
+        interrupted = AbruptStop(self.old)
+        with self.assertRaises(KeyboardInterrupt):
+            flow.promotion.switch(candidate, interrupted, self.public, previous=self.old, journal=journal)
+        self.assertEqual(interrupted.data[flow.SIGNATURE], sig)
         with self.assertRaisesRegex(ValueError, "已恢复旧签名对"):
             flow.promotion.switch(candidate, mixed, self.public, previous=self.old, journal=journal)
         self.assertEqual(mixed.events, [flow.SIGNATURE])
         self.assertEqual(mixed.read(flow.SIGNATURE), self.old[1])
+        mixed.data[flow.SIGNATURE] = sig
+        with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
+            flow.promotion.switch(candidate, mixed, self.public, previous=self.old, journal=journal)
+        self.assertEqual(mixed.events, [flow.SIGNATURE])
+        mixed.data[flow.SIGNATURE] = self.old[1]
+        self.assertEqual(flow.promotion.switch(candidate, mixed, self.public, previous=self.old,
+                                               journal=journal), "pending-client-verification")
         mark("T14", restored_old=True, concurrent_writer_preserved=True, lost_ack_manifest_writes=1)
+
+    def test_T14_no_replay_after_operator_rollback(self):
+        candidate = self.approved()
+        store = Store(self.old)
+        ev.write(self.base / "post-release.json", dict(status="failed", pairs=[]))
+        def publish():
+            with patch.dict(os.environ, CI=""):
+                return flow.promote(candidate, store, self.public, base=self.base, head=HEAD,
+                                    confirm=hashlib.sha256(candidate[0]).hexdigest())
+        self.assertEqual(publish(), "pending-client-verification")
+        writes = list(store.events)
+        with patch.object(store, "lock", side_effect=AssertionError("unexpected write lock")):
+            self.assertEqual(publish(), "pending-client-verification")
+            store.data[flow.MANIFEST] = self.old[0]  # rollback still in progress
+            with self.assertRaisesRegex(ValueError, "禁止使用原授权重放"):
+                publish()
+            store.data[flow.SIGNATURE] = self.old[1]
+            with self.assertRaisesRegex(ValueError, "禁止使用原授权重放"):
+                publish()
+        self.assertEqual(store.events, writes)
+        self.assertEqual((store.read(flow.MANIFEST), store.read(flow.SIGNATURE)), self.old)
+        ev.write(self.base / "post-release/1/result.json", dict(status="failed", pairs=[
+            dict(manifest=ev.sha(self.base / "candidate/manifest.json"),
+                 signature=ev.sha(self.base / "candidate/manifest.json.minisig"))]))
+        with self.assertRaisesRegex(ValueError, "禁止使用原授权重放"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old,
+                                  journal=self.base / "empty-journal")
+        self.assertEqual(store.events, writes)
+        mark("T14", repeated_publish_writes=0, rollback_replay_writes=0)
+
+    def test_T14_failed_public_check_still_consumes_switch(self):
+        candidate = self.approved()
+        journal = self.base / "promotion"
+        class LostAck(Store):
+            def put(inner, name, data):
+                super().put(name, data)
+                if name == flow.MANIFEST:
+                    raise TimeoutError("written but ack lost")
+            def matches(inner, name, digest):
+                return inner.read(flow.MANIFEST) == self.old[0] and super().matches(name, digest)
+        store = LostAck(self.old)
+        with self.assertRaisesRegex(ValueError, "公网回读不符"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        self.assertTrue(list(journal.glob("*-switched.json")))
+        self.assertFalse(list(journal.glob("*-public-files-checked.json")))
+        store.data[flow.MANIFEST], store.data[flow.SIGNATURE] = self.old
+        writes = list(store.events)
+        with self.assertRaisesRegex(ValueError, "禁止使用原授权重放"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        self.assertEqual(store.events, writes)
+        # Process termination immediately after the PUT can leave no local observation
+        # of the new pair. Do not treat a later operator rollback as a fresh attempt.
+        class CrashAfterPut(Store):
+            def put(inner, name, data):
+                super().put(name, data)
+                if name == flow.MANIFEST:
+                    raise KeyboardInterrupt("no local ACK or readback")
+        crashed = CrashAfterPut(self.old)
+        journal = self.base / "crash"
+        with self.assertRaises(KeyboardInterrupt):
+            flow.promotion.switch(candidate, crashed, self.public, previous=self.old, journal=journal)
+        crashed.data[flow.MANIFEST], crashed.data[flow.SIGNATURE] = self.old
+        writes = list(crashed.events)
+        with self.assertRaisesRegex(ValueError, "清单写入结果不确定"):
+            flow.promotion.switch(candidate, crashed, self.public, previous=self.old, journal=journal)
+        self.assertEqual(crashed.events, writes)
+
+    def test_T14_only_latest_open_switch_allows_recovery(self):
+        candidate = self.approved()
+        body, sig, _ = candidate
+        journal = self.base / "promotion"
+        checksum = flow.promotion.checksum
+        pending = dict(stage="switching", candidate=checksum(body), signature=checksum(sig),
+                       previous=checksum(self.old[0]), previous_signature=checksum(self.old[1]))
+        ev.write(journal / "1-switching.json", pending)
+        ev.write(journal / "2-switching.json", dict(pending, candidate="0" * 64))
+        store = Store((self.old[0], sig))
+        with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        self.assertFalse(store.events)
+        # A different writer wins after the final gate, before we submit the signature.
+        store.data[flow.SIGNATURE] = self.old[1]
+        def changed():
+            store.data[flow.SIGNATURE] = sig
+        with self.assertRaisesRegex(ValueError, "并发写入"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal,
+                                  before_switch=changed)
+        self.assertNotIn(flow.SIGNATURE, store.events)
+        self.assertNotIn(flow.MANIFEST, store.events)
+        with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        self.assertEqual(store.read(flow.SIGNATURE), sig)
+        # Even byte-identical data may have come from another writer winning the CAS.
+        class PreconditionFailed(Exception):
+            def get_status_code(self):
+                return 412
+        def refused(name, value, expected):
+            self.assertEqual((name, value, expected), (flow.SIGNATURE, sig, self.old[1]))
+            store.data[name] = value
+            raise PreconditionFailed()
+        store.data[flow.SIGNATURE] = self.old[1]
+        store.conditional_put = refused
+        with self.assertRaises(PreconditionFailed):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
+            flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
+        self.assertEqual(store.read(flow.SIGNATURE), sig)
 
 
 if __name__ == "__main__":

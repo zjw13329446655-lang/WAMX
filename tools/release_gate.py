@@ -157,30 +157,77 @@ def tag_receipt(base, tag, resolved, accepted):
 
 def complete(base, head, folder, matches, *, key=update.UPDATE_PUBLIC_KEY):
     """B10 closure is a separate, read-only network operation requiring client evidence."""
+    import shutil
     import release_pipeline as flow
-    body, sig, files = flow.load_candidate(base, head, key)
-    claim = ev.read(folder / "post-check.json")
-    checksum = hashlib.sha256(body).hexdigest()
-    doc = flow.signed_manifest(body, sig, key)
-    accepted = authorize(base, head, doc["notes"], doc["mandatory"], check_live=False, key=key)
-    verify_doc(doc, accepted)
-    require(ev.read(base / "signed.json") == dict(acceptance=ev.digest(accepted), manifest=checksum),
-            "签名记录与验收不同")
-    require(claim["commit"] == head and claim["manifest"] == checksum, "客户端结果与清单不符")
-    required = {f"{p}:{case}" for p in flow.PLATFORMS
-                for case in ("discovery", "no-repeat", "isolated-upgrade", "rollback")}
-    require(set(claim["results"]) == required, "发布后客户端复验缺项")
-    for name, item in claim["results"].items():
-        log = folder / item["log"]
-        require(item["status"] == "passed" and item["mode"] == "native"
-                and log.resolve().is_relative_to(folder.resolve()) and not log.is_symlink()
-                and log.is_file() and log.stat().st_size and sha(log) == item["sha256"],
-                f"客户端证据缺失、非实装或已变化 {name}")
-    require(public_pair() == (body, sig), "线上签名对与候选不同")
-    for _, path, checksum_file in files:
-        require(matches(path, checksum_file), f"未通过独立公网回读 {path}")
-    require(public_pair() == (body, sig), "线上复核中版本变化")
-    ev.write(base / "post-release.json", dict(at=time.time(), receipt=claim, status="verified"))
+
+    current = base / "post-release.json"
+    history = base / "post-release"
+    require(not history.is_symlink(), "回读归档目录不能为链接")
+    history.mkdir(exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix=f"{time.time_ns()}-", dir=history))
+    # Retire even a legacy receipt before reading inputs. An interruption must fail closed.
+    if current.exists():
+        current.replace(attempt / "previous.json")
+    result = dict(commit=head, attempt=attempt.name, started=time.time(), status="checking",
+                  logs={}, readbacks={}, pairs=[])
+
+    def save():
+        result["at"] = time.time()
+        ev.write(attempt / "result.json", result)
+        ev.write(current, result)
+
+    save()
+    try:
+        body, sig, files = flow.load_candidate(base, head, key)
+        checksum = result["manifest"] = hashlib.sha256(body).hexdigest()
+        doc = flow.signed_manifest(body, sig, key)
+        accepted = authorize(base, head, doc["notes"], doc["mandatory"], check_live=False, key=key)
+        verify_doc(doc, accepted)
+        require(ev.read(base / "signed.json") == dict(acceptance=ev.digest(accepted), manifest=checksum),
+                "签名记录与验收不同")
+        claim = ev.read(folder / "post-check.json")
+        require(claim["commit"] == head and claim["manifest"] == checksum, "客户端结果与清单不符")
+        required = {f"{p}:{case}" for p in flow.PLATFORMS
+                    for case in ("discovery", "platform-selection", "no-repeat", "isolated-upgrade", "rollback")}
+        require(set(claim["results"]) == required, "发布后客户端复验缺项")
+        baseline = update.parse_version(ev.read(base / "release-plan.json")["baseline_version"])
+        for platform, threshold in ((flow.WIN, (0, 9, 10)), (flow.MAC, (0, 9, 7))):
+            chosen = claim["results"][platform + ":platform-selection"]
+            name = flow.FILES[platform][1 if baseline >= threshold else 0]
+            require(chosen.get("name") == name and chosen.get("package_sha256") ==
+                    accepted["builds"][platform]["files"][name]["sha256"], f"客户端平台选包错误 {platform}")
+        for name, item in claim["results"].items():
+            log = folder / item["log"]
+            require(item["status"] == "passed" and item["mode"] == "native"
+                    and log.resolve().is_relative_to(folder.resolve()) and not log.is_symlink()
+                    and log.is_file() and log.stat().st_size and sha(log) == item["sha256"],
+                    f"客户端证据缺失、非实装或已变化 {name}")
+            archived = attempt / (name.replace(":", "-") + ".log")
+            shutil.copyfile(log, archived)
+            require(sha(archived) == item["sha256"], f"复制期间客户端证据变化 {name}")
+            result["logs"][name] = archived.relative_to(base).as_posix()
+        result["receipt"] = claim
+
+        def check_live():
+            pair = public_pair()
+            result["pairs"].append(dict(at=time.time(), manifest=hashlib.sha256(pair[0]).hexdigest(),
+                                        signature=hashlib.sha256(pair[1]).hexdigest()))
+            require(pair == (body, sig), "线上签名对与候选不同或复核中版本变化")
+
+        check_live()
+        for file, path, checksum_file in files:
+            require(matches(path, checksum_file), f"未通过独立公网回读 {path}")
+            result["readbacks"][path] = dict(at=time.time(), size=file.stat().st_size, sha256=checksum_file)
+            save()
+        check_live()
+        for name, path in result["logs"].items():
+            require(sha(base / path) == claim["results"][name]["sha256"], f"归档证据已改变 {name}")
+    except Exception as error:
+        result.update(status="failed", error=f"{type(error).__name__}: {error}")
+        save()
+        raise
+    result["status"] = "verified"
+    save()
 
 
 def main():

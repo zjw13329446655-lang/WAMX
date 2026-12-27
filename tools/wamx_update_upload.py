@@ -133,7 +133,7 @@ def cmd_upload(args) -> int:
         print("\n（--dry-run：只预演，不联网）")
         return 0
 
-    if args.bucket == DEFAULT_BUCKET:
+    if args.bucket.strip().rstrip(".").lower() == DEFAULT_BUCKET:
         for _, key in items:
             parts = key.replace("\\", "/").strip("/").split("/")
             if (any(x in ("", ".", "..") or "%" in x for x in parts)
