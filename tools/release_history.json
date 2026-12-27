@@ -1,0 +1,499 @@
+{
+  "0.9.7": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.7",
+      "published_at": "2026-12-15T17:13:14+08:00",
+      "notes": "优化版本更新和任务保护。Apple Silicon Mac 本次请使用完整安装包升级，之后可在应用内更新并保留离线字幕模型。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.7",
+        "build_commit": "7bbca449f055ff08bdf605bf46fb6d01b55b0eed",
+        "build_id": "0.9.7+7bbca449f055",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.7+7bbca449f055",
+            "build_commit": "7bbca449f055ff08bdf605bf46fb6d01b55b0eed",
+            "build_time": "2026-12-15T08:33:15Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.7"
+          },
+          "mac": {
+            "build_id": "0.9.7+7bbca449f055",
+            "build_commit": "7bbca449f055ff08bdf605bf46fb6d01b55b0eed",
+            "build_time": "2026-12-15T08:31:34Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.7"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.7_x64-setup.exe",
+          "size": 1652610465,
+          "sha256": "e32c235e5161a995cb43e45a195debd353f79c6b55c3939729e214558f53d135",
+          "path": "releases/stable/0.9.7/WAMX_0.9.7_x64-setup.exe"
+        },
+        {
+          "kind": "program",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.7.zip",
+          "size": 158963698,
+          "sha256": "97a8ea15104846688d9f9b2e68636be400fc547815d04c2d2620e79158fab21f",
+          "path": "releases/stable/0.9.7/wamx-program-0.9.7.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.7-arm64.dmg",
+          "size": 1606503202,
+          "sha256": "892007633ac1afdd460f7d63b7f854be9add94340a38445de4a3187ff1b39bf8",
+          "path": "releases/stable/0.9.7/WAMX-0.9.7-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.7-arm64.zip",
+          "size": 173381403,
+          "sha256": "6316de52943fffb138f7d477615bd2dffe6f6ab935ae9ec6cfa524b861b011ea",
+          "path": "releases/stable/0.9.7/wamx-program-0.9.7-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKlr31YI6HOxabNmqx8KwRSPrhajHy1ufUq8WsHweY+aYkGR8dYCESkO+NvZAl86JznwtuVh6AbDCksyWRwiz+yA8=\ntrusted comment: WAMX update manifest v0.9.7 (stable)\n5Ao1lU2YPbdl7nAoSSwUE1aBgDYz/2nijRwoPzu5eO0JswgbSFV+WgxvmDWbWmwTPcCkdZsTG6yMd1uYa4KgBA==\n"
+  },
+  "0.9.8": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.8",
+      "published_at": "2026-12-16T15:15:26+08:00",
+      "notes": "修复部分用户升级后只显示背景、无法进入工作台的问题。界面加载失败时可点击“刷新页面”重试。修复 Windows 导入视频和音乐、扫描文件夹时命令行窗口闪现的问题。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.8",
+        "build_commit": "d90149d03a0bb76d61e95ea735839409c2936093",
+        "build_id": "0.9.8+d90149d03a0b",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.8+d90149d03a0b",
+            "build_commit": "d90149d03a0bb76d61e95ea735839409c2936093",
+            "build_time": "2026-12-16T06:39:59Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.8"
+          },
+          "mac": {
+            "build_id": "0.9.8+d90149d03a0b",
+            "build_commit": "d90149d03a0bb76d61e95ea735839409c2936093",
+            "build_time": "2026-12-16T06:34:41Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.8"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.8_x64-setup.exe",
+          "size": 1652613405,
+          "sha256": "20aeb394aae74438f9194e1eea3f9b9c78f4467012cfb11063bff6628d133f5e",
+          "path": "releases/stable/0.9.8/WAMX_0.9.8_x64-setup.exe"
+        },
+        {
+          "kind": "program",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.8.zip",
+          "size": 158966451,
+          "sha256": "4694d4f09f2484a2289dfeeeea4d90e7668c2c907ab85bac58da13311c5d15c1",
+          "path": "releases/stable/0.9.8/wamx-program-0.9.8.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.8-arm64.dmg",
+          "size": 1606508553,
+          "sha256": "2c1c648ab61f223598885762b0d8dea451253e27e5162460fee71411a8c88b08",
+          "path": "releases/stable/0.9.8/WAMX-0.9.8-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.8-arm64.zip",
+          "size": 173381582,
+          "sha256": "425ffc0d86bdfe328f6e4c5e3608964111c628c150f3c94b1b08e130f29e472a",
+          "path": "releases/stable/0.9.8/wamx-program-0.9.8-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKlrZR/MJrm70jRhrBZfL3mUBRsJz54yu6ayYHcfqP3N7uO8CA18rEqcveeuhG0X1xp0vTIZbc4Q6q++u5Shu1uQA=\ntrusted comment: WAMX update manifest v0.9.8 (stable)\nNotKXHDMpI2Xmz7EznIbHxBcfRSLaTxnOMR2jFtYbJS+bkmccANQ0QhrFqh68AcUq/4ShvCEjHsvkf0dfFvfAA==\n"
+  },
+  "0.9.9": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.9",
+      "published_at": "2026-12-16T19:53:15+08:00",
+      "notes": "新建任务默认使用「组合去重」，在所选素材组内均衡选片。创建任务时可查看不重复搭配上限、预览前 5 条镜头组合和换一批，超量时可调整条数或确认复用。修复历史任务重跑和换组再出时音乐、字幕、包装设置丢失的问题。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.9",
+        "build_commit": "83c8db5cd9262c54ac4f8a0f45f7e3a0454eda1f",
+        "build_id": "0.9.9+83c8db5cd926",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.9+83c8db5cd926",
+            "build_commit": "83c8db5cd9262c54ac4f8a0f45f7e3a0454eda1f",
+            "build_time": "2026-12-16T11:23:50Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.9"
+          },
+          "mac": {
+            "build_id": "0.9.9+83c8db5cd926",
+            "build_commit": "83c8db5cd9262c54ac4f8a0f45f7e3a0454eda1f",
+            "build_time": "2026-12-16T11:19:19Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.9"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.9_x64-setup.exe",
+          "size": 1652634729,
+          "sha256": "4c663d952b02b275353215a653ddc8c29cbd5657ca8d65a3536deef995794d80",
+          "path": "releases/stable/0.9.9/WAMX_0.9.9_x64-setup.exe"
+        },
+        {
+          "kind": "program",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.9.zip",
+          "size": 158988808,
+          "sha256": "ad232a027805c51d479bff9cf55574eba5f6de8a8b737ac718acc36350484860",
+          "path": "releases/stable/0.9.9/wamx-program-0.9.9.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.9-arm64.dmg",
+          "size": 1606316102,
+          "sha256": "3319b50e06cc78a3d7ee582f575102ee1e4017ae2180f1ca1bfe581a21249681",
+          "path": "releases/stable/0.9.9/WAMX-0.9.9-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.9-arm64.zip",
+          "size": 173403298,
+          "sha256": "296759eb71c61156373402f47f9194fd9b95493be26da5c6826393232390b707",
+          "path": "releases/stable/0.9.9/wamx-program-0.9.9-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKljZtpZQy/Tv8JpsowskHnEfGrvPoTbXImQjO1xTyAx/fpcl3of0tqCbU6athDYxJwaGzPnlD6ZUg6FscYpi82Aw=\ntrusted comment: WAMX update manifest v0.9.9 (stable)\nz3nHkWJAVUae37EzzsfIx1D7SxspH9lbJI7sWhJtnXUT13bIH20lKP9yq2mQt1MAxYyKqQ4R+RRiBxKDgNkTDQ==\n"
+  },
+  "0.9.10": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.10",
+      "published_at": "2026-12-17T14:28:52+08:00",
+      "notes": "修复 Windows 更新后只退出、未安装新版本的问题。Windows 用户本次请点击「打开下载页」，下载 0.9.10 完整安装包。退出 WAMX 并备份数据后，选择 Do not uninstall（不卸载），安装到原目录。无需先安装 0.9.9。后续更新改用原生助手。Mac 仍可正常在线更新。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.10",
+        "build_commit": "2603c575c52912be78d94c17b9f2e3e999fb7f41",
+        "build_id": "0.9.10+2603c575c529",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.10+2603c575c529",
+            "build_commit": "2603c575c52912be78d94c17b9f2e3e999fb7f41",
+            "build_time": "2026-12-17T04:07:47Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.10"
+          },
+          "mac": {
+            "build_id": "0.9.10+2603c575c529",
+            "build_commit": "2603c575c52912be78d94c17b9f2e3e999fb7f41",
+            "build_time": "2026-12-17T04:05:10Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.10"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.10_x64-setup.exe",
+          "size": 1707153073,
+          "sha256": "8bd1438e00d1f671282c144199af3cfdee794f11a92773a3d811e664da4c6334",
+          "path": "releases/stable/0.9.10/WAMX_0.9.10_x64-setup.exe"
+        },
+        {
+          "kind": "program-v2",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.10.zip",
+          "size": 159005297,
+          "sha256": "7f44cd700ba91d299059cdad9e0a55cec561f49182505df7098de92ed8035b5b",
+          "path": "releases/stable/0.9.10/wamx-program-0.9.10.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.10-arm64.dmg",
+          "size": 1606434983,
+          "sha256": "79acefa653fb79620172dd78ae25d7b331586a8747ff3a65780546e623ca1089",
+          "path": "releases/stable/0.9.10/WAMX-0.9.10-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.10-arm64.zip",
+          "size": 173408623,
+          "sha256": "8565a3ce9305f8d95f7ed37fb3e9286293311e1a4419f084704d85a649b7145e",
+          "path": "releases/stable/0.9.10/wamx-program-0.9.10-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKltv/tMw7RTsAMAm98zYH1ipJU2jsPMqWUlXnoqSpJr2dcnkJFo81eGNHFU3g8neGDGKXHvBOBCJ6fVnkUbW0IA4=\ntrusted comment: WAMX update manifest v0.9.10 (stable)\nFMy46esiSifUjArK6DhxnmUJCBPvSkCt5jjOBjD89nifP6oMGVTe1vOKsHsKKQVYWq+MEGSDW4TCv6cKVgV7CA==\n"
+  },
+  "0.9.11": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.11",
+      "published_at": "2026-12-23T18:34:19+08:00",
+      "notes": "素材文件夹原地改名后自动跟随，换盘可在「已失效」中批量重新关联。成片、片段可无损互转，已改类的子片在母片重拆或移出后仍保留。支持自定义成片名、按素材加字，单条或批量发送到剪映。\n请先完成任务并备份。Windows 0.9.10、Apple 芯片 Mac 0.9.7 及以上可直接更新。更早的 Windows 版本请下载完整包，退出 WAMX，选 Do not uninstall（不卸载），安装到原目录。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.11",
+        "build_commit": "268c298347dc310ef015dc5e1d28a0e59f110d0c",
+        "build_id": "0.9.11+268c298347dc",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.11+268c298347dc",
+            "build_commit": "268c298347dc310ef015dc5e1d28a0e59f110d0c",
+            "build_time": "2026-12-23T09:58:54Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.11"
+          },
+          "mac": {
+            "build_id": "0.9.11+268c298347dc",
+            "build_commit": "268c298347dc310ef015dc5e1d28a0e59f110d0c",
+            "build_time": "2026-12-23T09:57:14Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.11"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.11_x64-setup.exe",
+          "size": 1653257707,
+          "sha256": "a1e8b68f5f4f75fc8cec5b2dadfdc92b7566d82059c5afc2c1501d80b02475c2",
+          "path": "releases/stable/0.9.11/WAMX_0.9.11_x64-setup.exe"
+        },
+        {
+          "kind": "program-v2",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.11.zip",
+          "size": 159602419,
+          "sha256": "19c3a311e21f692e0b831cd0f437d6635b2073e7dce85cc21538cda0d7f76dc7",
+          "path": "releases/stable/0.9.11/wamx-program-0.9.11.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.11-arm64.dmg",
+          "size": 1606682295,
+          "sha256": "3f9fbfc1f85240c4273573f03566b66dba90ffda48c21b213077b5148532d403",
+          "path": "releases/stable/0.9.11/WAMX-0.9.11-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.11-arm64.zip",
+          "size": 173530217,
+          "sha256": "15bb404e8f797c588211cf5b6bf59d9ad6faf0b0b425e02e365333b76fa14a75",
+          "path": "releases/stable/0.9.11/wamx-program-0.9.11-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKlvbX/ym0zBp6ZgV+OTedzR6j3iUk7C7Pe5JJcNyuRJlFxrWAURdoyI0dt326LlIxiOHLWMZxO0JajIhcJhLPDwc=\ntrusted comment: WAMX update manifest v0.9.11 (stable)\nboAJZRo3+hXIHv4+Es3x7P9BJs8sS5OG+DVtS4STe5pExRoi3AxaAZYPX/T0Jy7cg/JCk3iukF4wQ1esz0PGAA==\n"
+  },
+  "0.9.12": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.12",
+      "published_at": "2026-12-25T15:19:53+08:00",
+      "notes": "选材时可查看当前槽位已添加的素材。素材库和框架候选卡都支持连续裁剪，时间可调到 0.01 秒，也可单独导出 MP4。保存的片段引用原文件，请保留原片。\n请先完成任务并备份素材库。Windows 0.9.10、Apple 芯片 Mac 0.9.7 及以上可直接更新。更早的 Windows 版本请下载完整包，退出 WAMX，选 Do not uninstall（不卸载），安装到原目录。升级后的素材库如需回退，请配套恢复旧版备份。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.12",
+        "build_commit": "2ba49a6212af8477b65afa551550cb00eccce540",
+        "build_id": "0.9.12+2ba49a6212af",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.12+2ba49a6212af",
+            "build_commit": "2ba49a6212af8477b65afa551550cb00eccce540",
+            "build_time": "2026-12-25T07:03:48Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.12"
+          },
+          "mac": {
+            "build_id": "0.9.12+2ba49a6212af",
+            "build_commit": "2ba49a6212af8477b65afa551550cb00eccce540",
+            "build_time": "2026-12-25T07:00:20Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.12"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.12_x64-setup.exe",
+          "size": 1661587519,
+          "sha256": "c3f5f151d016d51748ed19abd3313a0d2d837e8ee61f1b05f7b93c8fcd3d5687",
+          "path": "releases/stable/0.9.12/WAMX_0.9.12_x64-setup.exe"
+        },
+        {
+          "kind": "program-v2",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.12.zip",
+          "size": 167943623,
+          "sha256": "b12e4ff922729d3cc375eec5fa42c05bf054cb8c6c06a066872afea8793e29f9",
+          "path": "releases/stable/0.9.12/wamx-program-0.9.12.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.12-arm64.dmg",
+          "size": 1606496388,
+          "sha256": "11df1efcec29e1de847ef55d9383735306b9de82970c004d9e815ac79f34d90c",
+          "path": "releases/stable/0.9.12/WAMX-0.9.12-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.12-arm64.zip",
+          "size": 173591156,
+          "sha256": "6bfc174e22bddfe8cbad67d6b948b5a8e3700c6a37e7b4c7ca044ce8cac8aa24",
+          "path": "releases/stable/0.9.12/wamx-program-0.9.12-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKlgLWJvkOgNtpOIruhT89OtJD+Ehy/oZl1PDL9vMLtznxYBlAfxhLXbodTGoBpeikM/FvzPoJ0kACzQZpCX87OAk=\ntrusted comment: WAMX update manifest v0.9.12 (stable)\ni0Z8K7zJ5nz/AkWnap1jLOCPR19YpvD7OLbuwFlLl3814M1yNGuCrHX/w1nzbt71GGFVRptGjQx5/6eRAsQJBQ==\n"
+  },
+  "0.9.13": {
+    "manifest": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.9.13",
+      "published_at": "2026-12-27T00:41:10+08:00",
+      "notes": "素材库可向文件夹或标签投递视频，导入失败时可单独重试。选中两项后，底部浮坞可批量打标签、移动、加入框架和改名。精裁支持双手柄、下拉微调和悬停预览。优化搜索、选曲试听、出片预检和任务进度，导出 MP4 失败后可重选位置。\n更新前请完成任务并备份素材库、输出和原片。Windows 0.9.10、Apple 芯片 Mac 0.9.7 及以上可直接更新。更早的 Windows 版本请下载完整包，退出 WAMX，选 Do not uninstall（不卸载），安装到原目录。回退时请配套恢复旧版备份。",
+      "mandatory": false,
+      "min_supported": "0.1.0",
+      "build": {
+        "version": "0.9.13",
+        "build_commit": "ab77af6f1f12d002edbe8a35140d262736f6286f",
+        "build_id": "0.9.13+ab77af6f1f12",
+        "platforms": {
+          "windows": {
+            "build_id": "0.9.13+ab77af6f1f12",
+            "build_commit": "ab77af6f1f12d002edbe8a35140d262736f6286f",
+            "build_time": "2026-12-26T16:23:42Z",
+            "build_platform": "windows-amd64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.13"
+          },
+          "mac": {
+            "build_id": "0.9.13+ab77af6f1f12",
+            "build_commit": "ab77af6f1f12d002edbe8a35140d262736f6286f",
+            "build_time": "2026-12-26T15:37:44Z",
+            "build_platform": "macos-arm64",
+            "model": "whisper-medium",
+            "dirty": false,
+            "version": "0.9.13"
+          }
+        }
+      },
+      "files": [
+        {
+          "kind": "installer",
+          "platform": "windows-x86_64",
+          "name": "WAMX_0.9.13_x64-setup.exe",
+          "size": 1661655713,
+          "sha256": "ec6e4ce112ff6c48b940ae7b990fa9bba8ffbb78a57252b38f677025cd1c81c5",
+          "path": "releases/stable/0.9.13/WAMX_0.9.13_x64-setup.exe"
+        },
+        {
+          "kind": "program-v2",
+          "platform": "windows-x86_64",
+          "name": "wamx-program-0.9.13.zip",
+          "size": 168013429,
+          "sha256": "4726efd1480e4e64d2bb40e3738a75c27b6e840d097786f24820789fbe6215b7",
+          "path": "releases/stable/0.9.13/wamx-program-0.9.13.zip"
+        },
+        {
+          "kind": "installer",
+          "platform": "macos-aarch64",
+          "name": "WAMX-0.9.13-arm64.dmg",
+          "size": 1605945364,
+          "sha256": "b24703b21b629a3969437f3234c74ce75ed37e50b7637557274e53d10b6d7a9c",
+          "path": "releases/stable/0.9.13/WAMX-0.9.13-arm64.dmg"
+        },
+        {
+          "kind": "program",
+          "platform": "macos-aarch64",
+          "name": "wamx-program-0.9.13-arm64.zip",
+          "size": 173661294,
+          "sha256": "a6c01793d238bb828114140ceb3f186ea6b3cc7a5aa6c3546cdcf6a715a8d638",
+          "path": "releases/stable/0.9.13/wamx-program-0.9.13-arm64.zip"
+        }
+      ]
+    },
+    "signature": "untrusted comment: signature from minisign secret key\nRWQ32aLx54yKloS9bfbqSd+JI54ltStdvr8PzhrC5EXeI/BQ7CUeXeZJ2oaTw/sWlDcY1nvWv5WT2UWxGeifNoKUjcpw9LgGcwE=\ntrusted comment: WAMX update manifest v0.9.13 (stable)\nEa3FjojKnqSE0pqMWSbXuklK7DNWXL4kaTnfdFi+kLLE6YKIU6NGlEQAuRheMGgRHhWPHecTCuAVWwhFXZBfCQ==\n"
+  }
+}

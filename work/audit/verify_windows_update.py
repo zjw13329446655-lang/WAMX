@@ -19,18 +19,19 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "tools"))
+import release_cache
 from qcmix import model_files, update, windows_update
 from qcmix.version import __version__ as VERSION
 
-OLD_SHA = "97a8ea15104846688d9f9b2e68636be400fc547815d04c2d2620e79158fab21f"
-NATIVE_SHA = "7f44cd700ba91d299059cdad9e0a55cec561f49182505df7098de92ed8035b5b"
-# Verified stable manifest (268c298347dc), Windows program-v2. Pin even after promotion.
-V7_SHA = "19c3a311e21f692e0b831cd0f437d6635b2073e7dce85cc21538cda0d7f76dc7"
-# 0.9.12 已发布的 stable 清单。之后即使通道推进也不改用其他版本。
+# 旧工作流按 0.9.12 → 0.9.13 回放。签名、精确大小及 SHA-256 由历史清单提供。
 V8_VERSION = "0.9.12"
-V8_COMMIT = "2ba49a6212af8477b65afa551550cb00eccce540"
-V8_SETUP_SHA = "c3f5f151d016d51748ed19abd3313a0d2d837e8ee61f1b05f7b93c8fcd3d5687"
-V8_SHA = "b12e4ff922729d3cc375eec5fa42c05bf054cb8c6c06a066872afea8793e29f9"
+
+
+def history(version, kind="program"):
+    item = release_cache.package(version, kind)
+    root = Path(os.environ["RUNNER_TEMP"]) / "wamx-history"
+    return release_cache.fetch(item, root)
 
 
 def digest(file):
@@ -209,7 +210,7 @@ class PrepareTests(unittest.TestCase):
 
 
 def legacy_archive():
-    return Path(os.environ["RUNNER_TEMP"]) / "wamx-program-0.9.7.zip"
+    return history("0.9.7")
 
 
 def isolated_runner(dest: Path):
@@ -229,9 +230,6 @@ def seed_old(dest: Path):
     if dest.exists():
         raise RuntimeError("试装目录已存在")
     old = legacy_archive()
-    url = update.DEFAULT_BASE_URL + "/releases/stable/0.9.7/" + old.name
-    subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
-    assert digest(old) == OLD_SHA
     with zipfile.ZipFile(old) as z:
         z.extractall(dest)
     assert json.loads((dest / "server/BUILD-INFO.json").read_bytes())["version"] == "0.9.7"
@@ -502,7 +500,8 @@ def install_v8(dest, out):
     sys.path.insert(0, str(ROOT / "tools"))
     import release_pipeline as flow
     head = flow.check_source()
-    assert head == os.environ["GITHUB_SHA"] and head != V8_COMMIT and VERSION != V8_VERSION
+    baseline = release_cache.package(V8_VERSION)
+    assert head == os.environ["GITHUB_SHA"] and head != baseline.commit and VERSION != V8_VERSION
     assert out == ROOT / "dist-release" / head / "windows"
     flow.check_artifacts(out, flow.WIN, head)
     setup, candidate = (out / name for name in flow.FILES[flow.WIN])
@@ -516,23 +515,17 @@ def install_v8(dest, out):
     with tempfile.TemporaryDirectory(dir=runner) as tmp:
         # Windows 默认把 library、output 置于安装目录，覆盖时不能绕开它们。
         env = smoke_env(dest)
-        previous = Path(tmp) / f"WAMX_{V8_VERSION}_x64-setup.exe"
-        old = Path(tmp) / f"wamx-program-{V8_VERSION}.zip"
-        for file, size, checksum in ((previous, 1661587519, V8_SETUP_SHA), (old, 167943623, V8_SHA)):
-            url = update.DEFAULT_BASE_URL + f"/releases/stable/{V8_VERSION}/{file.name}"
-            subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "3",
-                            "--retry-max-time", "600", "--max-time", "600", url, "-o", file], check=True)
-            assert file.stat().st_size == size and digest(file) == checksum, file.name
-            print(f"PASS {url} {size} SHA256 {checksum}", flush=True)
+        previous = history(V8_VERSION, "installer")
+        old = history(V8_VERSION)
         install(previous)
-        check_payload(dest, old, V8_VERSION, V8_COMMIT, nsis=True)
+        check_payload(dest, old, V8_VERSION, baseline.commit, nsis=True)
         launch(dest, dest, V8_VERSION, env)
         before = seed_v8(dest)
         launch(dest, dest, V8_VERSION, env)
         check_v8(dest, before)
         # 独立程序升级分支使用旧安装的模型和工具，完整覆盖分支仍从原始旧版开始。
-        check_native_update(dest, candidate, old, V8_VERSION, V8_SHA)
-        check_payload(dest, old, V8_VERSION, V8_COMMIT, nsis=True)
+        check_native_update(dest, candidate, old, V8_VERSION, baseline.sha256)
+        check_payload(dest, old, V8_VERSION, baseline.commit, nsis=True)
         install(setup)
         check_payload(dest, candidate, VERSION, head, nsis=True)
         check_v8(dest, before)
@@ -563,13 +556,8 @@ def packaged(installed: Path, candidate: Path):
     print("NSIS in-place installation over 0.9.7 preserved library and output")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         launch(installed, Path(tmp), VERSION, smoke_env(Path(tmp)))
-    check_native_update(installed, candidate, legacy_archive(), "0.9.7", OLD_SHA)
-    for previous, checksum in (("0.9.10", NATIVE_SHA), ("0.9.11", V7_SHA)):
-        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-            old = Path(tmp) / f"wamx-program-{previous}.zip"
-            url = update.DEFAULT_BASE_URL + f"/releases/stable/{previous}/" + old.name
-            subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300", url, "-o", old], check=True)
-            check_native_update(installed, candidate, old, previous, checksum)
+    for previous in ("0.9.7", "0.9.10", "0.9.11"):
+        check_native_update(installed, candidate, history(previous), previous, release_cache.package(previous).sha256)
 
 
 def check_native_update(installed: Path, candidate: Path, old: Path, previous: str, checksum: str):
@@ -620,10 +608,10 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
                 assert "完整性" in str(error) and not stage.exists()
             else:
                 raise AssertionError("损坏的程序包未被拒绝")
-            check_payload(root, old, previous, V8_COMMIT)
+            check_payload(root, old, previous, release_cache.package(previous).commit)
             check_v8(root, before)
             run_helper(root, installed, candidate, previous, env, rollback="launch")
-            check_payload(root, old, previous, V8_COMMIT)
+            check_payload(root, old, previous, release_cache.package(previous).commit)
             check_v8(root, before)
             print(f"PASS {previous} damaged ZIP rejected, launch failure restored old app and v8 data", flush=True)
         build = run_helper(root, installed, candidate, previous, env)
