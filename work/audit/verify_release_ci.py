@@ -1,0 +1,149 @@
+"""Exercise the rehearsal transport and attempt handling without internet or real credentials."""
+from copy import deepcopy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import release_ci as ci
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.ctx = dict(repository="test/rehearsal", workflow=ci.WORKFLOW, run_id=110, commit="a" * 40)
+        self.plan = dict(digest="d" * 64)
+        self.branch = "codex/release-rehearsal/" + self.ctx["commit"]
+        env = patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY_ID="7",
+                         GITHUB_REF_NAME=self.branch, GH_TOKEN="temporary-test-value")
+        env.start()
+        self.addCleanup(env.stop)
+        size = patch.object(ci.flow, "MIN_INSTALLER_SIZE", 8)
+        size.start()
+        self.addCleanup(size.stop)
+        self.folder = self.root / "payload"
+        self.folder.mkdir()
+        meta = self.root / "test.json"
+        ci.write(meta, dict(version=ci.flow.VERSION, build_commit=self.ctx["commit"],
+                            build_id=ci.flow.VERSION + "+" + self.ctx["commit"][:12],
+                            dirty=False, model=ci.flow.MODEL, build_platform="windows-amd64"))
+        setup, program = ci.flow.FILES["windows"]
+        (self.folder / setup).write_bytes(b"test installer")
+        with zipfile.ZipFile(self.folder / program, "x") as z:
+            z.write(meta, "server/BUILD-INFO.json")
+            for name in ("WAMX.exe", "server/wamx-server.exe", "web/index.html"):
+                z.writestr(name, "test")
+        ci.flow.record(self.folder, "windows", meta, self.ctx["commit"])
+        self.info = dict(**ci.build_info(self.folder, self.ctx, self.plan),
+                         build_attempt=1, tools={"rustc": "test"}, packages_sha256="e"*64)
+        self.pack()
+        self.api = ci.GitHub(self.ctx, self.request)
+        self.calls = []
+
+    def pack(self, extra=None):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            for path in self.folder.iterdir():
+                z.write(path, "windows/" + path.name)
+            z.writestr("build.json", json.dumps(self.info))
+            if extra:
+                z.writestr(extra, "unexpected")
+        self.archive = stream.getvalue()
+        self.spec = dict(id="41", digest=hashlib.sha256(self.archive).hexdigest(), attempt="1", retry="skipped")
+        self.meta = dict(id=41, name="candidate-110-1", size_in_bytes=len(self.archive), expired=False,
+                         digest="sha256:" + self.spec["digest"], workflow_run=dict(
+                             id=110, repository_id=7, head_repository_id=7,
+                             head_sha=self.ctx["commit"], head_branch=self.branch))
+
+    def request(self, request, timeout):
+        self.assertNotIn("Authorization", request.headers)
+        self.assertTrue(request.unredirected_hdrs["Authorization"].startswith("Bearer "))
+        self.calls.append(request.full_url)
+        stem = "https://api.github.com/repos/test/rehearsal/actions/artifacts/41"
+        if request.full_url == stem:
+            return io.BytesIO(json.dumps(self.meta).encode())
+        self.assertEqual(request.full_url, stem + "/zip")
+        return io.BytesIO(self.archive)
+
+    def receive(self):
+        return self.api.receive(self.spec, self.plan, self.root / "dest")
+
+    def test_reuse_original_id_on_later_attempt(self):
+        ref = self.receive()
+        self.assertEqual(ref["build_attempt"], 1)
+        self.assertEqual(ref["artifact_id"], 41)
+        self.assertEqual(ref["archive_sha256"], self.spec["digest"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(ci.files(self.root / "dest/windows"), ci.files(self.folder))
+
+    def test_reject_before_download(self):
+        for changes in (dict(expired=True), dict(id=50), dict(name="candidate-110-2"), dict(digest="0"*64)):
+            with patch.dict(self.meta, changes), self.assertRaises(ValueError):
+                self.receive()
+        for changes in (dict(id=111), dict(head_sha="b"*40), dict(head_branch="main"), dict(head_repository_id=42)):
+            with patch.dict(self.meta["workflow_run"], changes), self.assertRaises(ValueError):
+                self.receive()
+        self.assertFalse(any(url.endswith("/zip") for url in self.calls))
+
+    def test_outer_and_inner_tamper(self):
+        self.archive = b"X" + self.archive[1:]
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.receive()
+        for field, bad in (("plan_sha256", "f"*64), ("build_attempt", 2), ("files", {}), ("commit", "b"*40)):
+            with patch.dict(self.info, {field:bad}), self.assertRaises(ValueError):
+                self.pack()
+                self.receive()
+        self.pack("../escape")
+        with self.assertRaises(ValueError):
+            self.receive()
+        self.assertFalse((self.root / "dest/windows").exists())
+        self.assertFalse((self.root / "dest/escape").exists())
+
+    def test_attempts(self):
+        jobs = {
+            "runs/110/attempts/2/jobs?per_page=100": [("0.9.7", 3, "success")],
+            "runs/110/attempts/1/jobs?per_page=100": [("0.9.7", 1, "failure"), ("0.9.12", 2, "success")],
+        }
+        def get(route):
+            rows = [dict(name="test-" + group, id=i, conclusion=status, run_id=110)
+                    for group, i, status in jobs[route]]
+            return dict(jobs=rows, total_count=len(rows))
+        with patch.object(self.api, "get", get):
+            result = self.api.jobs()
+        self.assertEqual(max(result["0.9.7"]), 2)
+        self.assertEqual(list(result["0.9.12"]), [1])
+
+    def test_receipt_reconciliation(self):
+        candidate = self.receive()
+        ref = {k: v for k, v in candidate.items() if k != "build"}
+        item = dict(id="windows:verify_windows_update:legacy:0.9.7", mode="legacy")
+        history = dict(vars(ci.cache.package("0.9.7")), ok=True, required=True)
+        row = dict(**self.ctx, candidate=candidate, job="0.9.7", attempt=2,
+                   plan_sha256=self.plan["digest"], history=[history],
+                   results=[dict(id=item["id"], status="passed", exit_code=0)])
+        def check(receipt):
+            ci.reconcile(self.ctx, dict(**self.plan, history=[history]), "0.9.7", [item], ref, 2, receipt)
+        check(row)
+        for field, bad in (("attempt", 1), ("results", []), ("history", []), ("run_id", 111),
+                           ("candidate", dict(candidate, archive_sha256="0"*64))):
+            with self.assertRaises(ValueError):
+                check(dict(row, **{field:bad}))
+        for bad in ("cancelled", "partial", "skipped", "untested"):
+            tampered = deepcopy(row)
+            tampered["results"][0]["status"] = bad
+            with self.assertRaises(ValueError):
+                check(tampered)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

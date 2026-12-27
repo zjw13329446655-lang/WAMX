@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -112,7 +111,8 @@ def history(version, kind):
     expected, = [i for i in read(temp() / "release-plan.json")["history"]
                  if i["platform"] == "windows" and i["required"] and
                  i["version"] == version and i["kind"] == kind]
-    require(spec.sha256 == expected["sha256"] and spec.size == expected["size"], "历史包与计划不符")
+    require(all(getattr(spec, k) == expected[k] for k in ("name", "sha256", "size", "commit", "manifest_sha256")),
+            "历史包与计划不符")
     folder = temp() / "wamx-history"
     path = folder / spec.key / spec.name
     require(not folder.is_symlink() and not path.parent.is_symlink(), "缓存目录异常")
@@ -297,8 +297,11 @@ def reconcile(ctx, plan, group, items, candidate, number, row):
         require(candidate and all(ref[k] == v for k, v in candidate.items())
                 and ref["build"]["plan_sha256"] == plan["digest"]
                 and all(ref["build"][k] == v for k, v in ctx.items()), "测试使用了其他候选")
-        actual = {s["name"]: s["sha256"] for s in row["history"] if s["ok"]}
-        expected = {s["name"]: s["sha256"] for s in plan["history"] if s["required"]
+        def identity(source):
+            return tuple(source[k] for k in ("name", "platform", "version", "kind", "size",
+                                             "sha256", "commit", "manifest_sha256"))
+        actual = {identity(s) for s in row["history"] if s["ok"]}
+        expected = {identity(s) for s in plan["history"] if s["required"]
                     and s["platform"] == "windows" and s["version"] == group}
         require(actual == expected and len(actual) == len(row["history"]), "历史输入缺少或错误")
     for t in row["results"]:
