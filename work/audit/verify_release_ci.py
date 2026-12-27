@@ -145,6 +145,33 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(tampered)
 
+    def test_actions_copies_job_ids_but_not_execution(self):
+        first = dict(name="test-0.9.12", id=1, run_id=110, run_attempt=1, html_url="original",
+                     status="completed", conclusion="success", runner_id=19, runner_name="hosted 19",
+                     started_at="08:32:04Z", completed_at="08:34:48Z",
+                     steps=[dict(name="Execute tests", started_at="08:33:49Z", conclusion="success")])
+        alias = dict(first, id=7, run_attempt=2, html_url="alias")
+
+        def jobs(*latest):
+            def get(route):
+                batch = [first] if "/1/" in route else list(latest)
+                return dict(total_count=len(batch), jobs=batch)
+            with patch.object(self.api, "get", get):
+                return self.api.jobs()["0.9.12"]
+
+        self.assertEqual(jobs(alias), {1: first})
+        for change in (dict(runner_id=23), dict(completed_at="08:34:49Z"), dict(steps=[]),
+                       dict(steps=[dict(first["steps"][0], started_at="08:33:50Z")]),
+                       dict(conclusion="cancelled"), dict(status="queued")):
+            with self.subTest(change=change):
+                self.assertIn(2, jobs(dict(alias, **change)))
+        with self.assertRaises(ValueError):
+            jobs(alias, alias)
+        with self.assertRaises(ValueError):
+            jobs(dict(alias, run_attempt=1, runner_id=23))
+        first["conclusion"] = "failure"
+        self.assertEqual(jobs(dict(alias, conclusion="failure")), {1: first})
+
     def test_local_receipts_only_after_final_source_and_plan_check(self):
         ev = local.ev
         plan = dict(self.plan, candidate=self.ctx["commit"], history=[])

@@ -33,6 +33,18 @@ DOMAINS = {"platform": {"release", "library", "drop", "ui", "dock"},
            "delivery": {"music", "delivery", "jianying"}}
 
 
+def same_execution(original, current):
+    """Actions can copy a job into a rerun with a new ID, URL and run_attempt.
+
+    Keep the original receipt only if the hosted execution, including every
+    step and its timestamps, is identical. Never fall back on a missing receipt.
+    """
+    fields = ("name", "run_id", "runner_id", "runner_name", "started_at", "completed_at",
+              "status", "conclusion", "steps")
+    return (original.get("status") == "completed" and original.get("conclusion") in ("success", "failure")
+            and all(original.get(k) and original[k] == current.get(k) for k in fields))
+
+
 def temp():
     return Path(ENV["RUNNER_TEMP"])
 
@@ -239,15 +251,20 @@ class GitHub:
         """Per-attempt endpoint avoids mistaking old successes for cancelled retries."""
         run = self.ctx["run_id"]
         result = {}
-        for number in range(attempt(), 0, -1):
+        for number in range(1, attempt() + 1):
             rows = self.get(f"runs/{run}/attempts/{number}/jobs?per_page=100")
             require(rows["total_count"] == len(rows["jobs"]), "作业列表不完整")
+            seen = set()
             for job in rows["jobs"]:
                 if job["name"].startswith("test-"):
                     effective = job.get("run_attempt") or number
                     by_attempt = result.setdefault(job["name"][5:], {})
-                    require(1 <= effective <= number and job["run_id"] == run and
-                            by_attempt.get(effective, job)["id"] == job["id"], "作业身份重复或错误")
+                    require(job["name"] not in seen and 1 <= effective <= number and job["run_id"] == run,
+                            "作业身份重复或错误")
+                    seen.add(job["name"])
+                    if by_attempt and same_execution(by_attempt[max(by_attempt)], job):
+                        continue
+                    require(effective == number, "不能把变更的执行信息归到旧作业")
                     by_attempt[effective] = job
         return result
 

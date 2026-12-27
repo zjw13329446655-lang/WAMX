@@ -1,6 +1,7 @@
 """Windows 更新。普通测试只使用隔离文件，NSIS 和原生助手只在 Windows CI 运行。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import http.client
@@ -81,6 +82,42 @@ class PrepareTests(unittest.TestCase):
             self.assertFalse(failed_executable_launch(start + other + restored))
         prior = start + "更新失败 (os error 216)" + restored
         self.assertFalse(failed_executable_launch(prior + start + "更新失败 (os error 5)" + restored))
+
+    def test_only_clean_expired_shell_sample_can_be_probed_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            logs = root / "logs"
+            logs.mkdir()
+            env = {"WAMX_PORT": "9999", "RUNNER_TEMP": folder}
+            url = "http://127.0.0.1:9999/?probe=1&v=0.9.12"
+            state = json.dumps(dict(page_loaded=True, url=url))
+            (logs / "shell-smoke.json").write_text(state)
+            pending = "WAMX-IPC-PROBE"
+            log = f"页面导航完成：{url}\nIPC 探针窗口标题：{pending}\n结束 sidecar 完成"
+            path = logs / "desktop-shell.log"
+            def check(text, seen):
+                path.write_text(text, encoding="utf-8")
+                check_navigation(root, "0.9.12", env, seen)
+            with self.assertRaises(ProbeWindowExpired):
+                check(log, {pending})
+            for text, seen in [(log, set()), (log, {pending, pending+"-fail"}),
+                               (log.replace(pending, pending+"-fail"), {pending}),
+                               (log.split("结束")[0], {pending}), (log.replace(url, "wrong"), {pending})]:
+                with self.assertRaises(AssertionError):
+                    check(text, seen)
+            args = (root, root, "0.9.12", env)
+            with patch(__name__ + "._launch_once", side_effect=[ProbeWindowExpired(), None,
+                                                               ProbeWindowExpired()]) as launch_one, \
+                    patch("time.sleep"):
+                launch(*args)
+                self.assertEqual(launch_one.call_count, 2)
+                with self.assertRaises(ProbeWindowExpired):
+                    launch(*args)
+                self.assertEqual(launch_one.call_count, 3)
+            with patch(__name__ + "._launch_once", side_effect=AssertionError()) as launch_one:
+                with self.assertRaises(AssertionError):
+                    launch(*args)
+                launch_one.assert_called_once()
 
     def test_nsis_bundle_marker(self):
         raw = b"MZ__TAURI_BUNDLE_TYPE_VAR_UNK\0__TAURI_BUNDLE_TYPE_VAR_NSS"
@@ -325,6 +362,10 @@ def smoke_env(data):
                 WEBVIEW2_USER_DATA_FOLDER=str(data / "wv2"))
 
 
+class ProbeWindowExpired(TimeoutError):
+    """The smoke host closed normally before the pending IPC returned."""
+
+
 def probe_complete(log, observed):
     # The shell samples once 1.6s after navigation. A pending title is not a pass.
     # Only accept a later final title read from the very same running process.
@@ -397,15 +438,39 @@ def check_navigation(data, version, env, observed=frozenset()):
     assert state["url"].endswith("&v=" + version), state
     log = (logs / "desktop-shell.log").read_text(encoding="utf-8")
     probe = log.rsplit("页面导航完成：" + state["url"], 1)
+    if len(probe) == 2 and observed == {"WAMX-IPC-PROBE"}:
+        label = "IPC 探针窗口标题："
+        titles = [s.split(label, 1)[1] for s in probe[1].splitlines() if label in s]
+        if titles == ["WAMX-IPC-PROBE"] and "结束 sidecar 完成" in probe[1]:
+            raise ProbeWindowExpired(state["url"] + probe[1][-1200:])
     assert len(probe) == 2 and probe_complete(probe[1], observed), log[-1200:]
     print(f"WebView2 page loaded, IPC passed: {state['url']}", flush=True)
 
 
 def launch(program, data, version, env):
     """Use the same WebView2 profile and loopback origin across the upgrade."""
+    try:
+        _launch_once(program, data, version, env)
+    except ProbeWindowExpired as exc:
+        # One new process per hosted job, only after clean shutdown. Never
+        # repeat a helper-driven restart, migration, installer or assertion.
+        record = Path(env["RUNNER_TEMP"]) / "wamx-ipc-pending.log"
+        if record.exists():
+            raise
+        with record.open("x", encoding="utf-8") as stream:
+            stream.write(str(exc))
+        print(f"IPC sample expired, one fresh shell process required: {exc}", flush=True)
+        time.sleep(3)
+        _launch_once(program, data, version, env)
+        print("IPC passed on the single additional process", flush=True)
+
+
+def _launch_once(program, data, version, env):
     (data / "logs/shell-smoke.json").unlink(missing_ok=True)
-    with subprocess.Popen([program / "WAMX.exe"], cwd=program, env=env) as client:
+    with ThreadPoolExecutor(max_workers=1) as observer, \
+            subprocess.Popen([program / "WAMX.exe"], cwd=program, env=env) as client:
         try:
+            observations = observer.submit(observe_smoke, client=client, seconds=135)
             def read(url):
                 with closing(http.client.HTTPConnection("127.0.0.1", int(env["WAMX_PORT"]), timeout=5)) as conn:
                     conn.request("GET", url)
@@ -428,7 +493,7 @@ def launch(program, data, version, env):
             for name in assets:
                 url = f"/static/{name}?v={version}"
                 assert url.encode() in html and read(url) == (program / "web/static" / name).read_bytes(), url
-            observed = observe_smoke(client=client)
+            observed = observations.result()
             check_navigation(data, version, env, observed)
         finally:
             if client.poll() is None:
