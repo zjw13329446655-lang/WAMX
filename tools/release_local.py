@@ -9,6 +9,7 @@ import time
 import uuid
 
 import release_evidence as ev
+from release_gate import exclusive
 
 
 def git(repo, *args):
@@ -27,7 +28,7 @@ def isolated_env(repo, tmp, name):
     home = tmp / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k in {
-        "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM", "__CF_USER_TEXT_ENCODING",
+        "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT",
         "PLAYWRIGHT_BROWSERS_PATH", "QCMIX_FFMPEG_DIR", "XPC_FLAGS", "XPC_SERVICE_NAME"}}
     env.update(HOME=str(home), TMPDIR=os.environ.get("TMPDIR", "/tmp"), PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=str(repo / "backend"), PYTHONNOUSERSITE="1",
@@ -49,7 +50,7 @@ def isolated_env(repo, tmp, name):
 def run_one(repo, base, plan, test, run, timeout):
     bound = ev.binding(plan, test, {})
     old = ev.latest(base, bound)
-    if old["status"] in ("passed", "failed"):
+    if old["status"] in ("passed", "failed") or (old["status"] == "interrupted" and old["attempt"] >= 2):
         return dict(old, reused=True)
     rel = Path(test["script"])
     ev.require(rel.parent == Path("work/audit") and rel.name.startswith("verify_")
@@ -75,10 +76,26 @@ def run_one(repo, base, plan, test, run, timeout):
             code, status, detail = None, "interrupted", str(exc)
         elapsed = time.monotonic() - start
         print(status, detail, elapsed, file=out)
-    ev.record(base, bound, run=run, job=test["module"], attempt=attempt, status=status,
-              log=log, elapsed=elapsed, exit_code=code, detail=detail)
     print(status, run, name, f"{elapsed:.2f}", flush=True)
-    return dict(ev.latest(base, bound), reused=False)
+    return dict(run=run, job=test["module"], attempt=attempt, status=status, log=log,
+                elapsed=elapsed, exit_code=code, detail=detail)
+
+
+def seal(repo, base, plan, tests, results):
+    """Keep raw session logs private to the run until source and plan are rechecked."""
+    with exclusive(base):
+        check(repo, plan["candidate"])
+        ev.require(ev.read(base / "release-plan.json") == plan, "本机回归期间计划变化")
+        for test in tests:
+            name = test["id"]
+            receipt = results[name]
+            if receipt["status"] == "invalid":
+                continue
+            bound = ev.binding(plan, test, {})
+            reused = receipt.get("reused", False)
+            if not reused:
+                ev.record(base, bound, **receipt)
+            results[name] = dict(ev.latest(base, bound), reused=reused)
 
 
 def main():
@@ -111,12 +128,12 @@ def main():
                 results[name] = future.result()
             except Exception as exc:
                 results[name] = dict(status="invalid", detail=str(exc))
+    seal(repo, base, plan, tests, results)
     elapsed = time.monotonic() - started
     report = dict(run=run, commit=plan["candidate"], plan=plan["digest"], results=results,
                   elapsed=elapsed, workers=args.workers,
                   total_seconds=sum(r.get("elapsed", 0) for r in results.values() if not r.get("reused")))
     ev.write(base / (run + ".json"), report)
-    check(repo, plan["candidate"])
     bad = [name for name, row in results.items() if row["status"] != "passed"]
     print(run, "seconds", elapsed, "failed", bad, flush=True)
     return bool(bad)

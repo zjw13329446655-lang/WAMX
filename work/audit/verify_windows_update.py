@@ -59,6 +59,18 @@ def failed_executable_launch(log):
 
 
 class PrepareTests(unittest.TestCase):
+    def test_ipc_probe_requires_a_final_result(self):
+        initial = "WAMX-IPC-PROBE"
+        final = initial + "-ok"
+        label = "IPC 探针窗口标题："
+        self.assertTrue(probe_complete(label + final, set()))
+        self.assertTrue(probe_complete(label + initial, {initial, final}))
+        self.assertFalse(probe_complete(label + initial, {initial}))
+        self.assertFalse(probe_complete("", {final}))
+        self.assertFalse(probe_complete(label + initial + "-fail", {final}))
+        self.assertFalse(probe_complete(label + initial, {initial + "-fail", final}))
+        self.assertFalse(probe_complete(label + final + "-other", set()))
+
     def test_failed_executable_launch(self):
         start = f"主程序已退出，开始安装 v{VERSION}\n"
         restored = "\n已恢复原文件，重新启动旧版"
@@ -313,14 +325,79 @@ def smoke_env(data):
                 WEBVIEW2_USER_DATA_FOLDER=str(data / "wv2"))
 
 
-def check_navigation(data, version, env):
+def probe_complete(log, observed):
+    # The shell samples once 1.6s after navigation. A pending title is not a pass.
+    # Only accept a later final title read from the very same running process.
+    label = "IPC 探针窗口标题："
+    titles = [s.split(label, 1)[1] for s in log.splitlines() if label in s]
+    good = {"WAMX-IPC-PROBE-max", "WAMX-IPC-PROBE-ok"}
+    return (len(titles) == 1 and "WAMX-IPC-PROBE-fail" not in observed
+            and (titles[0] in good or (titles[0] == "WAMX-IPC-PROBE" and bool(good & observed))))
+
+
+def observe_smoke(*, client=None, relaunched=None, seconds=45):
+    """Probe only our child PID or the helper's unique isolated WAMX executable."""
+    import ctypes
+    from ctypes import wintypes as wt
+    assert (client is None) != (relaunched is None)
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+    kernel.OpenProcess.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = (wt.HANDLE,)
+    kernel.QueryFullProcessImageNameW.argtypes = (wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+    visitor = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    user.EnumWindows.argtypes = (visitor, wt.LPARAM)
+    user.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
+    user.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
+    seen = set()
+    owners = set()
+
+    def matches(pid):
+        if client is not None:
+            return pid == client.pid
+        proc = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not proc:
+            return False
+        try:
+            size = wt.DWORD(32768)
+            path = ctypes.create_unicode_buffer(size.value)
+            return (kernel.QueryFullProcessImageNameW(proc, 0, path, ctypes.byref(size))
+                    and Path(path.value) == relaunched)
+        finally:
+            kernel.CloseHandle(proc)
+
+    @visitor
+    def collect(window, _):
+        pid = wt.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        if matches(pid.value):
+            text = ctypes.create_unicode_buffer(128)
+            if user.GetWindowTextW(window, text, len(text)) and text.value.startswith("WAMX-IPC-PROBE"):
+                owners.add(pid.value)
+                seen.add(text.value)
+        return True
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and (client is None or client.poll() is None):
+        if not user.EnumWindows(collect, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        time.sleep(0.1)
+    print(f"IPC native pid={sorted(owners)} observations={sorted(seen)}", flush=True)
+    assert len(owners) <= 1, "IPC 实测包含多个实例"
+    if client is not None:
+        assert client.wait(timeout=0.1) == 0
+    return seen
+
+
+def check_navigation(data, version, env, observed=frozenset()):
     logs = data / "logs"
     state = json.loads((logs / "shell-smoke.json").read_bytes())
     assert state["page_loaded"] and state["url"].startswith(f"http://127.0.0.1:{env['WAMX_PORT']}/?")
     assert state["url"].endswith("&v=" + version), state
     log = (logs / "desktop-shell.log").read_text(encoding="utf-8")
     probe = log.rsplit("页面导航完成：" + state["url"], 1)
-    assert len(probe) == 2 and any("WAMX-IPC-PROBE-" + s in probe[1] for s in ("max", "ok")), log[-1200:]
+    assert len(probe) == 2 and probe_complete(probe[1], observed), log[-1200:]
     print(f"WebView2 page loaded, IPC passed: {state['url']}", flush=True)
 
 
@@ -351,8 +428,8 @@ def launch(program, data, version, env):
             for name in assets:
                 url = f"/static/{name}?v={version}"
                 assert url.encode() in html and read(url) == (program / "web/static" / name).read_bytes(), url
-            assert client.wait(timeout=45) == 0
-            check_navigation(data, version, env)
+            observed = observe_smoke(client=client)
+            check_navigation(data, version, env, observed)
         finally:
             if client.poll() is None:
                 client.kill()
@@ -799,8 +876,8 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
                 while not state.is_file():
                     assert time.monotonic() < end, "rollback did not relaunch the previous version"
                     time.sleep(0.2)
-                time.sleep(5)
-                check_navigation(root, previous, env)
+                observed = observe_smoke(relaunched=root / "WAMX.exe", seconds=5)
+                check_navigation(root, previous, env, observed)
                 assert json.loads((root / "server/BUILD-INFO.json").read_bytes())["version"] == previous
                 assert "已恢复原文件" in log
                 if rollback == "launch":
@@ -814,9 +891,11 @@ def run_helper(root, installed, candidate, previous, env, rollback=None):
             for folder in ("library", "output", "models", "tools", "updates"):
                 assert (root / folder / "keep.txt").read_bytes() == b"untouched"
             assert not (session / "backup").exists()
-            time.sleep(6)  # allow smoke-mode WebView and sidecar to release their handles
             if previous == "0.9.11" or previous in V8_SOURCES:
-                check_navigation(root, VERSION, env)
+                observed = observe_smoke(relaunched=root / "WAMX.exe", seconds=6)
+                check_navigation(root, VERSION, env, observed)
+            else:
+                time.sleep(6)  # allow smoke-mode WebView and sidecar to release their handles
         finally:
             if worker.poll() is None:
                 worker.kill()

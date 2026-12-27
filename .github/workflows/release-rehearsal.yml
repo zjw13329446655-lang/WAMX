@@ -169,14 +169,14 @@ jobs:
       - *checkout
       - *python
       - *read-plan
-      - name: Inject a local interruption at the historical download boundary
-        if: matrix.group == '0.9.7' && github.run_attempt == 1 && (github.event_name == 'push' || inputs.interrupt_097)
-        run: throw 'Injected 0.9.7 interruption. Rerun test-0.9.7 and its dependent summary only.'
       - if: matrix.group != 'fresh'
         uses: ./.github/actions/wamx-history
         with:
           version: ${{ matrix.group }}
           kind: program
+      - name: Inject a local interruption after saving the verified historical download
+        if: matrix.group == '0.9.7' && github.run_attempt == 1 && (github.event_name == 'push' || inputs.interrupt_097)
+        run: throw 'Injected 0.9.7 interruption. Rerun test-0.9.7 and its dependent summary only.'
       - if: matrix.group == '0.9.12' || matrix.group == '0.9.13'
         uses: ./.github/actions/wamx-history
         with:

@@ -14,6 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import release_ci as ci
+import release_local as local
 
 
 class TransportTests(unittest.TestCase):
@@ -143,6 +144,35 @@ class TransportTests(unittest.TestCase):
             tampered["results"][0]["status"] = bad
             with self.assertRaises(ValueError):
                 check(tampered)
+
+    def test_local_receipts_only_after_final_source_and_plan_check(self):
+        ev = local.ev
+        plan = dict(self.plan, candidate=self.ctx["commit"], history=[])
+        test = dict(id="mac:verify_sample", platform="mac", mode="regression", module="ui",
+                    command="python work/audit/verify_sample.py", script="work/audit/verify_sample.py")
+        bound = ev.binding(plan, test, {})
+        script = self.root / test["script"]
+        script.parent.mkdir(parents=True)
+        script.write_text("print('isolated sample')", encoding="utf-8")
+        result = local.run_one(self.root, self.root, plan, test, "sample", 10)
+        self.assertEqual(result["status"], "passed")
+        results = {test["id"]: result}
+        def finish():
+            local.seal(self.root, self.root, plan, [test], results)
+        with patch.object(local, "git", side_effect=[plan["candidate"], " M sample"]):
+            with self.assertRaisesRegex(ValueError, "干净"):
+                finish()
+        self.assertEqual(ev.latest(self.root, bound)["status"], "untested")
+        with patch.object(local, "check"):
+            ev.write(self.root / "release-plan.json", dict(plan, digest="changed"))
+            with self.assertRaisesRegex(ValueError, "计划变化"):
+                finish()
+            ev.write(self.root / "release-plan.json", plan)
+            with local.exclusive(self.root), self.assertRaisesRegex(ValueError, "已有同一候选"):
+                finish()
+            self.assertEqual(ev.latest(self.root, bound)["status"], "untested")
+            finish()
+        self.assertEqual(ev.latest(self.root, bound)["status"], "passed")
 
 
 if __name__ == "__main__":
