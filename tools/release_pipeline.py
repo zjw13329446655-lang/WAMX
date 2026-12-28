@@ -180,7 +180,7 @@ def fetch_windows(dest, head, run_id, plan):
         run_id = runs[0]["databaseId"]
         if runs[0]["status"] != "completed":
             subprocess.run(command + ["watch", str(run_id), "--repo", REPO, "--exit-status",
-                                      "--interval", "20"], timeout=6400, check=True)
+                                      "--interval", "60"], timeout=15000, check=True)
     require(str(run_id).isdecimal(), "运行编号无效")
     api = [gh, "api", f"repos/{REPO}/actions/runs/{run_id}"]
     run = json.loads(subprocess.check_output(api))

@@ -53,9 +53,20 @@ def run_one(repo, base, plan, test, run, timeout):
     if old["status"] in ("passed", "failed") or (old["status"] == "interrupted" and old["attempt"] >= 2):
         return dict(old, reused=True)
     rel = Path(test["script"])
-    ev.require(rel.parent == Path("work/audit") and rel.name.startswith("verify_")
-               and rel.suffix == ".py" and not (repo / rel).is_symlink(), "回归入口不符合目录")
-    name = rel.stem
+    if test["id"] == "mac:static":
+        name = "static"
+        command = ["git", "diff", "--check", plan["baseline"], plan["candidate"]]
+    else:
+        sdk = test["id"] == "mac:test_release_parts" and rel == Path("work/audit/test_release_parts.py")
+        ev.require(rel.parent == Path("work/audit") and (rel.name.startswith("verify_") or sdk)
+                   and rel.suffix == ".py" and not (repo / rel).is_symlink(), "回归入口不符合目录")
+        name = rel.stem
+        command = [sys.executable, "-u", str(rel)]
+        if sdk:
+            # 缺少 SDK 的 unittest 会跳过传输层断言。与冻结的执行要求一致，先确认能导入。
+            command = [sys.executable, "-u", "-c",
+                       "import qcloud_cos, runpy, sys; sys.path.insert(0, 'work/audit'); "
+                       "runpy.run_path('work/audit/test_release_parts.py', run_name='__main__')"]
     attempt = old.get("attempt", 0) + 1
     root = base / "sessions" / run / name
     root.mkdir(parents=True)
@@ -66,7 +77,7 @@ def run_one(repo, base, plan, test, run, timeout):
     with log.open("x", encoding="utf-8") as out:
         print(run, plan["candidate"], name, attempt, file=out, flush=True)
         try:
-            code = subprocess.run([sys.executable, "-u", str(rel)], cwd=repo,
+            code = subprocess.run(command, cwd=repo,
                                   env=isolated_env(repo, root, name), timeout=timeout, stdout=out,
                                   stderr=subprocess.STDOUT).returncode
             status = "passed" if code == 0 else "failed"
@@ -106,35 +117,44 @@ def seal(repo, base, plan, tests, results):
 
 
 def main():
-    import release_plan
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4, choices=range(1, 7))
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--engineering-only", action="store_true", help="只补工程检查，不代表完成全量回归")
     args = parser.parse_args()
     repo, base = args.repo.resolve(), args.base.resolve()
     ev.require(sys.platform == "darwin" and repo != Path(__file__).resolve().parents[1],
                "请使用独立的 Mac 验收副本")
     plan = ev.read(base / "release-plan.json")
-    release_plan.verify_plan(plan)
+    import release_entry
+    release_entry.full_scope(plan)
+    ev.require(git(Path(__file__).resolve().parents[1], "rev-parse", "HEAD") == plan["candidate"],
+               "调度工具与验收提交不一致")
     check(repo, plan["candidate"])
-    tests = [t for t in plan["tests"] if t["platform"] == "mac" and t["mode"] == "regression"
+    modes = {"static", "engineering"}
+    if not args.engineering_only:
+        modes.add("regression")
+    tests = [t for t in plan["tests"] if t["platform"] == "mac" and t["mode"] in modes
              and t["id"] in plan["required"]]
     ev.require(tests, "计划内无本机回归")
     run = time.strftime("mac-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
     started = time.monotonic()
     # Start historically slow suites early. Each test uses an independent HOME and data root.
-    slow = ("verify_v463_s4s5_ui", "verify_clip_webkit", "verify_interactions_ui", "verify_clips_ui")
+    slow = ("verify_v463_s4s5_ui", "verify_interactions_ui", "verify_clips_ui")
     tests.sort(key=lambda t: Path(t["script"]).stem not in slow)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        pending = {t["id"]: pool.submit(run_one, repo, base, plan, t, run, args.timeout) for t in tests}
         results = {}
-        for name, future in pending.items():
-            try:
-                results[name] = future.result()
-            except Exception as exc:
-                results[name] = dict(status="invalid", detail=str(exc))
+        # WebKit 真实播放期间不再同时打开其他测试窗口。遮挡和产品断言仍按失败记录。
+        for webkit in (False, True):
+            pending = {t["id"]: pool.submit(run_one, repo, base, plan, t, run, args.timeout)
+                       for t in tests if (t["id"] == "mac:verify_clip_webkit") == webkit}
+            for name, future in pending.items():
+                try:
+                    results[name] = future.result()
+                except Exception as exc:
+                    results[name] = dict(status="invalid", detail=str(exc))
     seal(repo, base, plan, tests, results)
     elapsed = time.monotonic() - started
     report = dict(run=run, commit=plan["candidate"], plan=plan["digest"], results=results,

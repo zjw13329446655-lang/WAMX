@@ -191,14 +191,18 @@ def verified_results(report, ctx, number, plan, files):
     expected = suites | installs
     require(sorted(r["job"] for r in report["groups"]) == sorted(expected), "验收分组缺失或重复")
     results = []
+    candidate = None
     for row in report["groups"]:
         group, attempt = row["job"], row["attempt"]
         require(type(attempt) is int and 1 <= attempt <= number, "验收尝试号异常")
         if group in installs:
             require(attempt == number and row["candidate"]["build"]["files"] == files, "试装所用候选错误")
-        ci.reconcile(ctx, plan, group, expected[group], row.get("candidate"), attempt, row)
+            if candidate is None:
+                candidate = row["candidate"]
+        ci.reconcile(ctx, plan, group, expected[group], candidate, attempt, row)
         for t in row["results"]:
-            require(t["status"] == "passed" and type(t["exit_code"]) is int and t["exit_code"] == 0,
+            require(t["status"] == "passed" and type(t["exit_code"]) is int and t["exit_code"] == 0
+                    and type(t.get("seconds")) in (float, int) and 0 <= t["seconds"] < 24 * 3600,
                     "托管验收缺少成功退出码")
             results.append((t, group, attempt))
     return results
