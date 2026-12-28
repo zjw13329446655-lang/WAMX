@@ -208,3 +208,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    print("PASS 剪映队列页面、延迟状态、重试与取消（浏览器夹具）", flush=True)

@@ -15,6 +15,15 @@ let window = NSWindow(contentRect: content, styleMask: [.titled], backing: .buff
 window.title = "WAMX 临时测试 · WKWebView"
 window.contentView = view
 window.isReleasedWhenClosed = false
+// 只提升短时测试窗，不切换活动应用。保留系统遮挡和页面可见性两套实测。
+window.level = .floating
+let visibilityObserver = NotificationCenter.default.addObserver(
+    forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+) { _ in
+    MainActor.assumeIsolated {
+        print("WEBKIT_WINDOW ms=\(Int(Date().timeIntervalSince1970 * 1000)) visible=\(window.occlusionState.contains(.visible)) active=\(application.isActive)")
+    }
+}
 
 // 仅操作网页的公开 DOM。视频位置来自 AVFoundation 驱动的 HTMLVideoElement。
 let common = #"""
@@ -100,7 +109,8 @@ final class Audit: NSObject, WKNavigationDelegate {
                 await wait(()=>find('.clip-summary strong').textContent.includes('00:03.33') && !v.seeking,'选段长度');
                 // 窗口被完全遮挡时播放器会主动暂停。记录现场，禁止自动恢复播放掩盖失败。
                 const trace=[];
-                const sample = e => trace.push({event:e.type,ms:Math.round(performance.now()),
+                await wait(()=>document.visibilityState==='visible','选段开始前测试页被遮挡');
+                const sample = e => trace.push({event:e.type,ms:Math.round(performance.now()),wall:Date.now(),
                     hidden:document.hidden,t:v.currentTime,paused:v.paused,seeking:v.seeking,
                     ready:v.readyState,error:v.error?.code,clock:now()});
                 const events=['play','playing','pause','waiting','stalled','error','seeked'];

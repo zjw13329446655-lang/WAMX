@@ -50,18 +50,52 @@ def wait_for_intercept(p, routes, name):
 def skeleton(p, change, mode):
     held = []
     media = re.compile(r"/api/media\?")
-    p.route(media, lambda r: held.append(r), times=1)
-    # 首屏可先出现骨架。将请求到达与路由回调分别核验，仍在扣住响应时测量布局。
-    with p.expect_request(media, timeout=30000) as requested:
+    # 先监听，再触发导航或搜索。首页就绪与等待业务请求各自有界，二者可以交叠。
+    started = time.monotonic()
+    events = []
+    requested = []
+
+    def trace(label, value):
+        events.append((round(time.monotonic() - started, 3), label, value))
+
+    def hold(route):
+        held.append(route)
+        trace("held", route.request.method)
+
+    def observe(request):
+        if media.search(request.url):
+            requested.append(request)
+        trace("request", request.url.split("?", 1)[0].rsplit("/", 1)[-1])
+
+    def failed(request):
+        trace("failed", request.failure)
+
+    p.on("request", observe)
+    p.on("requestfailed", failed)
+    p.route(media, hold, times=1)
+    try:
         change()
-    loader = p.locator(".loading-grid .sk-card" if mode == "grid" else ".ui-sk-row")
-    expect(loader.first).to_be_visible()
-    before = geometry(loader)
-    shot(p, mode)
-    wait_for_intercept(p, held, mode + " 素材")
-    assert len(held) == 1, "未捕获唯一素材请求"
-    assert held[0].request == requested.value and requested.value.method == "GET"
-    held[0].continue_()
+        trace("changed", mode)
+        deadline = time.monotonic() + 30
+        while not held and time.monotonic() < deadline:
+            p.wait_for_timeout(25)
+        assert len(held) == 1, "未捕获唯一素材请求"
+        request = held[0].request
+        assert requested and requested[0] == request and request.method == "GET" and request.frame == p.main_frame
+        loader = p.locator(".loading-grid .sk-card" if mode == "grid" else ".ui-sk-row")
+        expect(loader.first).to_be_visible()
+        before = geometry(loader)
+        shot(p, mode)
+    except Exception:
+        print("素材请求失败", mode, events[-40:], flush=True)
+        raise
+    finally:
+        p.remove_listener("request", observe)
+        p.remove_listener("requestfailed", failed)
+        if held:
+            held[0].continue_()
+        p.unroute(media, hold)
+    print("素材请求", mode, "耗时", round(time.monotonic() - started, 3), flush=True)
     cards = p.locator(".media-collection .card")
     expect(cards).to_have_count(60)
     # 卡片错峰入场。第 1 张结束时，第 7、8 张仍可能因 transform 相差一个屏幕像素。

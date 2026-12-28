@@ -331,6 +331,11 @@ class PrepareTests(unittest.TestCase):
         with closing(sqlite3.connect(path)) as c:
             c.executescript(db.SCHEMA)
             check_v8(self.folder, before)
+            c.execute("DELETE FROM settings WHERE key='output_root'")
+            c.commit()
+            with self.assertRaisesRegex(AssertionError, "output_root"):
+                check_v8(self.folder, before)
+            c.execute("INSERT INTO settings VALUES('output_root',?)", before["output_root"])
             c.execute("UPDATE candidates SET letter='b' WHERE id=7")
             c.commit()
             with self.assertRaisesRegex(AssertionError, "candidates"):
@@ -647,6 +652,9 @@ def seed_v8(data):
     path = data / "library/library.db"
     assert path.is_file()
     sample, output = data / "library/冬日 原片.mp4", data / "output/历史成片.mp4"
+    preferred = data / "自选 输出目录"
+    preferred.mkdir()
+    (preferred / "保留.txt").write_bytes(b"isolated-preference-only")
     output.parent.mkdir(exist_ok=True)
     for dest in (sample, output):
         with (ROOT / "samples/sA.mp4").open("rb") as src, dest.open("xb") as dst:
@@ -656,6 +664,7 @@ def seed_v8(data):
     with closing(sqlite3.connect(path)) as c, c:
         assert c.execute("PRAGMA user_version").fetchone() == (8,)
         assert c.execute("SELECT COUNT(*) FROM media").fetchone() == (0,)
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('output_root',?)", (str(preferred),))
         c.execute("INSERT INTO folders(id,name,sort_order) VALUES(1,'冬日',1),(2,'夏日',0)")
         c.execute("INSERT INTO tags(id,name,sort_order,scope) VALUES"
                   "(1,'近景',1,'media'),(2,'远景',0,'media'),(3,'节奏',1,'music'),(4,'轻快',0,'music')")
@@ -691,9 +700,10 @@ def snapshot_v8(data):
                       "frameworks", "slots", "candidates", "tasks", "results"):
             records[table] = c.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
         records["media_sequence"] = c.execute("SELECT seq FROM sqlite_sequence WHERE name='media'").fetchone()
+        records["output_root"] = c.execute("SELECT value FROM settings WHERE key='output_root'").fetchone()
         records["intervals"] = c.execute(
             "SELECT id,source_id,clip_in,clip_out,duration FROM media_items ORDER BY id").fetchall()
-    for name in ("library/冬日 原片.mp4", "output/历史成片.mp4"):
+    for name in ("library/冬日 原片.mp4", "output/历史成片.mp4", "自选 输出目录/保留.txt"):
         records[name] = digest(data / name)
     return records
 
