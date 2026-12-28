@@ -17,6 +17,7 @@ from verify_release_pipeline import Store
 import release_pipeline as flow
 import release_cache as cache
 import release_gate as gate
+import release_retention as retention
 import release_plan as planner
 import release_evidence as ev
 from qcmix import _ed25519, minisign
@@ -554,6 +555,153 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺少本次切换证据"):
             flow.promotion.switch(candidate, store, self.public, previous=self.old, journal=journal)
         self.assertEqual(store.read(flow.SIGNATURE), sig)
+
+
+class RetentionTests(unittest.TestCase):
+    """No production calls. Signed metadata and tiny local fixtures only."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        idle = patch.object(retention, "_idle")
+        self.idle = idle.start()
+        self.addCleanup(idle.stop)
+        self.items = [cache.package(v, "installer", "mac") for v in ("0.9.8", "0.9.9")]
+        self.files = []
+        for item in self.items:
+            p = self.root / item.commit / item.platform / item.name
+            p.parent.mkdir(parents=True)
+            p.write_bytes(b"fixture")
+            self.files.append(p)
+
+    def test_post_check_is_the_only_trigger(self):
+        result = dict(status="verified")
+        with patch.object(flow, "ROOT", self.root), patch.object(flow, "check_source", return_value=HEAD), \
+                patch.dict(os.environ, CI=""), patch.object(sys, "argv", ["gate", "post-check", "logs"]), \
+                patch.object(gate, "complete", side_effect=ValueError("incomplete")) as verify, \
+                patch.object(retention, "after_verified") as cleanup:
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                gate.main()
+            cleanup.assert_not_called()
+            verify.side_effect = None
+            verify.return_value = result
+            cleanup.side_effect = TimeoutError()
+            gate.main()
+            cleanup.assert_called_once_with(self.root / "dist-release" / HEAD, HEAD, result)
+            self.assertEqual(result, {"status": "verified"})
+
+    def test_signed_selection_protects_both_plans_and_newest_versions(self):
+        history = self.root / "history.json"
+        ev.write(history, {v: record for v, record in ev.read(cache.HISTORY).items()
+                           if cache.update.parse_version(v) <= (0, 9, 13)})
+        patcher = patch.object(cache, "HISTORY", history)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        old = cache.package("0.9.12", "installer", "mac")
+        program = cache.package("0.9.7")
+        plan = dict(version="0.9.14", candidate="f"*40, baseline_version="0.9.13",
+                    baseline=HEAD, history=[dict(name=old.name, kind="installer", required=True)])
+        projected = dict(history=[dict(name=program.name, kind="program", required=True)])
+        selection = retention._selection(plan, projected)
+        self.assertIn(old, selection)  # 仅列入回源实测，独立回退文件从不参与
+        self.assertNotIn(program, selection)
+        self.assertIn(self.items[0], selection)
+        self.assertFalse(any(x.version == "0.9.13" for x in selection))
+        for invalid in (dict(baseline_version="0.9.12"), dict(version="0.9.13"),
+                        dict(history=[]), dict(baseline="a"*40)):
+            with self.assertRaises(ValueError):
+                retention._selection(plan | invalid, projected)
+
+    def test_history_projection_keeps_upgrade_inputs(self):
+        # Use the checked-in signed baseline without pretending this is a new release.
+        record = ev.read(cache.HISTORY)["0.9.13"]
+        ev.write(self.root / "manifest.json", record["manifest"])
+        (self.root / "manifest.json.minisig").write_bytes(record["signature"].encode())
+        projected = planner.build_plan(ROOT, HEAD, self.root, full=True, minimum=4)
+        self.assertFalse(projected["blockers"])
+        self.assertEqual(projected["baseline"], HEAD)
+        self.assertIn(cache.package("0.9.7").name, {r["name"] for r in projected["history"]})
+        self.assertTrue(all(r["required"] for r in projected["history"]))
+
+    def test_b10_and_promotion_must_match(self):
+        base = self.root
+        pair = (b"body", b"sig")
+        body, sig = (hashlib.sha256(v).hexdigest() for v in pair)
+        obs = dict(manifest=body, signature=sig)
+        result = dict(status="verified", commit=HEAD, manifest=body, attempt="x",
+                      logs=list(range(10)), readbacks=list(range(4)), pairs=[obs, obs])
+        ev.write(base / "post-release.json", result)
+        ev.write(base / "post-release/x/result.json", result)
+        event = dict(stage="public-files-checked", candidate=body, signature=sig,
+                     manifest_read=body, signature_read=sig)
+        ev.write(base / "promotion/10-public-files-checked.json", event)
+        with patch.object(flow, "check_source", return_value=HEAD), patch.object(gate, "public_pair", return_value=pair) as get:
+            retention._confirmed(base, HEAD, result, pair)
+            get.return_value = (b"changed", b"sig")
+            with self.assertRaises(ValueError):
+                retention._confirmed(base, HEAD, result, pair)
+            get.return_value = pair
+            ev.write(base / "promotion/11-conflict.json", event | dict(stage="conflict"))
+            with self.assertRaises(ValueError):
+                retention._confirmed(base, HEAD, result, pair)
+            with self.assertRaises(ValueError):
+                retention._confirmed(base, HEAD, result | dict(status="failed"), pair)
+
+    def run_clean(self, confirm=lambda: None, *, remote=None, local=None):
+        report = dict(items=[])
+        with patch.object(flow, "git", side_effect=lambda cmd, *a: "file" if cmd == "check-ignore" else ""), \
+                patch.object(cache, "verify", side_effect=local), patch.object(cache, "verify_remote", side_effect=remote):
+            retention._clean(self.root, self.items, confirm, report, lambda: None)
+        return report["items"]
+
+    @unittest.skipUnless(os.name == "posix", "仅限 Mac 发版机的本地文件操作")
+    def test_removes_only_exact_files_and_retry_is_empty(self):
+        protected = [self.root / n / self.items[0].name for n in
+                     ("previous-stable/files/mac", "archives", "candidate", "unknown")]
+        for p in protected:
+            p.parent.mkdir(parents=True)
+            p.write_bytes(b"retain")
+        seen = []
+        rows = self.run_clean(lambda: self.assertEqual(seen, self.items), remote=seen.append)
+        self.assertEqual([x["status"] for x in rows], ["removed", "removed"])
+        self.assertTrue(all(not p.exists() for p in self.files))
+        self.assertTrue(all(p.read_bytes() == b"retain" for p in protected))
+        self.assertEqual(self.run_clean(), [])
+
+    @unittest.skipUnless(os.name == "posix", "仅限 Mac 发版机的本地文件操作")
+    def test_any_failed_recovery_or_late_change_stops_before_deletion(self):
+        with self.assertRaises(TimeoutError):
+            self.run_clean(remote=[None, TimeoutError()])
+        with self.assertRaises(ValueError):
+            self.run_clean(local=[None, ValueError()])
+        with self.assertRaises(ValueError):
+            self.run_clean(confirm=lambda: ev.require(False, "stable changed"))
+        self.idle.side_effect = ValueError("mounted")
+        with self.assertRaisesRegex(ValueError, "mounted"):
+            self.run_clean()
+        self.idle.side_effect = None
+        with self.assertRaises(ValueError):
+            self.run_clean(remote=lambda _: self.files[0].write_bytes(b"replaced"))
+        self.assertTrue(all(p.exists() for p in self.files))
+
+    @unittest.skipUnless(os.name == "posix", "仅限 Mac 发版机的本地文件操作")
+    def test_links_and_tracked_files_are_preserved(self):
+        p = self.files[0]
+        with patch.object(flow, "git", return_value="tracked"), self.assertRaises(ValueError):
+            retention._clean(self.root, self.items, None, dict(items=[]), lambda: None)
+        alias = self.root / "alias"
+        os.link(p, alias)
+        with self.assertRaises(ValueError):
+            self.run_clean()
+        alias.unlink()
+        folder = p.parent
+        folder.rename(alias)
+        folder.symlink_to(alias, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.run_clean()
+        self.assertEqual(p.read_bytes(), b"fixture")
+        self.assertTrue(self.files[1].exists())
 
 
 if __name__ == "__main__":

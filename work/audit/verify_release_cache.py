@@ -92,6 +92,66 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(list(path.parent.iterdir()), [path])
         cache.verify(self.item, path)
 
+    def remote(self, payload, *, item=None, origin=None):
+        item = item or replace(self.item, url=cache.package("0.9.12", "installer").url)
+        reply = Response(payload)
+        reply.geturl = lambda: origin or item.url
+        with patch.object(cache, "package", return_value=item), \
+                patch.object(cache.urllib.request, "build_opener") as build, \
+                patch.object(cache, "fetch", wraps=cache.fetch) as fetch:
+            transport = build.return_value.open
+            transport.return_value = reply
+            self.assertIsNone(cache.verify_remote(item))
+            self.assertIsInstance(build.call_args.args[0], cache._NoRedirect)
+            request, = transport.call_args.args
+            self.assertEqual((request.get_method(), request.full_url), ("GET", item.url))
+            self.assertEqual(request.get_header("Cache-control"), "no-cache")
+            root = fetch.call_args.args[1]
+            self.assertFalse(root.exists())
+            return root
+
+    def test_remote_fresh_download_only(self):
+        self.assertNotEqual(self.remote(self.payload), self.remote(self.payload))
+        item = cache.package("0.9.12", "installer")
+        with patch.object(cache.urllib.request, "build_opener") as build:
+            for bad in (replace(item, url=self.item.url), replace(item, sha256="0" * 64)):
+                with self.assertRaisesRegex(ValueError, "签名历史"):
+                    cache.verify_remote(bad)
+            build.assert_not_called()
+
+            def local_only(spec, root, **kwargs):
+                kwargs["log"](dict(source="cache", ok=True, bytes=spec.size))
+                return root / spec.key / spec.name
+
+            with patch.object(cache, "fetch", side_effect=local_only), self.assertRaisesRegex(ValueError, "完整恢复"):
+                cache.verify_remote(item)
+
+    def test_remote_rejects_changed_origin_or_content(self):
+        with self.assertRaisesRegex(ValueError, "来源改变"):
+            self.remote(self.payload, origin=self.item.url)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.remote(self.payload[::-1])
+        with self.assertRaisesRegex(ValueError, "超过清单长度"):
+            self.remote(self.payload + b"!")
+        with self.assertRaisesRegex(ValueError, "重定向"):
+            cache._NoRedirect().redirect_request()
+
+    def test_remote_program_checks_build_identity(self):
+        item = cache.package("0.9.12", "program", "mac")
+        for commit in (item.commit, "a" * 40):
+            info = dict(version=item.version, build_commit=commit, dirty=False, build_platform="macos-arm64",
+                        build_id=f"{item.version}+{commit[:12]}")
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as z:
+                z.writestr("WAMX.app/Contents/Resources/server/BUILD-INFO.json", json.dumps(info))
+            payload = buffer.getvalue()
+            spec = replace(item, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+            if commit == item.commit:
+                self.remote(payload, item=spec)
+            else:
+                with self.assertRaisesRegex(ValueError, "来源不符"):
+                    self.remote(payload, item=spec)
+
     def test_T05_another_runner(self):
         path = self.fetch(Response(self.payload))
         another = self.root / "other"

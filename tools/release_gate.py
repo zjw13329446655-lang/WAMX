@@ -232,6 +232,7 @@ def complete(base, head, folder, matches, *, key=update.UPDATE_PUBLIC_KEY):
         raise
     result["status"] = "verified"
     save()
+    return result
 
 
 def main():
@@ -255,8 +256,15 @@ def main():
         if args.action == "snapshot":
             print(snapshot(base, args.archive))
         elif args.action == "post-check":
-            complete(base, head, args.folder, flow.CosStore.matches)
+            verified = complete(base, head, args.folder, flow.CosStore.matches)
             print("已核对 B10 线上签名、四包和双端客户端记录")
+            # Only the real, local post-check has this side effect. A cleanup
+            # failure must never invalidate B10 or cause a second promotion.
+            try:
+                import release_retention
+                release_retention.after_verified(base, head, verified)
+            except Exception as error:
+                print(f"本地整理已停止，请核对保留记录。{type(error).__name__}。无需重新发布。")
         elif args.action == "review":
             plan = ev.read(base / "release-plan.json")
             result = evaluate(base, head, plan["notes"], args.mandatory)

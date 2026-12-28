@@ -23,7 +23,7 @@ ASSETS = {
     "WAMX.spec", "WAMX-mac.spec", "run_wamx.py", "tools/release_history.json",
     "tools/release_tests.json", "tools/release_entry.py", "tools/release_ci.py",
     "tools/release_local.py", "tools/release_cache.py", "tools/release_pipeline.py",
-    "tools/release_gate.py", "tools/release_evidence.py", "tools/release_plan.py",
+    "tools/release_gate.py", "tools/release_retention.py", "tools/release_evidence.py", "tools/release_plan.py",
     "tools/release_promotion.py", "tools/release_model.py", "tools/build_windows_tauri.ps1",
     "tools/build_mac_tauri.sh", "tools/release_parts.py", "tools/wamx_update_release.py",
     "tools/wamx_update_upload.py", "tools/wamx_update_key.py", "work/audit/fixtures/observe_legacy.js",

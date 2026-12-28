@@ -6,6 +6,7 @@ fetch 成功后将该文件存回缓存。改 WAMX_HISTORY_GENERATION 可替换�
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -242,6 +243,30 @@ def fetch(item, root, archive=None, *, open_url=None, timeout=1200, sleep=time.s
     finally:
         report["seconds"] = round(time.monotonic() - start, 4)
         log(report)
+
+
+def verify_remote(item):
+    """清理前从已签名历史的固定 COS 地址完整取回一包，禁用本地归档和共享缓存。"""
+    if type(item) is not Package or item != package(item.version, item.kind, item.platform):
+        raise ValueError("待恢复包与已签名历史不符")
+    opener = urllib.request.build_opener(_NoRedirect())
+
+    @contextmanager
+    def remote(request, timeout):
+        request.add_header("Cache-Control", "no-cache")
+        with opener.open(request, timeout=timeout) as response:
+            if response.geturl() != item.url:
+                raise ValueError("历史包回读来源改变")
+            yield response
+
+    reports = []
+    with tempfile.TemporaryDirectory(prefix="wamx-restore-") as tmp:
+        path = fetch(item, Path(tmp), open_url=remote, log=reports.append)
+        report, = reports
+        if (report["source"] != "download" or not report["ok"] or report["bytes"] < item.size
+                or path.resolve() != Path(tmp).resolve() / item.key / item.name):
+            raise ValueError("未能证明从 COS 完整恢复历史包")
+        verify(item, path)
 
 
 def main():
