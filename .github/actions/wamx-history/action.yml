@@ -29,9 +29,18 @@ runs:
         KIND: ${{ inputs.kind }}
         RESTORED: ${{ steps.restore.outputs.cache-hit }}
         RESTORE_RESULT: ${{ steps.restore.outcome }}
-      run: python tools/release_ci.py history $env:SOURCE_VERSION $env:KIND
+      run: |
+        if ($env:GITHUB_REPOSITORY -eq 'zjw13329446655-lang/WAMX') {
+          python tools/release_entry.py history $env:SOURCE_VERSION $env:KIND
+        } else {
+          python tools/release_ci.py history $env:SOURCE_VERSION $env:KIND
+        }
     - id: save
-      if: steps.fetch.outputs.save == 'true' && github.event.repository.private && github.repository != 'zjw13329446655-lang/WAMX'
+      if: >-
+        steps.fetch.outputs.save == 'true' &&
+        ((github.event.repository.private && github.repository != 'zjw13329446655-lang/WAMX') ||
+         (github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:

@@ -2,159 +2,189 @@ name: windows-build
 run-name: WAMX Windows • ${{ github.ref_name }} • ${{ github.sha }}
 on:
   workflow_dispatch:
+    inputs:
+      history_generation:
+        type: string
+        description: Positive generation to replace a corrupt immutable history cache
+        default: '1'
   push:
-    branches: [main]
-    tags: ['v*']
+    # 正式标签由本机 release_gate.py tag 复核同一提交的完整批准记录，不再重复编译。
+    branches: [main, 'codex/isolated-check/*']
     paths:
       - '.gitattributes'
-      - '.github/workflows/windows-build.yml'
+      - '.github/**'
       - 'backend/**'
       - 'desktop/tauri/**'
       - 'tools/**'
       - 'vendor/**'
       - 'web/**'
-      - 'work/audit/verify_*.py'
-      - 'work/audit/fixtures/legacy_media.sql'
-      - 'work/audit/fixtures/webview_selection.js'
-      - 'WAMX.spec'
+      - 'samples/**'
+      - 'work/audit/**'
+      - 'WAMX*.spec'
       - 'run_wamx.py'
       - 'pyproject.toml'
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: windows-build-${{ github.ref }}
   cancel-in-progress: false
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  WAMX_SKIP_SINGLE_INSTANCE: '1'
+  WAMX_HISTORY_GENERATION: ${{ inputs.history_generation || '1' }}
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
-  windows:
+  plan:
+    if: >-
+      (github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main') ||
+      (github.repository == 'zjw13329446655-lang/WAMX-release-rehearsal-20261227' &&
+       github.event.repository.private && github.event.repository.id == 1513474957 &&
+       github.event_name == 'push' && github.event.created &&
+       github.ref == format('refs/heads/codex/isolated-check/{0}', github.sha))
     runs-on: windows-2025
-    timeout-minutes: 120
-    env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
-      WAMX_SKIP_SINGLE_INSTANCE: '1'
-      CARGO_TERM_COLOR: never
-      CARGO_PROFILE_TEST_DEBUG: '0'
-    defaults:
-      run:
-        shell: pwsh
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.freeze.outputs.digest }}
+      scope: ${{ steps.freeze.outputs.scope }}
+      suites: ${{ steps.freeze.outputs.suites }}
+      installs: ${{ steps.freeze.outputs.installs }}
+      id: ${{ steps.save.outputs.artifact-id }}
+      digest: ${{ steps.save.outputs.artifact-digest }}
+      attempt: ${{ steps.freeze.outputs.attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0  # verify_clip_recovery reads the published 0.9.11 commit
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          fetch-depth: 0
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
-          cache: pip
+          cache: ${{ github.job != 'plan' && 'pip' || '' }}
           cache-dependency-path: pyproject.toml
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - id: freeze
+        run: python tools/release_entry.py freeze
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          node-version: '24'
-      - name: 准备环境和媒体工具
-        run: |
-          python -m venv .venv
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m pip install -e . pyinstaller requests httpx numpy 'Pillow>=10.1' playwright
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./.venv/Scripts/python.exe -m playwright install chromium
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup default stable
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./tools/fetch_ffmpeg_win.ps1
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $ff = './tools/ffmpeg/win-amd64/ffmpeg.exe'
-          foreach ($test in @(
-            @{ option = '-protocols'; pattern = '(?m)^\s*fd\s*$' }
-            @{ option = '-encoders'; pattern = '\blibx264\b' }
-            @{ option = '-encoders'; pattern = '\baac\b' }
-            @{ option = '-filters'; pattern = '\bsubtitles\b' }
-          )) {
-            $list = & $ff -hide_banner $test.option
-            if ($LASTEXITCODE -or ($list -join "`n") -notmatch $test.pattern) { throw "FFmpeg 缺少 $($test.pattern)" }
-            Write-Host "FFmpeg OK $($test.pattern)"
-          }
-      - name: 后端回归和发布演练
-        run: |
-          $env:QCMIX_FFMPEG_DIR = Join-Path $PWD 'tools/ffmpeg/win-amd64'
-          $env:PATH = "$env:QCMIX_FFMPEG_DIR;$env:PATH"
-          $suites = @(
-            'verify_update_core', 'verify_build_info', 'verify_p0_import', 'verify_p0_av'
-            'verify_library_paths', 'verify_selection_plan', 'verify_otio_timeline', 'verify_otioz'
-            'verify_jianying_queue', 'verify_release_pipeline', 'verify_windows_update'
-            'verify_clips', 'verify_clip_render', 'verify_clip_seek', 'verify_clip_export'
-            'verify_clip_journey', 'verify_clip_recovery'
-            'verify_picker_clips_ui', 'verify_clips_ui', 'verify_clip_export_ui'
-            'verify_framework_rename_ui', 'verify_interactions_ui'
-            'verify_selection_dock_ui', 'verify_dock_geometry', 'verify_switch_geometry', 'verify_v483'
-            'verify_material_drop', 'verify_material_drop_ui', 'verify_library_controls_ui', 'verify_order_ui'
-            'verify_trim_controls_ui', 'verify_music_drop', 'verify_music_task_ui'
-            'verify_jianying_ui', 'verify_delivery_ui', 'verify_release_journey'
-          )
-          $failed = @()
-          foreach ($suite in $suites) {
-            Write-Host "::group::$suite"
-            & './.venv/Scripts/python.exe' "work/audit/$suite.py"
-            if ($LASTEXITCODE) { $failed += $suite }
-            Write-Host "::endgroup::"
-          }
-          if ($failed.Count) { throw "失败套件 $($failed -join ', ')" }
-      - name: 缓存模型和 Rust 依赖
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            models/whisper-medium
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: windows-2025-${{ hashFiles('desktop/tauri/src-tauri/Cargo.lock', 'backend/qcmix/model_files.py', 'tools/release_model.py') }}
-      - name: 校验离线模型
-        run: ./.venv/Scripts/python.exe tools/release_model.py --fetch
-      - name: 编译 Windows 程序并制作安装包
+          name: plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frozen-plan/
+          retention-days: 1
+          if-no-files-found: error
+
+  regression:
+    name: test-${{ matrix.group }}
+    needs: plan
+    if: github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.suites) }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
+    steps:
+      - *checkout
+      - *python
+      - &restore
         env:
+          GH_TOKEN: ${{ github.token }}
+          FROZEN: ${{ toJSON(needs.plan.outputs) }}
+        run: python tools/release_entry.py restore
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: ${{ matrix.group }}
+      - name: Execute tests
+        env:
+          GROUP: ${{ matrix.group }}
+        run: python tools/release_entry.py test $env:GROUP
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: result-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results.json
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    name: test-packages
+    needs: [plan, regression]
+    if: github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
+    steps:
+      - *checkout
+      - *python
+      - *restore
+      - name: Verify all regression receipts and previous attempts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/release_entry.py collect
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: build
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.7', kind: program}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.10', kind: program}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.11', kind: program}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.12', kind: program}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.12', kind: installer}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.13', kind: program}
+      - uses: ./.github/actions/wamx-history
+        with: {version: '0.9.13', kind: installer}
+      - run: python tools/release_model.py --fetch
+      - env:
           WAMX_BUILD_COMMIT: ${{ github.sha }}
-        run: |
-          ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0, 'tools'); import release_pipeline as flow; print('Source', flow.check_source())"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./tools/build_windows_tauri.ps1 -Prepared
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: 测试桌面程序
-        run: cargo test --locked --manifest-path desktop/tauri/src-tauri/Cargo.toml
-      - name: 验收安装包和程序包
-        run: |
-          git status --short
-          git diff --stat
-          ./.venv/Scripts/python.exe tools/release_pipeline.py windows
-      - name: 0.9.12 覆盖、启动回退、程序升级、v8 数据、新装及 WebView2 投递与多选
-        timeout-minutes: 50
-        run: |
-          $out = "dist-release/$env:GITHUB_SHA/windows"
-          $dest = Join-Path $env:RUNNER_TEMP 'wamx-install-check'
-          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --install-v8 $dest $out
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: 覆盖 0.9.7 安装，验证 0.9.7、0.9.10、0.9.11 程序替换、重启及数据保留
-        timeout-minutes: 20
-        run: |
-          $out = "dist-release/$env:GITHUB_SHA/windows"
-          $setup = Get-ChildItem $out -Filter '*-setup.exe' | Select-Object -First 1
-          $dest = Join-Path $env:RUNNER_TEMP 'wamx-install-check'
-          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --seed $dest
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $proc = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
-          if ($proc.ExitCode -ne 0) { throw "安装器返回 $($proc.ExitCode)" }
-          foreach ($name in 'WAMX.exe','server/wamx-server.exe','web/index.html','tools/ffmpeg/win-amd64/ffmpeg.exe','tools/ffmpeg/win-amd64/ffprobe.exe') {
-            if (!(Test-Path (Join-Path $dest $name) -PathType Leaf)) { throw "安装后缺少 $name" }
-          }
-          if ((Get-FileHash "$dest/server/BUILD-INFO.json").Hash -ne (Get-FileHash "$out/BUILD-INFO.json").Hash) { throw "安装版本不一致" }
-          $env:PYTHONPATH = Join-Path $PWD 'tools'
-          ./.venv/Scripts/python.exe -c "from pathlib import Path; import sys; from release_model import ensure_model, MODEL; ensure_model(Path(sys.argv[1]) / 'models' / MODEL)" $dest
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $program = Get-ChildItem $out -Filter 'wamx-program-*.zip' | Select-Object -First 1
-          ./.venv/Scripts/python.exe work/audit/verify_windows_update.py --packaged $dest $program.FullName
-      - name: 保存安装包及程序包一天
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        run: ./tools/build_windows_tauri.ps1 -Prepared
+      - run: python tools/release_pipeline.py windows
+      - name: Execute tests
+        run: python tools/release_entry.py install
+      - name: Save verified results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-results.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Deliver checked installer and program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: WAMX-windows-${{ github.sha }}
           path: dist-release/${{ github.sha }}/windows/
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+
+  isolated:
+    needs: plan
+    if: >-
+      github.repository == 'zjw13329446655-lang/WAMX-release-rehearsal-20261227' &&
+      github.event.repository.private && github.event.repository.id == 1513474957 &&
+      github.event_name == 'push' && github.event.created &&
+      github.ref == format('refs/heads/codex/isolated-check/{0}', github.sha)
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
+    steps:
+      - *checkout
+      - *python
+      - *restore
+      - uses: ./.github/actions/wamx-tools
+        with:
+          group: platform
+      - name: Check integration only, no packages or release credentials
+        run: python tools/release_entry.py check

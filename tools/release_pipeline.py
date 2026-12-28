@@ -162,7 +162,8 @@ def build_mac(dest, head):
     record(dest, MAC, app / "Contents/Resources/server/BUILD-INFO.json", head)
 
 
-def fetch_windows(dest, head, run_id):
+def fetch_windows(dest, head, run_id, plan):
+    from release_entry import fetch_report
     gh = shutil.which("gh") or str(ROOT / "work/.cache/bin/gh")
     command = [gh, "run"]
     if run_id == "latest":
@@ -188,11 +189,14 @@ def fetch_windows(dest, head, run_id):
             and run["head_repository"]["full_name"] == REPO
             and run["path"] == ".github/workflows/windows-build.yml"
             and run["event"] in ("push", "workflow_dispatch") and run["head_sha"] == head
-            and run["head_branch"] in ("main", "v" + VERSION), "仅接收同仓同提交的正式成功构建")
+            and run["head_branch"] == "main", "仅接收同仓同提交的主线成功构建")
     data = json.loads(subprocess.check_output([*api[:-1], api[-1] + "/artifacts?per_page=100"]))
     artifact, = [a for a in data["artifacts"] if a["name"] == f"WAMX-windows-{head}"]
     require(data["total_count"] == len(data["artifacts"]) and artifact["expired"] is False
             and artifact["workflow_run"]["id"] == run["id"] and artifact["workflow_run"]["head_sha"] == head
+            and artifact["workflow_run"]["head_branch"] == "main"
+            and artifact["workflow_run"]["repository_id"] == artifact["workflow_run"]["head_repository_id"]
+            == run["repository"]["id"]
             and artifact["created_at"] >= run["run_started_at"]
             and artifact["digest"].startswith("sha256:") and int(artifact["id"]) > 0,
             "制品已过期、来源尝试或摘要不明")
@@ -207,7 +211,8 @@ def fetch_windows(dest, head, run_id):
     evidence.check_archive(path, expected, [*FILES[WIN], "BUILD-INFO.json", "SHA256SUMS.txt"], dest)
     check_artifacts(dest, WIN, head)
     return dict(run=run_id, attempt=run["run_attempt"], artifact=artifact["id"],
-                workflow=run["path"], archive=path, archive_sha=expected)
+                workflow=run["path"], archive=path, archive_sha=expected,
+                results=fetch_report(gh, run, data["artifacts"], plan, dest))
 
 
 def signed_manifest(body, signature, key):
@@ -349,6 +354,12 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     for p in PLATFORMS:
         actions.add_parser(p)
+    actions.add_parser("doctor", help="离线检查完整历史、发布依赖与全量清单，不读取生产环境")
+    plan = actions.add_parser("plan", help="从已保存的基线冻结全量计划，建议仅供对照")
+    plan.add_argument("--notes", required=True)
+    stage = actions.add_parser("stage", help="冻结计划、打包 Mac、接收 Windows 并登记回执，不签发")
+    stage.add_argument("--notes", required=True)
+    stage.add_argument("--run", default="latest")
     receive = actions.add_parser("receive", help="仅接收并保存已验证的 Windows 归档")
     receive.add_argument("--run", required=True)
     for action in ("prepare", "auto"):
@@ -363,14 +374,31 @@ def main():
     publish.add_argument("--confirm", required=True, help="候选清单 SHA-256 全文")
     args = parser.parse_args()
     head = check_source()
+    if args.action == "doctor":
+        import release_entry as entry
+        plan = entry.archived_plan(ROOT, head)
+        print("离线完整性检查", head, plan["baseline_version"], "→", plan["version"],
+              "必测", len(plan["required"]), "建议", len(plan["suggested"]), entry.full_scope(plan))
+        if update.parse_version(plan["version"]) <= update.parse_version(plan["baseline_version"]):
+            print("当前版本不高于签名基线，仅允许开发检查")
+        return
     base = ROOT / "dist-release" / head
     with gate.exclusive(base):
         execute(args, base, head)
 
 
 def execute(args, base, head):
-    if args.action in PLATFORMS or (args.action == "auto" and not (base / MAC).exists()):
-        platform = MAC if args.action == "auto" else args.action
+    import release_entry as entry
+    if args.action not in PLATFORMS:
+        require(not os.environ.get("CI"), "本机验收、签名与发布不能在 CI 执行")
+    if args.action in ("plan", "stage", "receive") or (
+            args.action in ("auto", "prepare") and not all((base / f).exists() for f in
+                                                         (MAC, WIN, "release-plan.json"))):
+        plan = entry.local_plan(base, head, getattr(args, "notes", None))
+        if args.action == "plan":
+            return
+    if args.action in PLATFORMS or (args.action in ("auto", "stage") and not (base / MAC).exists()):
+        platform = MAC if args.action in ("auto", "stage") else args.action
         parent = base / platform
         require(not parent.exists(), f"已有同一提交的产物，请先核对 {parent}")
         base.mkdir(exist_ok=True, parents=True)
@@ -383,23 +411,30 @@ def execute(args, base, head):
                 evidence.register(base, MAC, head, run=uuid.uuid4().hex, attempt=1,
                                   artifact=uuid.uuid4().hex, workflow="local:build_mac")
             print(parent)
-        if args.action != "auto":
+        if args.action in PLATFORMS:
             return
-    require(not os.environ.get("CI"), "正式签名与发布只能在本地执行")
-    if args.action in ("auto", "prepare", "receive"):
+    if args.action in ("auto", "prepare", "receive", "stage"):
+        fetched = False
         if args.run and not (base / WIN).exists():
             require(args.run == "latest" or args.run.isdecimal(), "请提供数字运行编号或 latest")
             require(not (base / WIN).exists(), "已有 Windows 产物，禁止覆盖")
             base.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=base) as tmp:
                 folder = Path(tmp) / WIN
-                info = fetch_windows(folder, head, args.run)
+                info = fetch_windows(folder, head, args.run, plan)
+                require(head == check_source(), "接收过程中源码有变化")
                 folder.rename(base / WIN)
                 evidence.register(base, WIN, head, **info)
-        if args.action == "receive":
+                fetched = True
+        if fetched or args.action in ("receive", "stage"):
             result = evidence.verify_build(base, WIN, head)
             require(args.run in ("latest", result["run_id"]), "已保存其他运行，禁止覆盖")
+            entry.import_report(base, plan, result)
             print(result["artifact_id"], result["id"])
+        if args.action in ("receive", "stage"):
+            if args.action == "stage":
+                evidence.verify_build(base, MAC, head)
+                print("双端构建已验，待逐项验收和本机批准。未签发。")
             return
         require(head == check_source(), "构建过程中源码有变化")
         require(args.notes.strip(), "需要填写用户可读的更新说明")

@@ -109,16 +109,17 @@ def freeze(ctx):
     manifest = temp() / "manifest.json"
     write(manifest, archived["manifest"])
     manifest.with_suffix(".json.minisig").write_bytes(archived["signature"].encode())
-    plan = release_plan.build_plan(ROOT, ctx["commit"], manifest, full=True)
+    plan = release_plan.build_plan(ROOT, ctx["commit"], manifest)
     release_plan.verify_plan(plan)
-    require(not plan["blockers"] and plan["baseline"] == cache.package(version).commit, "验收计划存在阻断")
+    require(not plan["blockers"] and plan["baseline"] == cache.package(version).commit
+            and plan["required"] == [t["id"] for t in plan["tests"]], "验收计划存在阻断")
     suites, installs = groups(plan)
     release_plan.freeze(plan, temp() / "frozen-plan")
     outputs(digest=plan["digest"], suites=json.dumps(list(suites)), installs=json.dumps(list(installs)),
             attempt=attempt())
 
 
-def history(version, kind):
+def history(version, kind, *, receipt_dir=None):
     spec = cache.package(version, kind)
     expected, = [i for i in read(temp() / "release-plan.json")["history"]
                  if i["platform"] == "windows" and i["required"] and
@@ -138,7 +139,7 @@ def history(version, kind):
         if reports:
             row = dict(reports[-1], exact_hit=ENV.get("RESTORED") == "true",
                        cache_restore=ENV.get("RESTORE_RESULT"))
-            write(temp() / f"history-{kind}.json", row)
+            write((receipt_dir or temp()) / f"history-{kind}.json", row)
             print(json.dumps(row, ensure_ascii=False))
             for error in row["warnings"]:
                 print("::warning::" + error)
@@ -277,14 +278,15 @@ class GitHub:
                              label, "results.json")
 
 
-def test_group(ctx, plan, group):
+def test_group(ctx, plan, group, *, candidate=None, history_rows=None):
     suites, installs = groups(plan)
     items = (suites | installs)[group]
     installed = group in installs
     result = dict(**ctx, plan_sha256=plan["digest"], job=group, attempt=attempt(), results=[])
     if installed:
-        result["candidate"] = read(temp() / "candidate.json")
-        result["history"] = [read(p) for p in sorted(temp().glob("history-*.json"))]
+        result["candidate"] = candidate if candidate is not None else read(temp() / "candidate.json")
+        result["history"] = history_rows if history_rows is not None else [
+            read(p) for p in sorted(temp().glob("history-*.json"))]
     for t in items:
         if t["id"] == "windows:static":
             args = ["git", "diff", "--check", plan["baseline"], ctx["commit"]]
@@ -305,6 +307,7 @@ def test_group(ctx, plan, group):
                                       exit_code=code, seconds=round(time.monotonic() - started, 3)))
         write(temp() / "results.json", result)
     require(all(t["status"] == "passed" for t in result["results"]), group + " 有未通过项")
+    return result
 
 
 def reconcile(ctx, plan, group, items, candidate, number, row):

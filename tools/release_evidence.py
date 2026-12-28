@@ -79,7 +79,7 @@ def fingerprint(repo):
 
 
 def register(base, platform, head, *, run, attempt, artifact, workflow, archive=None,
-             archive_sha=None, expires=None, reason=""):
+             archive_sha=None, expires=None, reason="", results=None):
     import release_pipeline as flow
 
     require(platform in flow.PLATFORMS and re.fullmatch("[0-9a-f]{40}", head), "候选身份错误")
@@ -114,6 +114,13 @@ def register(base, platform, head, *, run, attempt, artifact, workflow, archive=
                 artifact_id=str(artifact), workflow=workflow, archive_sha256=archive_sha,
                 files=inventory, build_info=meta, dependencies=fingerprint(flow.ROOT),
                 stored_at=time.time(), expires_at=expires, reason=reason)
+    if results is not None:
+        require(platform == flow.WIN and results.is_file() and not results.is_symlink(), "验收回执来源错误")
+        info["results_sha256"] = sha(results)
+        target = archive_dir / (info["results_sha256"] + ".json")
+        if not target.exists():
+            results.replace(target)
+        require(not target.is_symlink() and sha(target) == info["results_sha256"], "回执保存失败")
     info["id"] = digest(info)
     if index.exists():
         previous = read(index)

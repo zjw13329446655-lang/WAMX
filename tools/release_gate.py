@@ -111,6 +111,10 @@ def evaluate(base, head, notes, mandatory, *, requested_run=None, key=update.UPD
     require(not errors, f"无效构建 {errors}")
     require(not result["missing"], f"未完成必测项 {result['missing']}")
     win = builds[flow.WIN]
+    if plan["engineering"]:
+        # 优化入口的 Windows 自动项必须来自同一正式运行。老版本快照仍可离线回放。
+        import release_entry
+        release_entry.import_report(base, plan, win, verify_only=True)
     require(requested_run in (None, "latest", win["run_id"]), "指定运行与已验收制品不同")
     pair = check_backup(base, plan, key)
     if check_live:
