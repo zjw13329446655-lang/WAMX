@@ -416,13 +416,17 @@ def test_update_module(tmp: Path, pub_text: str, key: Path) -> None:
         r = update.check_for_update(force=True)
         check("manifest 404：status=error（不弹窗）", r["status"] == "error", r["status"])
 
-        # C10 断网（端口关闭）
+        # C10 连接建立但收不到响应。关闭端口可能被系统代理转换成 HTTP 503，
+        # 那属于服务错误，不能代替确实超时的网络样本。
         srv.shutdown(); srv.server_close()
         update.reset_cache(); cache_file.unlink(missing_ok=True)
-        closed = socket.socket(); closed.bind(("127.0.0.1", 0)); dead_port = closed.getsockname()[1]; closed.close()
-        os.environ["WAMX_UPDATE_URL"] = f"http://127.0.0.1:{dead_port}/manifest.json"
-        os.environ["WAMX_UPDATE_SIG_URL"] = f"http://127.0.0.1:{dead_port}/manifest.json.minisig"
-        r = update.check_for_update(force=True)
+        with socket.socket() as silent:
+            silent.bind(("127.0.0.1", 0))
+            silent.listen(1)
+            stalled = f"http://127.0.0.1:{silent.getsockname()[1]}/manifest.json"
+            os.environ["WAMX_UPDATE_URL"] = stalled
+            os.environ["WAMX_UPDATE_SIG_URL"] = stalled + ".minisig"
+            r = update.check_for_update(force=True)
         check("断网：status=offline（不弹窗）", r["status"] == "offline", r["status"])
 
         # C11 环境变量关闭
@@ -594,6 +598,47 @@ def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
                 verifying.set()
                 finish.wait(20)
 
+        # 在真实下载线程上分别切断读取和成品交付。第三次让新任务先完成，再放行旧线程。
+        for phase in ("downloading", "verifying", "retry"):
+            begin.clear()
+            verifying.clear()
+            finish.clear()
+            with patch.object(update, "_download_worker", gated_worker), patch.object(update, "_set_state", observe):
+                try:
+                    update.start_download()
+                    old = update._dl_thread
+                    if phase != "downloading":
+                        begin.set()
+                        assert verifying.wait(20)
+                    cancelled = update.cancel_download()
+                    check(f"下载器：{phase} 取消回执无成品",
+                          cancelled["status"] == "cancelled" and not cancelled["path"]
+                          and not (updates / name).exists())
+                    if phase == "retry":
+                        with patch.object(update, "_download_worker", worker), patch.object(update, "_set_state", publish):
+                            update.start_download()
+                            new = update._dl_thread
+                            new.join(20)
+                            ready = update.download_state()
+                            assert new is not old and not new.is_alive() and ready["status"] == "ready"
+                            delivered = (updates / name).stat().st_ino
+                finally:
+                    begin.set()
+                    finish.set()
+                    old.join(20)
+            state = update.download_state()
+            clean = not old.is_alive() and not list(updates.glob("*.part"))
+            if phase == "retry":
+                check("下载器：迟到的旧线程不能覆盖重试结果",
+                      clean and state == ready and (updates / name).stat().st_ino == delivered
+                      and (updates / name).read_bytes() == payload)
+                (updates / name).unlink()
+            else:
+                check(f"下载器：{phase} 取消后无成品和临时文件",
+                      clean and state == cancelled and not (updates / name).exists())
+        begin.clear()
+        verifying.clear()
+        finish.clear()
         with patch.object(update, "_download_worker", gated_worker), patch.object(update, "_set_state", observe):
             try:
                 st = update.start_download()
@@ -627,6 +672,9 @@ def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
               last.get("percent") == 100 and str(last.get("path")) == str(final),
               f'{last.get("percent")} {last.get("path")}')
 
+        check("下载器：交付后取消保持 ready 和原文件",
+              update.cancel_download() == last and final.read_bytes() == payload)
+
         # 坏哈希：拒绝并清理 .part（旧成品先删掉，避免误判）
         final.unlink(missing_ok=True)
         update.cancel_download()
@@ -645,7 +693,7 @@ def test_download_manager(tmp: Path, pub_text: str, key: Path) -> None:
         check("下载器：sha256 不符时拒绝（error）", last.get("status") == "error"
               and "sha256" in str(last.get("error")).lower(), str(last.get("status")))
         check("下载器：坏包不会留下成品/临时文件",
-              not final.is_file() and not (updates / (name + ".part")).is_file())
+              not final.is_file() and not list(updates.glob("*.part")))
     finally:
         update.cancel_download()
         os.environ.clear()

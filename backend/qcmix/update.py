@@ -452,80 +452,76 @@ def download_state() -> dict:
         return dict(_dl_state)
 
 
-def _reset_download_state(version: str = "", name: str = "") -> None:
-    with _dl_lock:
-        _dl_state.update({
-            "status": "idle", "version": version, "name": name, "path": "",
-            "downloaded": 0, "total": 0, "percent": 0, "speed": 0, "error": "",
-            "started_at": 0.0,
-        })
-
-
 def cancel_download() -> dict:
-    """取消下载（清掉 .part；已 ready 的文件保留）。"""
-    _dl_cancel.set()
+    """取消与成品交付共用一把锁。取消已生效后，旧线程只能清理自己的临时文件。"""
     with _dl_lock:
         if _dl_state["status"] in ("downloading", "verifying"):
-            _dl_state["status"] = "cancelled"
-            _dl_state["error"] = "已取消"
-    return download_state()
+            _dl_cancel.set()
+            _dl_state.update(status="cancelled", error="已取消", speed=0)
+        return dict(_dl_state)
 
 
 def start_download() -> dict:
-    """开始下载更新包（幂等：已在下载/已就绪时直接返回当前状态）。"""
-    global _dl_thread
+    """在锁外验签，登记下载时再次核对是否已有其他请求取得任务。"""
+    global _dl_thread, _dl_cancel
     with _dl_lock:
         if _dl_state["status"] in ("downloading", "verifying"):
             return dict(_dl_state)
-    # 在用户点击安装时重新获取并验签，磁盘上的提示缓存不作为安装依据。
+        previous = _dl_cancel
     result = check_for_update(force=True)
-    if result.get("status") != "update_available":
-        _reset_download_state()
-        with _dl_lock:
-            _dl_state.update({"status": "error", "error": f"当前没有可用更新（{result.get('status')}）"})
-        return download_state()
-    if not result.get("can_self_update") or not result.get("program_url"):
-        _reset_download_state(result.get("latest") or "")
-        with _dl_lock:
-            _dl_state.update({
-                "status": "error",
-                "error": "当前平台/版本不支持应用内更新，请使用下载页",
-            })
-        return download_state()
-
-    version = str(result.get("latest") or "")
-    name = str(result.get("program_name") or f"wamx-program-{version}.zip")
-    _reset_download_state(version, name)
     with _dl_lock:
-        _dl_state.update({
-            "status": "downloading", "total": int(result.get("program_size") or 0),
-            "started_at": time.time(),
-        })
-    _dl_cancel.clear()
-    _dl_thread = threading.Thread(
-        target=_download_worker,
-        args=(version, str(result["program_url"]), str(result.get("program_sha256") or ""),
-              int(result.get("program_size") or 0), name),
-        daemon=True,
-        name="wamx-update-download",
-    )
-    _dl_thread.start()
-    log.info("更新下载已开始：v%s（%s）", version, name)
-    return download_state()
+        if previous is not _dl_cancel:
+            return dict(_dl_state)
+        version = str(result.get("latest") or "")
+        _dl_state.update(status="idle", version=version, name="", path="", downloaded=0,
+                         total=0, percent=0, speed=0, error="", started_at=0.0)
+        if result.get("status") != "update_available":
+            _dl_state.update(status="error", version="", error=f"当前没有可用更新（{result.get('status')}）")
+        elif not result.get("can_self_update") or not result.get("program_url"):
+            _dl_state.update(status="error", error="当前平台/版本不支持应用内更新，请使用下载页")
+        else:
+            name = str(result.get("program_name") or f"wamx-program-{version}.zip")
+            size = int(result.get("program_size") or 0)
+            _dl_cancel = threading.Event()
+            _dl_state.update(status="downloading", name=name, total=size, started_at=time.time())
+            _dl_thread = threading.Thread(
+                target=_download_worker,
+                args=(version, str(result["program_url"]), str(result.get("program_sha256") or ""),
+                      size, name, _dl_cancel),
+                daemon=True, name="wamx-update-download",
+            )
+            try:
+                _dl_thread.start()
+            except RuntimeError:
+                _dl_state.update(status="error", error="无法启动下载线程")
+                raise
+            log.info("更新下载已开始：v%s（%s）", version, name)
+        return dict(_dl_state)
 
 
-def _set_state(**kw) -> None:
+def _set_state(*, cancel: threading.Event, **kw) -> None:
     with _dl_lock:
-        _dl_state.update(kw)
+        if cancel is _dl_cancel and not cancel.is_set():
+            _dl_state.update(kw)
 
 
-def _download_worker(version: str, url: str, sha256: str, size: int, name: str) -> None:
+def _download_worker(version: str, url: str, sha256: str, size: int, name: str,
+                     cancel: threading.Event) -> None:
     import hashlib
+    import uuid
 
     target_dir = updates_dir()
-    part = target_dir / (name + ".part")
+    part = target_dir / f"{name}.{uuid.uuid4().hex}.part"
     final = target_dir / name
+    def discard_part():
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            log.warning("更新下载：临时文件未能清除")
+
     try:
+        if cancel.is_set():
+            raise _DownloadCancelled()
         target_dir.mkdir(parents=True, exist_ok=True)
         url = url.replace("\\", "/")
         if not (url.startswith("http://") or url.startswith("https://") or url.startswith("file://")):
@@ -545,9 +541,9 @@ def _download_worker(version: str, url: str, sha256: str, size: int, name: str) 
                     size = int(resp.headers.get("Content-Length") or 0)
                 except (TypeError, ValueError):
                     size = 0
-                _set_state(total=size)
+                _set_state(cancel=cancel, total=size)
             while True:
-                if _dl_cancel.is_set():
+                if cancel.is_set():
                     raise _DownloadCancelled()
                 chunk = resp.read(PROGRAM_CHUNK)
                 if not chunk:
@@ -562,11 +558,11 @@ def _download_worker(version: str, url: str, sha256: str, size: int, name: str) 
                     last_emit = now
                     elapsed = max(now - started, 0.001)
                     _set_state(
-                        downloaded=downloaded,
+                        cancel=cancel, downloaded=downloaded,
                         percent=int(downloaded * 100 / size) if size > 0 else 0,
                         speed=int(downloaded / elapsed),
                     )
-        _set_state(status="verifying", downloaded=downloaded,
+        _set_state(cancel=cancel, status="verifying", downloaded=downloaded,
                    percent=100 if size > 0 and downloaded >= size else (
                        int(downloaded * 100 / size) if size > 0 else 0))
         if size > 0 and downloaded != size:
@@ -574,32 +570,41 @@ def _download_worker(version: str, url: str, sha256: str, size: int, name: str) 
         actual = digest.hexdigest()
         if not sha256 or actual.lower() != sha256.lower():
             raise _DownloadVerifyError("sha256 校验失败（更新包可能被篡改或下载不完整）")
-        part.replace(final)
-        # 只保留当前版本，清掉其它旧的更新包
-        for old in target_dir.glob("wamx-program-*.zip"):
-            try:
-                if old.resolve() != final.resolve():
-                    old.unlink()
-            except OSError:
-                pass
-        _set_state(status="ready", path=str(final), percent=100, downloaded=downloaded,
-                   speed=0, error="")
+        # 文件替换与 ready 对外同时生效。不能让取消在二者之间取得成功回执。
+        with _dl_lock:
+            if cancel is not _dl_cancel or cancel.is_set():
+                raise _DownloadCancelled()
+            part.replace(final)
+            _dl_state.update(status="ready", path=str(final), percent=100, downloaded=downloaded,
+                             speed=0, error="")
+        # 在新任务登记前清理旧包，防止迟到的清理误删后续成品。
+        try:
+            for old in target_dir.glob("wamx-program-*.zip"):
+                try:
+                    with _dl_lock:
+                        if cancel is not _dl_cancel:
+                            break
+                        if old.resolve() != final.resolve():
+                            old.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            log.warning("更新下载：无法枚举旧包")
         log.info("更新下载完成并校验通过：%s（%s 字节）", final, downloaded)
     except _DownloadCancelled:
-        part.unlink(missing_ok=True)
-        _set_state(status="cancelled", error="已取消", speed=0)
+        discard_part()
         log.info("更新下载已取消")
     except _DownloadVerifyError as exc:
-        part.unlink(missing_ok=True)
-        _set_state(status="error", error=str(exc), speed=0)
+        discard_part()
+        _set_state(cancel=cancel, status="error", error=str(exc), speed=0)
         log.error("更新下载校验失败：%s", exc)
     except (UpdateNetError, UpdateHttpError, TimeoutError, OSError) as exc:
-        part.unlink(missing_ok=True)
-        _set_state(status="error", error=f"下载失败：{exc}", speed=0)
+        discard_part()
+        _set_state(cancel=cancel, status="error", error=f"下载失败：{exc}", speed=0)
         log.warning("更新下载失败：%s", exc)
     except Exception as exc:  # 兜底：下载失败不能让 sidecar 挂
-        part.unlink(missing_ok=True)
-        _set_state(status="error", error=f"下载异常：{exc}", speed=0)
+        discard_part()
+        _set_state(cancel=cancel, status="error", error=f"下载异常：{exc}", speed=0)
         log.exception("更新下载异常")
 
 
