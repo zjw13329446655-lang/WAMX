@@ -53,7 +53,7 @@ jobs:
           if (git -C product status --porcelain) { throw "Dirty source" }
           Get-FileHash audit/work/audit/acceptance/*.py | Format-List Path,Hash
       - name: Retrieve original main artifact without rebuilding
-        if: matrix.suite == 'upgrade' || matrix.suite == 'installed'
+        if: matrix.suite == 'upgrade' || matrix.suite == 'installed' || matrix.suite == 'otioz'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,6 +116,10 @@ jobs:
         if: matrix.suite == 'disk'
         working-directory: product
         run: python -u -B ../audit/work/audit/acceptance/check_disk.py --repo . --out "$env:RUNNER_TEMP/checks/disk"
+      - name: Generate portable WAMX OTIOZ and verify actual timeline and media
+        if: matrix.suite == 'otioz'
+        working-directory: product
+        run: python -u -B ../audit/work/audit/acceptance/make_otioz.py --repo . --packages "$env:RUNNER_TEMP/packages" --out "$env:RUNNER_TEMP/checks/otioz"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
