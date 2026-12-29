@@ -103,6 +103,19 @@ jobs:
           ACCEPT_BODY: ${{ inputs.acceptance_doc }}
           ACCEPT_SIG: ${{ inputs.acceptance_pair }}
         run: python -u -B ../audit/work/audit/acceptance/check_upgrade.py
+      - name: Install storage test dependencies
+        if: matrix.suite == 'disk'
+        working-directory: product
+        run: |
+          python -m pip install -e . httpx numpy 'Pillow>=10.1'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/fetch_ffmpeg_win.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "QCMIX_FFMPEG_DIR=$(Join-Path $PWD 'tools/ffmpeg/win-amd64')" >> $env:GITHUB_ENV
+      - name: Exercise isolated Windows storage
+        if: matrix.suite == 'disk'
+        working-directory: product
+        run: python -u -B ../audit/work/audit/acceptance/check_disk.py --repo . --out "$env:RUNNER_TEMP/checks/disk"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
