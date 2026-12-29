@@ -7,6 +7,10 @@ on:
         description: JSON array of test jobs
         required: true
         type: string
+      manifest_sha256:
+        description: SHA-256 of promoted stable manifest for post-win only
+        required: false
+        type: string
       acceptance_doc:
         description: Public non-stable manifest (pinned SHA-256)
         required: false
@@ -32,7 +36,7 @@ jobs:
         suite: ${{ fromJSON(inputs.suite) }}
     name: evidence-${{ matrix.suite }}
     runs-on: windows-2025
-    timeout-minutes: 22
+    timeout-minutes: ${{ matrix.suite == 'post-win' && 50 || 22 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -71,7 +75,7 @@ jobs:
           Remove-Item -LiteralPath $zip
       - name: Identify each signed old package
         id: keys
-        if: matrix.suite == 'upgrade'
+        if: matrix.suite == 'upgrade' || matrix.suite == 'post-win'
         working-directory: product
         run: |
           foreach ($kind in 'program','installer') {
@@ -80,13 +84,13 @@ jobs:
             "${kind}_key=$($info.key)" >> $env:GITHUB_OUTPUT
             "${kind}_path=$($info.path)" >> $env:GITHUB_OUTPUT
           }
-      - if: matrix.suite == 'upgrade'
+      - if: matrix.suite == 'upgrade' || matrix.suite == 'post-win'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         continue-on-error: true
         with:
           key: ${{ steps.keys.outputs.program_key }}
           path: ${{ steps.keys.outputs.program_path }}
-      - if: matrix.suite == 'upgrade'
+      - if: matrix.suite == 'upgrade' || matrix.suite == 'post-win'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         continue-on-error: true
         with:
@@ -103,6 +107,15 @@ jobs:
           ACCEPT_BODY: ${{ inputs.acceptance_doc }}
           ACCEPT_SIG: ${{ inputs.acceptance_pair }}
         run: python -u -B ../audit/work/audit/acceptance/check_upgrade.py
+      - name: Public stable client B10 on disposable Windows installation
+        if: matrix.suite == 'post-win'
+        working-directory: product
+        env:
+          POST_MANIFEST_SHA: ${{ inputs.manifest_sha256 }}
+        run: |
+          if ($env:POST_MANIFEST_SHA -cnotmatch '^[0-9a-f]{64}$') { throw 'Expected lowercase manifest SHA-256' }
+          python -u -B ../audit/work/audit/acceptance/check_post.py --manifest-sha256 "$env:POST_MANIFEST_SHA"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install storage test dependencies
         if: matrix.suite == 'disk'
         working-directory: product
