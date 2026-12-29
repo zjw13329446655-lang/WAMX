@@ -38,6 +38,7 @@ mod licensing;
 // v0.9.5 启动失败诊断（错误页 / 日志尾部 / error-report.json）
 mod diagnostics;
 mod jianying;
+mod vora;
 #[cfg(any(windows, test))]
 mod windows_update;
 
@@ -893,6 +894,7 @@ fn main() {
             license_activate,
             license_meta,
             open_license_url,
+            vora::open_vora_url,
             dispatch_jianying,
             restart_app,
             restart_app_with_port,

@@ -16,8 +16,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool, StrictInt, StrictFloat
 
 from . import assets as assets_mod
-from . import material_drop
+from . import material_drop, vora
 from . import music as music_mod
+from . import pack_presets
 from . import update as update_mod
 from . import clip_export, clips, db, edit_record, jianying, library, media_paths, naming, relink, results_ops, selection
 from .utils import DATA_ROOT, PROJECT_ROOT
@@ -38,6 +39,7 @@ class UIStaticFiles(StaticFiles):
 app = FastAPI(title="qcmix 素材库", docs_url=None, redoc_url=None)
 app.include_router(jianying.router)
 app.include_router(clip_export.router)
+app.include_router(vora.router)
 app.mount("/static", UIStaticFiles(directory=WEB_DIR / "static"), name="static")
 
 
@@ -152,7 +154,17 @@ def stats():
         )
 
 
-# ---------- 设置（v4.36：默认输出目录） ----------
+# ---------- 设置（默认输出目录、输出与包装预设） ----------
+
+@app.get("/api/settings/pack-presets")
+def get_pack_presets():
+    return ok(pack_presets.load())
+
+
+@app.put("/api/settings/pack-presets")
+def set_pack_presets(body: dict):
+    return ok(pack_presets.save(body))
+
 
 class OutputSettingIn(BaseModel):
     path: str = ""
@@ -1243,16 +1255,19 @@ class TaskItem(BaseModel):
     fixed_group: str = "a"
     ratios: list[str] = []
     vary: dict = {}
-    # C1 基础剪辑第二批：输出规格（界面整任务一套，提交时复制给每个 item）
+    # C1 基础剪辑第二批：每个条目各自的输出规格
     name_tpl: str = ""
     name_rules: list[NameRule] = []
     audio_norm: bool = False
     fill: str = "blur"
     cover_mode: str = "first"
     cover_sec: float = 0.0
-    # C2 包装：水印与片尾 CTA（整任务一套；空 dict = 关闭）
+    # C2 包装：水印与片尾 CTA（空 dict = 关闭）
     watermark: dict = {}
     cta: dict = {}
+    # 整项替换任务级配置。省略 / None 继承，{} 明确关闭，不能按真值回退。
+    music: dict | None = None
+    subtitle: Any = None  # 同 TaskIn，非对象由 _norm_subtitle 报中文 400
     # v4.77 比例过滤放宽：同比例候选优先，缺了回退其他比例并自动填充（默认开）
     allow_mixed_ratio: Any = True
 
@@ -1313,7 +1328,7 @@ def _norm_cta(conn: sqlite3.Connection, spec) -> dict:
 
 # ---- S5 音乐应用（BGM）：任务级配置校验 / 归一 ----
 # 四层级联（越具体越优先）：全局 → 按框架批次 → 单条成片（item_index+seq）→ 片段（media_id）。
-# 存储形态 = tasks.music（JSON；未启用存 "{}"）。层级项只保留显式给出的覆盖字段，
+# 存储形态 = tasks.music 或 config 条目内的 music（未启用存 "{}"）。层级项只保留显式给出的覆盖字段，
 # 渲染时由 tasks.music_merge 逐层合并，避免把默认值误当成「显式覆盖」。
 MUSIC_MODES = ("fixed", "random")
 MUSIC_VOLUMES = (0.08, 0.12, 0.18)
@@ -1392,7 +1407,7 @@ def _check_music_trim(conn: sqlite3.Connection, pool: list[int], cfg: dict) -> N
 
 
 def _norm_music(conn: sqlite3.Connection, spec, items: list[TaskItem]) -> dict:
-    """校验并归一任务级 BGM 配置；未启用/空 → {}（存库为 "{}"）。"""
+    """校验并归一 BGM 配置；未启用/空 → {}（存库为 "{}"）。"""
     if not isinstance(spec, dict) or not spec:
         return {}
     if not spec.get("enabled"):
@@ -1502,8 +1517,17 @@ def _norm_music(conn: sqlite3.Connection, spec, items: list[TaskItem]) -> dict:
     return cfg
 
 
-# ---- S6/S7 字幕：任务级配置校验 / 归一 ----
-# 存储形态 = tasks.subtitle（JSON，整任务一份）。两个独立子功能：
+def _check_music_clips(music: dict, frameworks):
+    if not music.get("clips"):
+        return
+    selectable = {c["media_id"] for f in frameworks for slot in f["slots"]
+                  for c in slot["candidates"] if c["letter"] and c.get("file_state") is not None}
+    if any(entry["media_id"] not in selectable for entry in music["clips"]):
+        raise err("片段配乐目标已失效，请在配乐设置中重新选择素材")
+
+
+# ---- S6/S7 字幕：配置校验 / 归一 ----
+# 存储形态 = tasks.subtitle 或 config 条目内的 subtitle。两个独立子功能：
 #   block = 原片字幕遮挡（选区按【源画面百分比】，每段输入按各自源尺寸套用）
 #   gen   = ASR 生成字幕（任务准备阶段识别唯一素材，每条成片按自己的时间轴烧录）
 # 归一后总是写全量字段（默认值也落库），前端可直接回显；未知字段丢弃。
@@ -1571,7 +1595,7 @@ def _norm_subtitle_box(raw) -> dict:
 
 
 def _norm_subtitle(spec) -> dict:
-    """校验并归一任务级字幕配置；整体省略 = 默认（遮挡关、生成关，保持旧渲染行为）。
+    """校验并归一字幕配置；整体省略 = 默认（遮挡关、生成关，保持旧渲染行为）。
 
     - ``block.en=false``：遮挡关闭，样式/选区回落默认值（前端可回显恢复）；
     - ``gen.en=false``：生成关闭，样式字段仍归一后落库；
@@ -1702,7 +1726,9 @@ def _check_packaging_files(conn: sqlite3.Connection, items: list[dict], music: d
             mid = item["vary"].get(key)
             if mid and tasks_mod._resolve_media(conn, mid) is None:
                 raise err(f"片头/片尾文件无法读取：{mid}，请恢复文件或重新选择")
-    layers = [music, *music.get("batch", []), *music.get("singles", []), *music.get("clips", [])]
+    layers = []
+    for cfg in [music, *(item["music"] for item in items if "music" in item)]:
+        layers.extend([cfg, *cfg.get("batch", []), *cfg.get("singles", []), *cfg.get("clips", [])])
     for tid in {tid for layer in layers for tid in layer.get("track_ids", [])}:
         track = conn.execute("SELECT name, path FROM music WHERE id=?", (tid,)).fetchone()
         if tasks_mod.file_state(db.LIBRARY_ROOT / track["path"]) is None:
@@ -1731,7 +1757,7 @@ def task_preview(body: TaskIn):
 
 
 @app.post("/api/naming/preview")
-def planned_name_preview(body: TaskIn):
+def planned_name_preview(body: TaskIn, item_index: int | None = None):
     """沿用已检查的种子和摘要。只返回命名样例，不改变已确认的计划。"""
     items, _ = _task_items(body)
     with db.connect() as conn:
@@ -1741,8 +1767,10 @@ def planned_name_preview(body: TaskIn):
             if item.get("plan_digest") != token["plan_digest"]:
                 raise err(selection.STALE, 409)
         _check_name_rules(items, plan)
-        return ok({"samples": naming.preview_names(items, plan.entries),
-                   "unknown": naming.unknown_vars(items[0]["name_tpl"])})
+        if item_index is not None and not 0 <= item_index < len(items):
+            raise err("命名预览条目不存在")
+        return ok({"samples": naming.preview_names(items, plan.entries, item_index=item_index),
+                   "unknown": naming.unknown_vars(items[item_index or 0]["name_tpl"])})
 
 
 @app.post("/api/tasks")
@@ -1768,7 +1796,7 @@ def task_create(body: TaskIn):
                           f"超出 {row['overflow']} 条，请调整条数或确认用完后允许重复")
         if modern and not any(e.picks for e in plan.entries):
             raise err("没有可出片的搭配，请先补候选")
-        for it, item in zip(body.items, items):
+        for index, (it, item) in enumerate(zip(body.items, items)):
             vary = it.vary or {}
             for k in ("intro", "outro"):
                 mid = vary.get(k)
@@ -1779,15 +1807,22 @@ def task_create(body: TaskIn):
             # C2：水印 / 片尾 CTA（引用 assets 表，校验后归一写回 config）
             item["watermark"] = _norm_watermark(conn, it.watermark)
             item["cta"] = _norm_cta(conn, it.cta)
+            if it.music is not None:
+                cfg = _norm_music(conn, it.music, body.items)
+                if any(b["framework_id"] != it.framework_id for b in cfg.get("batch", [])):
+                    raise err(f"条目 {index + 1} 的批次 BGM 只能指定当前框架")
+                if any(s["item_index"] != index for s in cfg.get("singles", [])):
+                    raise err(f"条目 {index + 1} 的单条成片 BGM 只能指定当前条目")
+                _check_music_clips(cfg, [plan.frameworks[it.framework_id]])
+                item["music"] = cfg
+            if it.subtitle is not None:
+                item["subtitle"] = {} if it.subtitle == {} else _norm_subtitle(it.subtitle)
         # S5：任务级 BGM（四层级联；未启用整体存 "{}"，渲染层按无 BGM 快路径走）
         music_cfg = _norm_music(conn, body.music, body.items)
-        # S6/S7：任务级字幕（整任务一份；省略/关闭时也存默认值，前端直接回显）
+        # S6/S7：任务级字幕（省略/关闭时也存默认值，前端直接回显）
         subtitle_cfg = _norm_subtitle(body.subtitle)
         if modern:
-            selectable = {c["media_id"] for f in plan.frameworks.values() for slot in f["slots"]
-                          for c in slot["candidates"] if c["letter"] and c.get("file_state") is not None}
-            if any(entry["media_id"] not in selectable for entry in music_cfg.get("clips", [])):
-                raise err("片段配乐目标已失效，请在配乐设置中重新选择素材")
+            _check_music_clips(music_cfg, plan.frameworks.values())
             _check_packaging_files(conn, items, music_cfg)
             proofs = tasks_mod.queued_sources(conn, plan)
             if proofs:

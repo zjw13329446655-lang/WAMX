@@ -1,0 +1,634 @@
+/*
+ * DawnUI Controls Integration (Drop Zone 05.20 & Odometer 01.34)
+ * Source: DawnUI official drop-zone.html (05.20) & odometer.html (01.34), version fd3a5a3
+ * Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)
+ * Commercial use authorized per project license. No external dependencies.
+ */
+
+/* ============================================================
+   1. DawnUI 05.20 Drop Zone (.e8-dz)
+   Scoped to library empty state, library ingest overlay, and music upload.
+   ============================================================ */
+.e8-dz {
+  --dz-fill: color-mix(in srgb, var(--text-1, #18181b) 2.5%, transparent);
+  --dz-fill-in: color-mix(in srgb, var(--selection-bg, rgba(37, 99, 235, .12)) 70%, transparent);
+  --dz-fill-done: color-mix(in srgb, var(--text-1, #18181b) 6%, transparent);
+  --dz-stroke: color-mix(in srgb, var(--text-2, #666) 58%, var(--line-2, #b4b8c0));
+  --dz-stroke-in: var(--selection-edge, #2563eb);
+  --dz-stroke-done: var(--text-1, #18181b);
+  --dz-u: var(--text-2, #777);
+  --dz-f: var(--selection-edge, #2563eb);
+  --dz-spring: cubic-bezier(.34, 1.56, .64, 1);
+
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 120px;
+  height: 84px;
+  flex: none;
+  margin: 0 auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .e8-dz {
+  --dz-fill: rgba(255, 255, 255, .02);
+  --dz-fill-in: rgba(255, 255, 255, .05);
+  --dz-fill-done: rgba(255, 255, 255, .07);
+  --dz-stroke: #666;
+  --dz-stroke-in: #bdbdbd;
+  --dz-stroke-done: #f2f2f2;
+  --dz-u: #777;
+  --dz-f: #f2f2f2;
+}
+
+.e8-dz.is-warn {
+  --dz-stroke-in: var(--amber, #d97706);
+  --dz-stroke-done: var(--amber, #d97706);
+  --dz-f: var(--amber, #d97706);
+  --dz-fill-in: color-mix(in srgb, var(--amber, #d97706) 10%, transparent);
+  --dz-fill-done: color-mix(in srgb, var(--amber, #d97706) 14%, transparent);
+}
+
+:root[data-theme="dark"] .e8-dz.is-warn {
+  --dz-stroke-in: var(--amber, #f59e0b);
+  --dz-stroke-done: var(--amber, #f59e0b);
+  --dz-f: var(--amber, #f59e0b);
+  --dz-fill-in: color-mix(in srgb, var(--amber, #f59e0b) 14%, transparent);
+  --dz-fill-done: color-mix(in srgb, var(--amber, #f59e0b) 18%, transparent);
+}
+
+.e8-dz > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 120px;
+  height: 84px;
+  margin: 0;
+  transform: none;
+  opacity: 1;
+  color: inherit;
+}
+
+.e8-dz rect {
+  fill: var(--dz-fill);
+  stroke: var(--dz-stroke);
+  stroke-width: 2;
+  stroke-dasharray: 7 6;
+  transition: stroke .3s, fill .3s;
+}
+
+.e8-dz.in rect {
+  stroke: var(--dz-stroke-in);
+  fill: var(--dz-fill-in);
+}
+
+.e8-dz.done rect {
+  stroke: var(--dz-stroke-done);
+  stroke-dasharray: none;
+  fill: var(--dz-fill-done);
+}
+
+.e8-dz .f,
+.e8-dz .u {
+  position: relative;
+  z-index: 1;
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+}
+
+.e8-dz .f > svg,
+.e8-dz .u > svg {
+  display: block;
+  margin: 0;
+  transform: none;
+  opacity: 1;
+  color: inherit;
+}
+
+.e8-dz .f > svg {
+  width: 30px;
+  height: 30px;
+}
+
+.e8-dz .u > svg {
+  width: 24px;
+  height: 24px;
+}
+
+.e8-dz .f {
+  color: var(--dz-f);
+  opacity: 0;
+}
+
+.e8-dz.in.done .f {
+  opacity: 1;
+}
+
+.e8-dz .u {
+  color: var(--dz-u);
+  transition: opacity .25s, transform .3s;
+}
+
+.e8-dz.in .u {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.e8-dz.is-busy:not(.in) .u {
+  opacity: .55;
+}
+
+/* Override host icon sizing / transform rules so 120x84 DawnUI Drop Zone stays exact */
+.empty .e8-dz.ui-dropzone-icon,
+.lib-sheet .empty .e8-dz.ui-dropzone-icon,
+.lib-sheet .ui-dropzone .e8-dz.ui-dropzone-icon,
+.lib-sheet .ui-dropzone.is-hover .e8-dz.ui-dropzone-icon,
+.lib-sheet .ui-ingest-overlay-card .e8-dz.ui-dropzone-icon {
+  width: 120px;
+  height: 84px;
+  min-width: 120px;
+  min-height: 84px;
+  flex: none;
+  padding: 0;
+  margin: 0 auto 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  opacity: 1;
+}
+
+.music-drop-zone.ui-music-dz .e8-dz {
+  margin: 0 auto 2px;
+}
+
+.empty .e8-dz > svg,
+.lib-sheet .empty .e8-dz > svg,
+.lib-sheet .ui-dropzone .e8-dz > svg,
+.lib-sheet .ui-dropzone.is-hover .e8-dz > svg,
+.lib-sheet .ui-ingest-overlay-card .e8-dz > svg,
+.music-drop-zone.ui-music-dz .e8-dz > svg,
+.music-drop-zone.ui-music-dz.over .e8-dz > svg {
+  width: 120px;
+  height: 84px;
+  margin: 0;
+  transform: none;
+  opacity: 1;
+  color: inherit;
+}
+
+.empty .e8-dz .f > svg,
+.lib-sheet .empty .e8-dz .f > svg,
+.lib-sheet .ui-dropzone .e8-dz .f > svg,
+.lib-sheet .ui-dropzone.is-hover .e8-dz .f > svg,
+.lib-sheet .ui-ingest-overlay-card .e8-dz .f > svg,
+.music-drop-zone.ui-music-dz .e8-dz .f > svg,
+.music-drop-zone.ui-music-dz.over .e8-dz .f > svg {
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  transform: none;
+  opacity: 1;
+  color: inherit;
+}
+
+.empty .e8-dz .u > svg,
+.lib-sheet .empty .e8-dz .u > svg,
+.lib-sheet .ui-dropzone .e8-dz .u > svg,
+.lib-sheet .ui-dropzone.is-hover .e8-dz .u > svg,
+.lib-sheet .ui-ingest-overlay-card .e8-dz .u > svg,
+.music-drop-zone.ui-music-dz .e8-dz .u > svg,
+.music-drop-zone.ui-music-dz.over .e8-dz .u > svg {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  transform: none;
+  opacity: 1;
+  color: inherit;
+}
+
+/* ============================================================
+   2. DawnUI 01.34 Odometer (.od .od-btn .od-num .od-col)
+   Scoped to framework count stepper and library grid size stepper.
+   ============================================================ */
+.stepper.ui-drag-stepper.od {
+  --od-h: 18px;
+  --od-col-w: 8.5px;
+  --od-bg: color-mix(in srgb, var(--bg-2, #f1f3f5) 86%, var(--line-1, #e4e4e7));
+  --od-ring: var(--line-2, #d4d4d8);
+  --od-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  --od-btn-bg: var(--bg-1, #ffffff);
+  --od-btn-ring: var(--line-1, #e4e4e7);
+  --od-btn-fg: var(--text-1, #18181b);
+  --od-btn-hover: var(--accent-bg, #e4e4e7);
+  --od-btn-hit-bg: color-mix(in srgb, var(--selection-edge, #2563eb) 18%, var(--bg-1, #ffffff));
+  --od-btn-hit-fg: var(--selection-edge, #2563eb);
+  --od-num-fg: var(--text-1, #18181b);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 3px;
+  gap: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--od-bg);
+  box-shadow: inset 0 0 0 1px var(--od-ring), var(--od-shadow);
+  overflow: hidden;
+  transition: box-shadow var(--t-fast, 140ms ease), background-color var(--t-fast, 140ms ease);
+}
+
+.fw-row .stepper.ui-drag-stepper.od {
+  flex: none;
+  width: 102px;
+  height: 30px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--od-bg);
+  box-shadow: inset 0 0 0 1px var(--od-ring), var(--od-shadow);
+}
+
+.fw-row.on .stepper.ui-drag-stepper.od {
+  background: var(--bg-1, #ffffff);
+  box-shadow: inset 0 0 0 1px var(--od-ring), 0 1px 3px rgba(0, 0, 0, .09);
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od {
+  --od-h: 18px;
+  --od-col-w: 8px;
+  width: 106px;
+  height: 28px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--od-bg);
+  box-shadow: inset 0 0 0 1px var(--od-ring), var(--od-shadow);
+}
+
+:root[data-theme="dark"] .stepper.ui-drag-stepper.od,
+:root[data-theme="dark"] .fw-row .stepper.ui-drag-stepper.od,
+:root[data-theme="dark"] .fw-row.on .stepper.ui-drag-stepper.od,
+:root[data-theme="dark"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od {
+  --od-bg: #1c1c1c;
+  --od-ring: var(--dark-btn-border, #2c2c2c);
+  --od-shadow: 0 2px 8px rgba(0, 0, 0, .38);
+  --od-btn-bg: var(--dark-btn-bg, #2c2c2c);
+  --od-btn-ring: transparent;
+  --od-btn-fg: #ddd;
+  --od-btn-hover: var(--dark-btn-hover-bg, #3a3a3a);
+  --od-btn-hit-bg: #6a6a6a;
+  --od-btn-hit-fg: #fff;
+  --od-num-fg: #fff;
+
+  background: var(--od-bg);
+  box-shadow: inset 0 0 0 1px var(--od-ring), var(--od-shadow);
+}
+
+.stepper.ui-drag-stepper.od:focus-within,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--selection-edge, #2563eb) 55%, var(--od-ring)), var(--od-shadow);
+}
+
+html:not([data-input-mode="pointer"]) .stepper.ui-drag-stepper.od:focus-within,
+html:not([data-input-mode="pointer"]) .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od:focus-within {
+  box-shadow: inset 0 0 0 1px var(--selection-edge, #2563eb), 0 0 0 2px var(--brand-focus, rgba(37, 99, 235, .28));
+}
+
+/* Circular DawnUI .od-btn */
+.stepper.ui-drag-stepper.od > button.od-btn,
+.fw-row .stepper.ui-drag-stepper.od > button.od-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--od-btn-bg);
+  box-shadow: inset 0 0 0 1px var(--od-btn-ring);
+  color: var(--od-btn-fg);
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background-color .25s, color .25s, transform .25s;
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--od-btn-bg);
+  box-shadow: inset 0 0 0 1px var(--od-btn-ring);
+  color: var(--od-btn-fg);
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background-color .25s, color .25s, transform .25s;
+}
+
+.stepper.ui-drag-stepper.od > button.od-btn svg,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn svg {
+  display: block;
+  width: 11px;
+  height: 11px;
+}
+
+.stepper.ui-drag-stepper.od > button.od-btn:hover:not(:disabled),
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:hover:not(:disabled) {
+  background: var(--od-btn-hover);
+  color: var(--od-btn-fg);
+}
+
+:root[data-theme="dark"] .stepper.ui-drag-stepper.od > button.od-btn:hover:not(:disabled),
+:root[data-theme="dark"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:hover:not(:disabled) {
+  background: var(--od-btn-hover);
+  color: #fff;
+}
+
+.stepper.ui-drag-stepper.od > button.od-btn.hit,
+.stepper.ui-drag-stepper.od > button.od-btn:active:not(:disabled),
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn.hit,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:active:not(:disabled) {
+  background: var(--od-btn-hit-bg);
+  color: var(--od-btn-hit-fg);
+  transform: scale(.9);
+}
+
+:root[data-theme="dark"] .stepper.ui-drag-stepper.od > button.od-btn.hit,
+:root[data-theme="dark"] .stepper.ui-drag-stepper.od > button.od-btn:active:not(:disabled),
+:root[data-theme="dark"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn.hit,
+:root[data-theme="dark"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:active:not(:disabled) {
+  background: #6a6a6a;
+  color: #fff;
+  transform: scale(.9);
+}
+
+.stepper.ui-drag-stepper.od > button.od-btn:disabled,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:disabled {
+  opacity: .32;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.stepper.ui-drag-stepper.od > button.od-btn:focus-visible,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--selection-edge, #2563eb);
+}
+
+html[data-input-mode="pointer"] .stepper.ui-drag-stepper.od > button.od-btn:focus-visible,
+html[data-input-mode="pointer"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od > button.od-btn:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--od-btn-ring);
+}
+
+/* Center value containers (accurately centered horizontally and vertically) */
+.stepper.ui-drag-stepper.od .dawn-od-center {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 34px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  border-radius: 6px;
+  cursor: ew-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  gap: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 80ms ease-out, background-color 120ms ease, color 120ms ease;
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: var(--od-h);
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center[data-pull="1"],
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap[data-pull="1"] {
+  background: transparent;
+  color: var(--selection-edge, #2563eb);
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center[data-pull="1"] .od-num,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap[data-pull="1"] .od-num,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap[data-pull="1"] .ui-grid-unit {
+  color: var(--selection-edge, #2563eb);
+}
+
+/* Rolling digit columns (.od-num, .od-col) */
+.stepper.ui-drag-stepper.od .od-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--od-h);
+  font-family: var(--font-num, var(--font-ui, sans-serif));
+  font-size: 13px;
+  font-weight: 700;
+  line-height: var(--od-h);
+  font-variant-numeric: tabular-nums;
+  color: var(--od-num-fg);
+  pointer-events: none;
+  transition: opacity 80ms ease, transform 80ms ease-out;
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .od-num {
+  font-size: 12px;
+}
+
+.stepper.ui-drag-stepper.od .od-col {
+  display: block;
+  width: var(--od-col-w);
+  height: var(--od-h);
+  overflow: hidden;
+  text-align: center;
+  flex: none;
+}
+
+.stepper.ui-drag-stepper.od .od-col > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: calc(var(--od-h) * 10);
+  will-change: transform;
+  transition: transform .7s cubic-bezier(.3, 1.4, .5, 1);
+}
+
+.stepper.ui-drag-stepper.od .od-num.is-pulling .od-col > span {
+  transition: transform .22s cubic-bezier(.25, 1.15, .45, 1);
+}
+
+.stepper.ui-drag-stepper.od .od-col > span > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: var(--od-h);
+  min-height: var(--od-h);
+  max-height: var(--od-h);
+  line-height: 1;
+  flex: none;
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-unit {
+  display: inline-flex;
+  align-items: center;
+  height: var(--od-h);
+  line-height: 1;
+  font: 500 11px/1 var(--font-num, var(--font-ui, sans-serif));
+  color: var(--text-2, #888);
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-unit {
+  color: #a3a3a3;
+}
+
+/* Native <input> overlays center area: hidden when unfocused (zero duplicate digits),
+   visible & editable in-place when focused (odometer hides). */
+.stepper.ui-drag-stepper.od .dawn-od-center input,
+.fw-row .stepper.ui-drag-stepper.od .dawn-od-center input,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--od-num-fg);
+  text-align: center;
+  font-family: var(--font-num, var(--font-ui, sans-serif));
+  font-size: 13px;
+  font-weight: 700;
+  line-height: normal;
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--selection-edge, #2563eb);
+  outline: none;
+  box-shadow: none;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center input:not(:focus),
+.fw-row .stepper.ui-drag-stepper.od .dawn-od-center input:not(:focus),
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap input:not(:focus) {
+  opacity: 0;
+  background: transparent;
+}
+
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap input {
+  font-size: 12px;
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center input:focus,
+.fw-row .stepper.ui-drag-stepper.od .dawn-od-center input:focus,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap input:focus {
+  opacity: 1;
+  cursor: text;
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center:focus-within,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap:focus-within {
+  cursor: text;
+  background: transparent;
+}
+
+.stepper.ui-drag-stepper.od .dawn-od-center:focus-within .od-num,
+.lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap:focus-within .od-num {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ============================================================
+   3. Reduced Motion Support (both app setting & OS preference)
+   ============================================================ */
+html[data-motion="reduce"] .e8-dz rect,
+html[data-motion="reduce"] .e8-dz .u,
+html[data-motion="reduce"] .e8-dz .f,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od > button.od-btn,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od .od-num,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od .od-col > span,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od .dawn-od-center,
+html[data-motion="reduce"] .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap {
+  transition: none !important;
+}
+
+html[data-motion="reduce"] .e8-dz.in .u {
+  opacity: 0;
+  transform: none;
+}
+
+html[data-motion="reduce"] .e8-dz.in .f {
+  opacity: 1;
+  transform: none;
+}
+
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od > button.od-btn.hit,
+html[data-motion="reduce"] .stepper.ui-drag-stepper.od > button.od-btn:active:not(:disabled) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .e8-dz rect,
+  .e8-dz .u,
+  .e8-dz .f,
+  .stepper.ui-drag-stepper.od,
+  .stepper.ui-drag-stepper.od > button.od-btn,
+  .stepper.ui-drag-stepper.od .od-num,
+  .stepper.ui-drag-stepper.od .od-col > span,
+  .stepper.ui-drag-stepper.od .dawn-od-center,
+  .lib-footer .stepper.ui-drag-stepper.ui-grid-stepper.od .ui-grid-num-wrap {
+    transition: none !important;
+  }
+
+  .e8-dz.in .u {
+    opacity: 0;
+    transform: none;
+  }
+
+  .e8-dz.in .f {
+    opacity: 1;
+    transform: none;
+  }
+
+  .stepper.ui-drag-stepper.od > button.od-btn.hit,
+  .stepper.ui-drag-stepper.od > button.od-btn:active:not(:disabled) {
+    transform: none;
+  }
+}

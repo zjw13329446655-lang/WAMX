@@ -1,0 +1,48 @@
+/* 导航两种主题都用深色底。字标按原轮廓填色，避开通用选中描边。 */
+.rail .rail-nav .rail-btn.vora-nav-btn svg, .dock-item.vora-nav-btn svg.vora-mark {
+  stroke:none; stroke-width:0;
+}
+.vora-nav-btn .vora-mark path { fill:currentColor; transition:fill 160ms ease; }
+.vora-nav-btn:is(:hover,.active) .vora-mark-v { fill:#eee; }
+.vora-nav-btn:is(:hover,.active) .vora-mark-core { fill:#4468e8; }
+
+.vora-drag-bar { flex:0 0 var(--toolbar-h); pointer-events:none; }
+/* 转码完成时继续显示后台回执，避开官网的交互区。 */
+.bc-notice.vora-notice {
+  top:calc((var(--titlebar-h) - 36px) / 2); bottom:auto;
+  left:var(--tools-start); width:max-content; max-width:calc(100% - var(--tools-start) - var(--window-end));
+  padding:8px 12px; pointer-events:none;
+}
+.bc-notice.vora-notice .txt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vora-stage {
+  position:relative; flex:1; min-height:0; border-radius:20px; overflow:hidden;
+  background:var(--bg-1); isolation:isolate;
+}
+.dock-mode .vora-stage { margin-bottom:calc(var(--dock-item) + 36px); }
+.vora-host { position:absolute; inset:0; }
+.vora-host > iframe { position:absolute; inset:0; display:block; width:100%; height:100%; border:0; }
+.vora-status {
+  position:absolute; inset:0; display:grid; place-items:center; padding:24px;
+  background:var(--bg-1); text-align:center; overflow:auto;
+}
+.vora-status-inner { display:flex; flex-direction:column; align-items:center; gap:10px; max-width:360px; }
+.vora-spinner {
+  width:22px; height:22px; border-radius:50%; border:2px solid var(--line-1);
+  border-top-color:#4468e8; animation:vora-spin .8s linear infinite;
+}
+.vora-status-mark { width:36px; height:32px; stroke:none; margin-bottom:6px; }
+.vora-status-mark .vora-mark-v { fill:#111; }
+.vora-status-mark .vora-mark-core { fill:#1e3fc4; }
+html[data-theme="dark"] .vora-status-mark .vora-mark-v { fill:#eee; }
+html[data-theme="dark"] .vora-status-mark .vora-mark-core { fill:#4468e8; }
+.vora-status-title { margin:0; font-size:var(--fs-16); font-weight:600; color:var(--text-1); }
+.vora-status-desc {
+  margin:0; font-size:var(--fs-13); line-height:1.5; color:var(--text-2);
+  -webkit-user-select:text; user-select:text;
+}
+.vora-status-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:6px; }
+@keyframes vora-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) {
+  .vora-nav-btn .vora-mark path { transition:none; }
+  .vora-spinner { animation:none; }
+}

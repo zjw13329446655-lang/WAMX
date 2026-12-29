@@ -555,7 +555,7 @@ def _prepare_music(conn: sqlite3.Connection, music: dict, *, framework_id: int,
 
 
 # ---- S6/S7 字幕：原片遮挡（滤镜）+ ASR 生成（任务准备 → 每条 SRT → 烧录） ----
-# 配置形态与 api._norm_subtitle 一致（任务级一份，存 tasks.subtitle JSON）：
+# 配置形态与 api._norm_subtitle 一致（任务默认值或条目覆盖）：
 #   {"block": {"en": true, "style": "blur|bar|crop", "box": {"x","y","w","h"}},
 #    "gen":   {"en": false, "size": "s|m|l", "pos": "bottom|mid",
 #              "stroke": true, "bg": "none|semi"}}
@@ -594,7 +594,7 @@ def _subtitle_bool(raw: dict, key: str, default: bool) -> bool:
 
 
 def _subtitle_cfg(raw) -> dict:
-    """tasks.subtitle JSON → 渲染用字幕配置（缺省/NULL = 遮挡关、生成关 = 旧渲染行为）。"""
+    """字幕 JSON → 渲染用字幕配置（缺省/NULL = 遮挡关、生成关 = 旧渲染行为）。"""
     data = raw
     if isinstance(data, str):
         try:
@@ -1787,7 +1787,7 @@ def run_task(task_id: int) -> None:
             subtitle_raw = t["subtitle"]
         except IndexError:
             subtitle_raw = None
-        subtitle_cfg = _subtitle_cfg(subtitle_raw)
+        default_subtitle = _subtitle_cfg(subtitle_raw)
         # 条件更新：读状态与置 running 之间用户可能刚点了取消（cancelling），不能覆盖
         cur = conn.execute(
             "UPDATE tasks SET status='running', log='', skipped=0, failed=0 "
@@ -1834,10 +1834,18 @@ def run_task(task_id: int) -> None:
     failed = 0
     bgm_missing_logged: set[str] = set()
 
-    # S6：遮挡配置 → 渲染描述（crop 不贴边时降级纯色条并记日志，整任务只记一次）
-    subtitle_block, block_note = _subtitle_block(subtitle_cfg)
-    # S7：生成字幕样式；gen.en 时先做任务准备（识别唯一素材），失败即整批不出字幕
-    subtitle_style = _subtitle_gen_style(subtitle_cfg)
+    # 先按条目解析遮挡和生成样式。显式的空配置表示关闭，不回退到任务默认值。
+    subtitle_blocks, subtitle_styles = [], []
+    block_notes = set()
+    for item in config:
+        cfg = _subtitle_cfg(item["subtitle"]) if "subtitle" in item else default_subtitle
+        block, note = _subtitle_block(cfg)
+        subtitle_blocks.append(block)
+        subtitle_styles.append(_subtitle_gen_style(cfg))
+        if note:
+            block_notes.add(note)
+    # 仅从开启生成字幕的条目取已冻结的镜头，跨条目去重并只识别一次。
+    gen_entries = [e for e in plan.entries if subtitle_styles[e.summary["item_index"]]]
     transcripts: dict[str, dict] = {}
     with db.connect() as conn:
         # 计划数在开跑时钉死：之后 total/planned 不再随产出变化（A2）
@@ -1846,20 +1854,21 @@ def run_task(task_id: int) -> None:
             (planned, planned, task_id),
         )
         _log(conn, task_id, f"[开始] 计划产出 {planned} 条")
-        if block_note:
-            _log(conn, task_id, f"[字幕] {block_note}")
+        for note in sorted(block_notes):
+            _log(conn, task_id, f"[字幕] {note}")
         conn.commit()
-        if subtitle_style:
-            transcripts, subtitle_logs = _prepare_transcripts(conn, task_id, plan)
+        if gen_entries:
+            gen_plan = selection.Plan(plan.items, gen_entries, plan.frameworks)
+            transcripts, subtitle_logs = _prepare_transcripts(conn, task_id, gen_plan)
             for line in subtitle_logs:
                 _log(conn, task_id, line)
             conn.commit()
-    if subtitle_style and not transcripts:
-        subtitle_style = None   # 识别失败 / 无素材：整批不出字幕，但照常出片
-
     entries = iter(plan.entries)
     for item_i, item in enumerate(config):
         fid = item["framework_id"]
+        item_music = item.get("music", music_cfg)
+        subtitle_block = subtitle_blocks[item_i]
+        subtitle_style = subtitle_styles[item_i]
         with db.connect() as conn:
             fw = plan.frameworks[fid]
             vary = item.get("vary") or {}
@@ -1930,7 +1939,7 @@ def run_task(task_id: int) -> None:
                     try:
                         with db.connect() as conn:
                             bgm, bgm_notes, render_temps, bgm_label = _prepare_music(
-                                conn, music_cfg, framework_id=fid, item_index=item_i,
+                                conn, item_music, framework_id=fid, item_index=item_i,
                                 seq=seq, out_dir=out_dir,
                             )
                     except Exception as e:

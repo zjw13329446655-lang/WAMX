@@ -2,6 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"/>
+  <!-- 官网用无同源权限的 srcdoc。由父页禁止框架自身跳往网络、回环接口或其他协议。 -->
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'none'"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <title>WAMX</title>
@@ -35,6 +37,7 @@
   <link rel="stylesheet" href="/static/tokens.css"/>
   <link rel="stylesheet" href="/static/style.css"/>
   <link rel="stylesheet" href="/static/workbench.css"/>
+  <link rel="stylesheet" href="/static/vora.css"/>
   <link rel="stylesheet" href="/static/library.css"/>
   <link rel="stylesheet" href="/static/video.css"/>
   <link rel="stylesheet" href="/static/music.css"/>
@@ -42,6 +45,9 @@
   <link rel="stylesheet" href="/static/clip-export.css"/>
   <link rel="stylesheet" href="/static/ui-interactions.css"/>
   <link rel="stylesheet" href="/static/access.css"/>
+  <link rel="stylesheet" href="/static/pack-presets.css"/>
+  <link rel="stylesheet" href="/static/results.css"/>
+  <link rel="stylesheet" href="/static/vendor/dawnui/dawn-controls.css"/>
 </head>
 <body>
 <!-- v4.79 原生透明窗口：应用级柔化层（仅 html[data-glass="native"] 时显示，
@@ -259,7 +265,7 @@
                    @activated="onLicenseActivated" @close="closeLicenseOverlay" @busy="onLicenseBusy"></license-panel>
   </div>
 
-  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || upd.open || onboard.open || !!reviewMedia" :class="{ 'side-collapsed': !sideOpen, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
+  <div class="app-shell" v-if="license.ready && license.status !== 'unlicensed'" :inert.prop="license.overlay || upd.open || onboard.open || !!reviewMedia" :class="{ 'side-collapsed': !sideVisible, 'dock-mode': dockMode, 'pack-open': packDrawerOpen }">
 
     <!-- ==================== 图标轨（主导航） ==================== -->
     <nav class="rail" ref="railEl" aria-label="主导航">
@@ -282,6 +288,13 @@
         <button type="button" class="rail-btn" :class="{active: nav==='task'}" :aria-current="nav==='task' ? 'page' : null"
                 aria-label="任务后台" title="任务后台" @click="setPage('task')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
+        </button>
+        <button type="button" class="rail-btn vora-nav-btn" :class="{active:nav==='vora'}"
+                :aria-current="nav==='vora' ? 'page' : null" title="Vora Agent" aria-label="Vora Agent" @click="setPage('vora')">
+          <svg class="vora-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+            <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+            <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+          </svg>
         </button>
         <span class="nav-pill" ref="navPill" aria-hidden="true"></span>
       </div>
@@ -357,7 +370,7 @@
     </transition>
 
     <!-- ==================== 筛选栏（玻璃） ==================== -->
-    <aside class="side-panel" id="sidePanel" ref="sideEl" aria-label="筛选与统计" :inert.prop="!sideOpen">
+    <aside class="side-panel" id="sidePanel" ref="sideEl" aria-label="筛选与统计" :inert.prop="!sideVisible">
       <div class="side-head">
         <h1>{{ {lib:'素材管理',fw:'框架管理',music:'音乐管理',task:'任务管理'}[nav] }}</h1>
         <!-- v0.9.2 Margin 授权：试用提示（常驻、不碍事；最后 24 小时/已结束用警示态，点击开激活浮层） -->
@@ -715,11 +728,7 @@
             <!-- 非空库外部文件进入时的原地临时投递浮层（平时 0 占位） -->
             <div class="ui-ingest-overlay" v-if="uiIngest.over && !uiLibPermanentDrop" aria-live="polite">
               <div class="ui-ingest-overlay-card" :class="{'is-warn': uiIngestTarget.mode==='ambiguous'}">
-                <svg class="ui-dropzone-icon" viewBox="0 0 56 48" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <rect x="8" y="8" width="38" height="29" rx="5" transform="rotate(-8 27 23)"/>
-                  <rect x="11" y="13" width="38" height="28" rx="5" fill="var(--bg-1)"/>
-                  <path d="M30 34V20m-6 6 6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+                <dawn-drop-zone class="ui-dropzone-icon" :active="uiIngest.over" :warn="uiIngestTarget.mode==='ambiguous'"></dawn-drop-zone>
                 <strong>松开即可投递 · {{uiIngestTarget.shortLabel}}</strong>
                 <span>{{uiIngestTarget.label}}（不会自动递归复制系统目录）</span>
               </div>
@@ -744,11 +753,7 @@
             <div v-else-if="!items.length" class="empty">
               <template v-if="uiLibPermanentDrop">
                 <div class="ui-dropzone" :class="{'is-hover': uiIngest.over}">
-                  <svg class="ui-dropzone-icon" viewBox="0 0 56 48" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <rect x="8" y="8" width="38" height="29" rx="5" transform="rotate(-8 27 23)"/>
-                    <rect x="11" y="13" width="38" height="28" rx="5" fill="var(--bg-1)"/>
-                    <path d="M30 34V20m-6 6 6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
+                  <dawn-drop-zone class="ui-dropzone-icon" :active="uiIngest.over"></dawn-drop-zone>
                   <span class="ui-dropzone-target">{{uiIngestTarget.shortLabel}}</span>
                   <div class="t">{{uiIngestTarget.mode==='folder' ? '拖到这里，导入到文件夹「' + uiIngestTarget.folderName + '」' : uiIngestTarget.mode==='tag' ? '拖到这里，导入并添加标签「' + uiIngestTarget.tagName + '」' : '把视频拖到这里，添加第一条素材'}}</div>
                   <div class="d">导入会将文件复制到资源库（当前：导入{{importKind==='clip' ? '片段' : '成片'}}）；扫描文件夹会保留文件原位。</div>
@@ -905,27 +910,30 @@
               <button data-lib-menu-trigger title="所选素材操作" aria-label="所选素材操作" @click="openLibMenu('selection',$event)">•••</button>
             </template>
             <template v-else-if="libView==='grid'">
-              <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例">
+              <select aria-label="缩略图比例" v-model="gridRatio" title="缩略图比例（支持滚轮切换）" @wheel="dawnOnGridRatioWheel($event)">
                 <option value="9/16">竖屏网格</option><option value="16/9">横屏网格</option><option value="1/1">方形网格</option>
               </select>
-              <span class="stepper ui-drag-stepper ui-grid-stepper" role="group" aria-label="缩略图大小">
-                <button type="button" :disabled="effectiveGridSize <= 108 || uiGridSizePulling" aria-label="减小缩略图大小" title="减小 4 px" @click="uiStepGridSize(-4)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+              <span class="stepper ui-drag-stepper ui-grid-stepper od dawn-od-grid" role="group" aria-label="缩略图大小" @wheel="dawnOnGridSizeWheel($event)">
+                <button type="button" class="od-btn m" :class="{hit: dawnIsHit('grid', -1)}" :disabled="effectiveGridSize <= 108 || uiGridSizePulling" aria-label="减小缩略图大小" title="减小 4 px" @click="dawnStepGridBtn(-4)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
                 </button>
                 <span class="ui-grid-num-wrap" :data-pull="uiGridSizePulling ? '1' : null" :style="uiGridSizeWrapStyle"
-                      title="点击编辑数值，或按住左右拖动预览，松手保存（Esc 还原）"
+                      title="点击编辑数值，滚动滚轮或按住左右拖动预览，松手保存（Esc 还原）"
                       @pointerdown="uiGridSizeDown($event)" @pointermove="uiGridSizeMove($event)"
                       @pointerup="uiGridSizeUp($event)" @pointercancel="uiGridSizeCancel($event)" @lostpointercapture="uiGridSizeCancel($event)">
-                  <input type="text" inputmode="numeric" ref="gridSizeInput" role="spinbutton"
-                         aria-label="缩略图大小（像素）" aria-valuemin="108" aria-valuemax="244"
-                         :aria-valuenow="effectiveGridSize" :aria-valuetext="effectiveGridSize + ' px'"
-                         :value="uiGridSizeDisplay"
-                         @focus="uiGridSizeFocus($event)" @input="uiGridSizeInput($event)"
-                         @blur="uiFinishGridSizeEdit(false)" @keydown="uiGridSizeKey($event)"/>
+                  <span class="dawn-od-slot">
+                    <dawn-odometer :value="effectiveGridSize" :pulling="uiGridSizePulling"></dawn-odometer>
+                    <input type="text" inputmode="numeric" ref="gridSizeInput" role="spinbutton"
+                           aria-label="缩略图大小（像素）" aria-valuemin="108" aria-valuemax="244"
+                           :aria-valuenow="effectiveGridSize" :aria-valuetext="effectiveGridSize + ' px'"
+                           :value="uiGridSizeDisplay"
+                           @focus="uiGridSizeFocus($event)" @input="uiGridSizeInput($event)"
+                           @blur="uiFinishGridSizeEdit(false)" @keydown="uiGridSizeKey($event)"/>
+                  </span>
                   <span class="ui-grid-unit" aria-hidden="true">px</span>
                 </span>
-                <button type="button" :disabled="effectiveGridSize >= 244 || uiGridSizePulling" aria-label="增大缩略图大小" title="增大 4 px" @click="uiStepGridSize(4)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <button type="button" class="od-btn p" :class="{hit: dawnIsHit('grid', 1)}" :disabled="effectiveGridSize >= 244 || uiGridSizePulling" aria-label="增大缩略图大小" title="增大 4 px" @click="dawnStepGridBtn(4)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
               </span>
             </template>
@@ -1418,6 +1426,7 @@
                 <small v-if="!it.group_scope">{{taskReplay.letter ? '旧任务换组沿用固定首条。' : '沿用旧版选片规则。'}}可在上方调整素材范围和组合方式。</small>
                 <small>{{it.ratios.join(' / ')}} · {{it.allow_mixed_ratio ? '允许跨比例' : '仅同比例'}} · {{it.fill==='blur' ? '模糊背景' : it.fill==='black' ? '黑边' : '裁切'}}</small>
                 <small>{{it.name_tpl || '默认命名'}} · 音量归一{{it.audio_norm ? '开' : '关'}} · 水印{{it.watermark.asset_id ? '开' : '关'}} · 片尾{{it.cta.asset_id ? it.cta.seconds+' 秒' : '关'}}</small>
+                <small>背景音乐{{(it.music ?? taskReplay.music)?.enabled ? '开' : '关'}} · 字幕遮挡{{(it.subtitle ?? taskReplay.subtitle)?.block?.en ? '开' : '关'}} · 生成字幕{{(it.subtitle ?? taskReplay.subtitle)?.gen?.en ? '开' : '关'}}</small>
                 <small class="name-history" v-for="(rule,n) in it.name_rules" :key="n">
                   加字 {{n+1}} · {{rule.text}} · {{namePositions[rule.position]}} · {{rule.candidate_ids.length}} 个候选
                   <button type="button" class="link-btn" @click="it.name_rules.splice(n,1)" title="只从本次重跑中移除">移除</button>
@@ -1425,7 +1434,6 @@
               </div>
               <div class="panel replay-item">
                 <div class="panel-head"><span class="panel-title">沿用原任务的输出与包装</span></div>
-                <small>背景音乐{{taskReplay.music.enabled ? '开' : '关'}} · 字幕遮挡{{taskReplay.subtitle.block?.en ? '开' : '关'}} · 生成字幕{{taskReplay.subtitle.gen?.en ? '开' : '关'}}</small>
                 <small>输出路径 · {{taskReplay.output_dir || '默认文件夹'}}</small>
                 <small class="name-history" v-for="s in taskPlan?.data?.name_samples" :key="s.matched">
                   条目 {{s.item}} · {{s.ratio}} · 第 {{s.seq}} 条 · {{s.matched ? '已加字' : '未命中'}}　{{s.name}}
@@ -1454,22 +1462,25 @@
                       <span v-else class="fw-cover fw-cover-empty" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 4v16m8-16v16M3 9h5m8 0h5M3 15h5m8 0h5"/></svg></span>
                       <span class="fw-main">
                         <span class="fw-name" :title="f.name">{{f.name}}</span>
-                        <span class="fw-meta">{{f.slot_count}} 个槽位 · {{f.cand_count}} 个候选</span>
+                        <span class="fw-meta" :class="{'has-preset': !!packScopeLabel(f.id)}" :title="packScopeLabel(f.id) ? f.slot_count + ' 个槽位 · ' + f.cand_count + ' 个候选 · ' + (packScopeLabel(f.id) === '单独草稿' ? '已单独调整包装设置' : '已绑定预设：' + packScopeLabel(f.id)) : ''"><span class="fw-meta-counts">{{f.slot_count}} 个槽位 · {{f.cand_count}} 个候选</span><span v-if="packScopeLabel(f.id)" class="fw-preset-tag" :class="{'is-draft': packScopeLabel(f.id) === '单独草稿'}">{{packScopeLabel(f.id)}}</span></span>
                       </span>
                     </label>
-                    <span class="stepper ui-drag-stepper" role="group" :aria-label="f.name+'，每种尺寸的条数'" @keydown.stop>
-                      <button type="button" @click="taskStep(f, -1)" :disabled="!f.count || uiStepIsPulling(f)" aria-label="减少 1 条">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+                    <span class="stepper ui-drag-stepper od dawn-od-count" role="group" :aria-label="f.name+'，每种尺寸的条数'" @keydown.stop @wheel="dawnOnCountWheel(f, $event)">
+                      <button type="button" class="od-btn m" :class="{hit: dawnIsHit('count:' + f.id, -1)}" @click="dawnStepCountBtn(f, -1)" :disabled="!f.count || uiStepIsPulling(f)" aria-label="减少 1 条">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
                       </button>
-                      <input type="number" min="0" max="100" aria-label="出片条数" title="点击直接输入，或按住左右拖动加速调节（Esc 撤回）"
-                             :value="uiStepValue(f)" :data-pull="uiStepIsPulling(f) ? '1' : null" :style="uiStepInputStyle(f)"
-                             @input="uiStepInput(f, $event)" @blur="uiFinishStepEdit(f)"
-                             @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
-                             @keydown.esc.prevent="uiFinishStepEdit(f,true); $event.target.blur()"
-                             @pointerdown="uiStepDown(f, $event)" @pointermove="uiStepMove(f, $event)"
-                             @pointerup="uiStepUp(f, $event)" @pointercancel="uiStepCancel(f, $event)" @lostpointercapture="uiStepCancel(f, $event)"/>
-                      <button type="button" @click="taskStep(f, 1)" :disabled="f.count >= 100 || uiStepIsPulling(f)" aria-label="增加 1 条">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                      <span class="dawn-od-center" :data-pull="uiStepIsPulling(f) ? '1' : null">
+                        <dawn-odometer :value="uiStepValue(f)" :pulling="uiStepIsPulling(f)" :style="uiStepInputStyle(f)"></dawn-odometer>
+                        <input type="number" min="0" max="100" aria-label="出片条数" title="点击直接输入，滚动滚轮或按住左右拖动加速调节（Esc 撤回）"
+                               :value="uiStepValue(f)" :data-pull="uiStepIsPulling(f) ? '1' : null" :style="uiStepInputStyle(f)"
+                               @input="uiStepInput(f, $event)" @blur="uiFinishStepEdit(f)"
+                               @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+                               @keydown.esc.prevent="uiFinishStepEdit(f,true); $event.target.blur()"
+                               @pointerdown="uiStepDown(f, $event)" @pointermove="uiStepMove(f, $event)"
+                               @pointerup="uiStepUp(f, $event)" @pointercancel="uiStepCancel(f, $event)" @lostpointercapture="uiStepCancel(f, $event)"/>
+                      </span>
+                      <button type="button" class="od-btn p" :class="{hit: dawnIsHit('count:' + f.id, 1)}" @click="dawnStepCountBtn(f, 1)" :disabled="f.count >= 100 || uiStepIsPulling(f)" aria-label="增加 1 条">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                       </button>
                     </span>
                   </div>
@@ -1579,7 +1590,7 @@
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>框架检查通过
                     </strong>
                   </div>
-                  <small v-if="taskCheck.mixed">{{taskCheck.mixed}} 条将使用跨比例素材{{taskReplay ? '，沿用原填充方式。' : '，按'+(taskFill==='blur' ? '模糊背景' : taskFill==='black' ? '黑边' : '裁切')+'填充。'}}</small>
+                  <small v-if="taskCheck.mixed">{{taskCheck.mixed}} 条将使用跨比例素材{{taskReplay ? '，沿用原填充方式。' : packHasOverrides ? '，按各框架设置填充。' : '，按'+(taskFill==='blur' ? '模糊背景' : taskFill==='black' ? '黑边' : '裁切')+'填充。'}}</small>
                 </div>
                 <div v-if="taskCheck.rows.length>1 || taskCheck.missing" class="check-totals">
                   <span>符合选材条件 <b>{{taskCheck.ready}} 条</b></span>
@@ -1813,6 +1824,48 @@
                   <button class="btn btn-sm btn-ghost" v-if="taskSel" @click="openTaskLog(taskSel)">查看日志</button>
                 </div>
               </div>
+              <footer class="lib-footer res-selection-footer" v-if="resSelMode && nav==='task' && taskTab==='r'" v-show="!jyPanel">
+                <span class="res-footer-count" role="status">已选 <b>{{resSelected.length}}</b> / {{taskResults.length}}</span>
+                <button type="button" class="res-footer-btn" title="全选（Ctrl/⌘+A）" @click="resSelectAllVisible">全选</button>
+                <span class="flex1"></span>
+                <div v-if="resSelected.length"
+                     class="lib-selection-dock"
+                     ref="resultSelectionDock"
+                     role="toolbar"
+                     aria-label="成片批量操作"
+                     @pointerdown="onDockPointerDown"
+                     @pointerup="onDockPointerUp"
+                     @pointercancel="onDockPointerUp"
+                     @pointermove="onDockPointerMove($event)"
+                     @pointerleave="onDockPointerLeave"
+                     @focusin="onDockFocusIn($event)"
+                     @focusout="onDockFocusOut($event)"
+                     @keydown="onDockKeydown($event)">
+                  <button type="button" class="lib-dock-tool" aria-label="重命名" :disabled="!resSelected.length" @click="openResRename">
+                    <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4.5-1.2 12-12a1.6 1.6 0 0 0 0-2.4l-1.1-1.1a1.6 1.6 0 0 0-2.4 0l-12 12Z M13 20h8"/></svg></span>
+                    <span class="lib-dock-blip" aria-hidden="true">重命名</span>
+                  </button>
+                  <button type="button" class="lib-dock-tool" aria-label="回传素材库" :disabled="!resSelected.length" @click="resToLibrary">
+                    <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 15V4M8 8l4-4 4 4"/></svg></span>
+                    <span class="lib-dock-blip" aria-hidden="true">回传素材库</span>
+                  </button>
+                  <button type="button" class="lib-dock-tool" :aria-label="'发送到剪映（' + resSelected.length + '）'" :disabled="!taskSel || !resSelected.length"
+                          @click="jyPreview(taskSel.id, resSelected)">
+                    <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M10 14 20 4M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg></span>
+                    <span class="lib-dock-blip" aria-hidden="true">发送到剪映（{{resSelected.length}}）</span>
+                  </button>
+                  <button type="button" class="lib-dock-tool" aria-label="导出清单" :disabled="!resSelected.length" @click="resExportManifest(true)">
+                    <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z M14 3v5h5 M9 13h6 M9 17h4"/></svg></span>
+                    <span class="lib-dock-blip" aria-hidden="true">导出清单</span>
+                  </button>
+                  <span class="lib-dock-sep" aria-hidden="true"></span>
+                  <button type="button" class="lib-dock-tool is-danger" aria-label="删除" aria-keyshortcuts="Delete" :disabled="!resSelected.length" @click="resBatchDelete">
+                    <span class="lib-dock-face"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/></svg></span>
+                    <span class="lib-dock-blip" aria-hidden="true">删除（Delete）</span>
+                  </button>
+                </div>
+                <button type="button" class="res-footer-btn" @click="exitResSelectMode">取消</button>
+              </footer>
             </div>
           </template>
         </div>
@@ -1837,6 +1890,34 @@
         </footer>
         </div>
       </section>
+
+      <section class="page vora-page" data-page="vora" v-show="nav==='vora'" aria-label="Vora Agent">
+        <div class="vora-drag-bar" aria-hidden="true"></div>
+        <div class="vora-stage" :aria-busy="voraState==='loading' ? 'true' : 'false'">
+          <div class="vora-host" ref="voraHost" :inert.prop="voraState!=='ready' || !!dialogDepth || settingsOpen"></div>
+          <div
+            v-if="voraState==='loading' || voraState==='error'"
+            class="vora-status"
+            :class="{'is-error':voraState==='error'}"
+            :role="voraState==='error' ? 'alert' : 'status'"
+            :aria-live="voraState==='error' ? 'assertive' : 'polite'"
+          >
+            <div class="vora-status-inner">
+              <span v-if="voraState==='loading'" class="vora-spinner" aria-hidden="true"></span>
+              <svg v-else class="vora-status-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+                <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+                <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+              </svg>
+              <h2 class="vora-status-title">{{ voraState==='error' ? '暂时无法打开 Vora 官网' : '正在加载 Vora 官网' }}</h2>
+              <p v-if="voraState==='error' && voraError" class="vora-status-desc">{{ voraError }}</p>
+              <div class="vora-status-actions">
+                <button v-if="voraState==='error'" type="button" class="btn btn-primary" @click="voraRetry">重试</button>
+                <button type="button" class="btn" @click="voraOpen($event)">用浏览器打开官网 ↗</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <!-- ==================== 底部停靠栏（v4.1） ==================== -->
@@ -1853,23 +1934,32 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 10.5h17M12 10.5v10"/></svg>
         <span class="dock-dot"></span>
       </button>
-      <button type="button" class="dock-item" :class="{active: nav==='music', hi: dockHoverIdx===2, n1: dockHoverIdx===1 || dockHoverIdx===3, n2: dockHoverIdx===0}"
+      <button type="button" class="dock-item" :class="{active: nav==='music', hi: dockHoverIdx===2, n1: dockHoverIdx===1 || dockHoverIdx===3, n2: dockHoverIdx===0 || dockHoverIdx===4}"
               aria-label="音乐库" title="音乐库" :aria-current="nav==='music' ? 'page' : null"
               @click="setPage('music')" @mouseenter="dockEnter(2,'音乐库',$event)" @focus="dockEnter(2,'音乐库',$event)" @blur="dockLeave">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.6V5.4l9-1.9v12.2"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="15.4" cy="15.9" r="2.6"/></svg>
         <span class="dock-dot"></span>
       </button>
-      <button type="button" class="dock-item" :class="{active: nav==='task', hi: dockHoverIdx===3, n1: dockHoverIdx===2, n2: dockHoverIdx===1}"
+      <button type="button" class="dock-item" :class="{active: nav==='task', hi: dockHoverIdx===3, n1: dockHoverIdx===2 || dockHoverIdx===4, n2: dockHoverIdx===1}"
               aria-label="任务后台" title="任务后台" :aria-current="nav==='task' ? 'page' : null"
               @click="setPage('task')" @mouseenter="dockEnter(3,'任务后台',$event)" @focus="dockEnter(3,'任务后台',$event)" @blur="dockLeave">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5h8M4.5 12h8M4.5 17.5h8"/><path d="M16.2 9l4.3 3-4.3 3z"/></svg>
         <span class="dock-dot"></span>
       </button>
+      <button type="button" class="dock-item vora-nav-btn" :class="{active:nav==='vora', hi:dockHoverIdx===4, n1:dockHoverIdx===3, n2:dockHoverIdx===2}"
+              :aria-current="nav==='vora' ? 'page' : null" title="Vora Agent" aria-label="Vora Agent" @click="setPage('vora')"
+              @mouseenter="dockEnter(4,'Vora Agent',$event)" @focus="dockEnter(4,'Vora Agent',$event)" @blur="dockLeave">
+        <svg class="vora-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+          <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+          <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+        </svg>
+        <span class="dock-dot" aria-hidden="true"></span>
+      </button>
       <span class="dock-sep"></span>
       <button type="button" class="dock-toggle" ref="dockSettings" title="设置" aria-label="设置" :aria-expanded="settingsOpen ? 'true' : 'false'" aria-controls="settingsPop" @mouseenter="dockLeave" @click="openSettings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h1m6 0h9M4 17h9m6 0h1"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>
       </button>
-      <button type="button" class="dock-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen ? 'true' : 'false'" aria-controls="sidePanel" ref="sideToggleDock" @mouseenter="dockLeave" @click="toggleSide">
+      <button v-if="nav!=='vora'" type="button" class="dock-toggle" :title="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-label="sideOpen ? '收起筛选栏' : '展开筛选栏'" :aria-expanded="sideOpen ? 'true' : 'false'" aria-controls="sidePanel" ref="sideToggleDock" @mouseenter="dockLeave" @click="toggleSide">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path v-if="sideOpen" d="M14.5 9.5L12 12l2.5 2.5"/><path v-else d="M12.5 9.5L15 12l-2.5 2.5"/></svg>
       </button>
       <button type="button" class="dock-toggle" title="停靠到左侧" aria-label="停靠到左侧" @mouseenter="dockLeave" @click="setDock(false)">
@@ -1893,6 +1983,64 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </header>
+        <div class="pd-preset-bar" :class="{'is-busy': packBusy, 'is-dirty': packDirty, 'is-scoped': !!packScope, 'has-error': !!packLoadError}" :aria-busy="packBusy ? 'true' : 'false'" role="region" aria-label="输出预设">
+          <div class="pd-preset-controls">
+            <div class="pd-preset-field pd-preset-scope-field">
+              <span class="pd-preset-label" aria-hidden="true">范围</span>
+              <select class="select pd-select pd-preset-scope" :class="{'is-scoped': !!packScope}" aria-label="预设范围" title="切换统一设置或为单个框架单独设置预设（未勾选框架也可提前设置）" :value="packScope" :disabled="packBusy || !!packLoadError" @change="switchPackScope($event.target.value)">
+                <option value="">统一设置</option>
+                <option v-for="f in taskFws" :key="f.id" :value="String(f.id)">{{f.name}}{{packScopeLabel(f.id) ? ' · ' + packScopeLabel(f.id) : ''}}</option>
+              </select>
+            </div>
+
+            <span class="pd-preset-sep" aria-hidden="true"></span>
+
+            <div class="pd-preset-field pd-preset-profile-field">
+              <span class="pd-preset-label" aria-hidden="true" title="预设记住输出规格、视觉、基础配乐、字幕与包装；按素材加字和特定片段/单条配乐留在本次任务">预设</span>
+              <select class="select pd-select pd-preset-select" aria-label="输出预设" title="选择立即应用并作为下次默认；预设记住输出规格、视觉、基础配乐、字幕与包装，按素材加字和特定片段/单条配乐留在本次任务" :value="packBoundId" :disabled="packBusy || !!packLoadError" @change="applyPackPreset($event.target.value)">
+                <option value="">{{packScope ? '跟随统一' : '系统默认'}}</option>
+                <option v-for="p in packProfiles" :key="p.id" :value="String(p.id)">{{p.name}}</option>
+              </select>
+              <span class="pd-preset-tip" tabindex="0" role="img" aria-label="预设生效范围说明" title="预设记住输出规格、视觉、基础配乐、字幕与包装；按素材加字和特定片段/单条配乐留在本次任务">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.4v3.35"/><circle cx="8" cy="5.1" r=".6" fill="currentColor" stroke="none"/></svg>
+              </span>
+            </div>
+
+            <div class="pd-preset-status" v-if="packDirty">
+              <span class="pd-preset-dirty" title="当前范围有未存为预设的改动">已修改</span>
+              <button type="button" class="btn btn-sm pd-preset-revert" :aria-label="packBoundId ? '还原当前预设' : (packScope ? '重新跟随统一' : '还原系统默认')" :title="packBoundId ? '放弃未保存改动，还原当前预设' : (packScope ? '放弃单独改动，重新跟随统一设置' : '放弃未保存改动，还原为系统默认')" :disabled="packBusy || !!packLoadError" @click="applyPackPreset(packBoundId)">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.25 6.25h6.5a3 3 0 1 1 0 6h-2.5"/><path d="M5.5 4 3.25 6.25 5.5 8.5"/></svg>
+                <span>{{packBoundId ? '还原预设' : (packScope ? '跟随统一' : '还原默认')}}</span>
+              </button>
+            </div>
+
+            <span class="pd-preset-spacer"></span>
+
+            <div class="pd-preset-actions" role="group" aria-label="预设管理">
+              <button type="button" class="btn btn-sm pd-preset-save" aria-label="保存为预设" title="将当前范围设置保存为新预设" :disabled="packBusy || !!packLoadError" @click="savePackPreset()">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5"/></svg>
+                <span>保存为预设</span>
+              </button>
+              <span class="pd-preset-manage" v-if="packBoundId">
+                <button type="button" class="btn btn-icon pd-preset-icon-btn" :class="{'is-accent': packDirty}" aria-label="更新当前预设" title="用当前设置更新所选预设" :disabled="packBusy || !!packLoadError" @click="updatePackPreset()">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.25 2.5h7.4l2.85 2.85v7.4a.75.75 0 0 1-.75.75h-9.5a.75.75 0 0 1-.75-.75v-9.5a.75.75 0 0 1 .75-.75Z"/><path d="M5.25 2.5v3.25h4.75V2.5"/><path d="M5.25 13.5V9h5.5v4.5"/></svg>
+                </button>
+                <button type="button" class="btn btn-icon pd-preset-icon-btn" aria-label="重命名当前预设" title="重命名当前预设" :disabled="packBusy || !!packLoadError" @click="renamePackPreset()">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 13.25h4.25"/><path d="M11.15 3.1a1.5 1.5 0 0 1 2.12 2.12L6.15 12.35 3 13.25l.9-3.15 7.25-7Z"/></svg>
+                </button>
+                <button type="button" class="btn btn-icon pd-preset-icon-btn is-danger" aria-label="删除当前预设" title="删除当前预设" :disabled="packBusy || !!packLoadError" @click="deletePackPreset()">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.75 4.25h10.5"/><path d="M5.75 4.25V3a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75v1.25"/><path d="M4.25 4.25 5 12.85a.9.9 0 0 0 .9.9h4.2a.9.9 0 0 0 .9-.9l.75-8.6"/></svg>
+                </button>
+              </span>
+            </div>
+          </div>
+
+          <div class="pd-preset-error" v-if="packLoadError" role="alert">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.85v3.65"/><circle cx="8" cy="11.1" r=".65" fill="currentColor" stroke="none"/></svg>
+            <span class="pd-preset-error-text" :title="String(packLoadError)">{{typeof packLoadError === 'string' ? packLoadError : '输出预设加载失败'}}</span>
+            <button type="button" class="btn btn-sm pd-preset-retry" :disabled="packBusy" @click="loadPackPresets()">重试</button>
+          </div>
+        </div>
 
         <div class="pd-body">
           <nav class="pd-nav" ref="packNav" role="tablist" aria-label="包装分区">
@@ -2526,6 +2674,7 @@
                 <span class="pd-sum-k">{{it.k}}</span>
                 <span class="pd-sum-v" :class="{mono: it.mono}" :title="it.title || it.v">{{it.v}}</span>
               </div>
+              <div class="pd-sum-file" v-if="packScopeSummary" :title="packScopeSummary">{{packScopeSummary}}</div>
               <div class="pd-sum-file" v-if="nameRuleRows.length">按素材加字 · {{nameRuleRows.length}} 条规则</div>
               <div class="pd-sum-file" v-else :title="taskNamePreview">文件名 {{taskNamePreview || "—"}}</div>
               <div class="pd-sum-actions">
@@ -3246,13 +3395,19 @@
 
   <!-- ==================== 成片预览弹窗 ==================== -->
   <div class="modal" v-if="taskPreviewItem" role="dialog" aria-modal="true" aria-labelledby="preview-title" @click.self="closeTaskPreview">
-    <div class="modal-box large">
+    <div class="modal-box large res-preview-box">
       <div class="modal-head">
-        <h2 id="preview-title">{{taskPreviewItem.name}}</h2>
-        <span class="badge green">成片</span>
-        <button class="btn btn-icon" aria-label="关闭" @click="closeTaskPreview">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-        </button>
+        <h2 id="preview-title" :title="taskPreviewItem.name">{{taskPreviewItem.name}}</h2>
+        <div class="res-pv-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm res-pv-jy-btn" ref="jyPreviewButton"
+                  @click="jyPreview(taskPreviewItem.task_id, [taskPreviewItem.id])">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M10 14 20 4M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+            <span>在剪映中编辑</span>
+          </button>
+          <button type="button" class="btn btn-icon" aria-label="关闭" @click="closeTaskPreview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
       <div class="preview-body">
         <div class="video-area">
@@ -3261,9 +3416,8 @@
                         @failed="showToast('无法播放成片，请检查结果文件','err')"></video-player>
           <div class="ui-chapter-wrap" v-if="uiChapterItems.length">
             <div class="ui-chapter-meta">
-              <span><strong>成片章节</strong> · {{taskPreviewSegs.length}} 段</span>
-              <span class="ui-chapter-est" v-if="taskPreviewSegs.some(s=>s.estimated)">旧记录估算坐标</span>
-              <span>{{videoClock(taskPreviewItem.duration)}}</span>
+              <span>章节跳转</span>
+              <span class="ui-chapter-est" v-if="taskPreviewSegs.some(s=>s.estimated)">估算坐标</span>
             </div>
             <div class="ui-chapter-bar" ref="uiChapterBar" role="group" aria-label="成片章节进度条" @mouseleave="uiChapterLeave">
               <button type="button" class="ui-chapter-seg" v-for="ch in uiChapterItems" :key="ch.key"
@@ -3284,21 +3438,29 @@
           </div>
         </div>
         <div class="preview-side">
-          <button type="button" class="btn btn-ghost" ref="jyPreviewButton"
-                  @click="jyPreview(taskPreviewItem.task_id, [taskPreviewItem.id])">在剪映中编辑</button>
-          <div class="dl">
-            <div><label>时长</label><span>{{videoClock(taskPreviewItem.duration)}}</span></div>
-            <div><label>比例</label><span>{{taskPreviewItem.ratio}}</span></div>
-            <div><label>片段</label><span>{{taskPreviewSegs.length}} 段</span></div>
-            <div v-if="taskPreviewSegs[0]?.seq"><label>计划</label><span>条目 {{taskPreviewSegs[0].item_index+1}} · 第 {{taskPreviewSegs[0].seq}} 条 · 第 {{taskPreviewSegs[0].round}} 轮</span></div>
+          <div class="res-pv-meta">
+            <div class="res-pv-meta-row">
+              <span>{{videoClock(taskPreviewItem.duration)}}</span>
+              <i aria-hidden="true">·</i>
+              <span>{{taskPreviewItem.ratio}}</span>
+              <i aria-hidden="true">·</i>
+              <span>{{taskPreviewSegs.length}} 段</span>
+            </div>
+            <div class="res-pv-meta-sub" v-if="taskPreviewSegs[0]?.seq"
+                 :title="'条目 ' + (taskPreviewSegs[0].item_index+1) + ' · 第 ' + taskPreviewSegs[0].seq + ' 条 · 第 ' + taskPreviewSegs[0].round + ' 轮'">
+              条目 {{taskPreviewSegs[0].item_index+1}} · 第 {{taskPreviewSegs[0].seq}} 条 · 第 {{taskPreviewSegs[0].round}} 轮
+            </div>
           </div>
-          <small class="note" v-if="taskPreviewSegs.some(s=>s.estimated)">旧记录缺少成片坐标，跳转时间为估算值。</small>
+          <small class="note res-pv-note" v-if="taskPreviewSegs.some(s=>s.estimated)">旧记录缺少成片坐标，跳转时间为估算值。</small>
           <div class="seg-strip">
             <div class="seg-item" v-for="(s, i) in taskPreviewSegs" :key="i" v-clickable :aria-pressed="taskPreviewSegOn===i"
                  :class="{on: taskPreviewSegOn===i}" @click="taskPreviewSeek(i)">
               <div class="si-main">
-                <div class="t"><span class="gletter" :class="s.letter" style="width:18px;height:18px;font-size:11px">{{s.letter}}</span> <b>{{s.slot}}</b></div>
-                <div class="m">{{s.name}} · {{videoClock(s.cumEnd-s.cumStart)}}<span v-if="s.trim_in != null"> · 裁剪</span></div>
+                <div class="t">
+                  <span class="gletter" :class="s.letter">{{s.letter}}</span>
+                  <b :title="s.slot">{{s.slot}}</b>
+                </div>
+                <div class="m" :title="s.name">{{s.name}} · {{videoClock(s.cumEnd-s.cumStart)}}<span v-if="s.trim_in != null"> · 裁剪</span></div>
                 <div v-if="s.start!=null || s.trim_in!=null" class="m source-code">来源 #{{s.source_id ?? s.media_id}} · {{videoClock(s.start ?? s.trim_in)}}–{{videoClock(s.end ?? s.trim_out)}}{{s.cross_ratio ? ' · 跨比例' : ''}}</div>
               </div>
               <span class="si-tc">{{videoClock(s.cumStart)}}</span>
@@ -3347,7 +3509,7 @@
              @keydown.enter.prevent="!musicUpload.busy && pickMusicFiles()"
              @keydown.space.prevent="!musicUpload.busy && pickMusicFiles()"
              @dragover="uiOnMusicDragOver" @dragleave="onMusicDragLeave" @drop="uiOnMusicDrop">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          <dawn-drop-zone class="dawn-dz-music" :active="musicUpload.dragOver" :busy="musicUpload.busy"></dawn-drop-zone>
           <b>{{musicUpload.dragOver ? '松开加入导入队列' : '把音乐拖到这里'}}</b>
           <span>支持 MP3 / WAV / M4A / AAC / FLAC · 单文件 ≤ 50MB · 仅导入音乐库</span>
         </div>
@@ -3682,38 +3844,44 @@
       </div>
       <template v-if="jyCheck">
         <div class="modal-body" :aria-busy="jyCheck.loading">
-          <p class="jy-lead">每条成片生成一个独立工程，包含用到的完整候选文件和被裁掉的内容。拆条素材只带完整拆条文件。</p>
-          <p v-if="jyDesktop" class="note">请先回到剪映专业版 12.0.0 及以上版本的首页，确认草稿区有「导入外部剪映草稿」。<strong>停在编辑页时，剪映可能不会导入。</strong>系统可能要求确认。</p>
-          <p v-else class="note">当前环境仅生成本地工程包。请在剪映首页手动导入。</p>
-          <p v-if="jyCheck.repeat" class="rename-err">
+          <p v-if="jyDesktop" class="jy-lead">请先回到剪映专业版 12.0.0 及以上版本的首页（确认草稿区有「导入外部剪映草稿」）。<strong>停在编辑页时可能不会导入</strong>，系统可能要求确认。</p>
+          <p v-else class="jy-lead">当前环境仅生成本地工程包，请在剪映专业版 12.0.0 及以上版本的首页手动导入。</p>
+          <p v-if="jyCheck.repeat" class="rename-err jy-alert">
             已有成片生成过工程包。{{jyDesktop ? '请先核对剪映任务列表，再次发送可能生成重复草稿。' : '继续会生成新副本并额外占用磁盘空间。'}}
           </p>
-          <p class="note mt2" role="status" v-if="jyCheck.loading">正在检查素材和可用空间…</p>
+          <p class="note jy-status-note" role="status" v-if="jyCheck.loading">正在检查素材和可用空间…</p>
           <template v-else-if="jyCheck.items.length">
             <div class="jy-summary">
-              <strong>可用 {{jyUsable}} / {{jyCheck.items.length}} 条</strong>
-              <span>预计占用 {{fmtSize(jyCheck.total_bytes)}} · 工作盘可用 {{fmtSize(jyCheck.free_bytes)}}</span>
               <div class="ui-jy-check-chips" v-if="uiJyCheckCounts">
-                <span class="ui-jy-chip is-ok">可用 {{jyUsable}}</span>
+                <span class="ui-jy-chip is-ok">可用 {{jyUsable}} / {{jyCheck.items.length}}</span>
                 <span class="ui-jy-chip is-warn" v-if="uiJyCheckCounts.warned">含警告 {{uiJyCheckCounts.warned}}</span>
                 <span class="ui-jy-chip is-block" v-if="uiJyCheckCounts.blocked">阻断不可发 {{uiJyCheckCounts.blocked}}</span>
               </div>
-              <p>剪映解包还需额外空间。请保留工程包，避免草稿素材离线。</p>
+              <strong v-else>可用 {{jyUsable}} / {{jyCheck.items.length}} 条</strong>
+              <span class="jy-summary-space">预计 {{fmtSize(jyCheck.total_bytes)}} · 工作盘可用 {{fmtSize(jyCheck.free_bytes)}}</span>
             </div>
-            <p v-if="jyNoSpace" class="rename-err" role="alert">工作盘空间不足，请减少选择后再试。</p>
-            <div v-for="item in jyReport" :key="item.id" class="jy-row">
-              <div class="jy-name"><strong>{{item.name || '成片 #' + item.id}}</strong>
-                <span>{{item.error ? '不可用' : fmtSize(item.bytes)}}</span>
+            <p v-if="jyNoSpace" class="rename-err jy-alert" role="alert">工作盘空间不足，请减少选择后再试。</p>
+            <div class="jy-list">
+              <div v-for="item in jyReport" :key="item.id" class="jy-row" :class="{'is-blocked': !!item.error}">
+                <div class="jy-name">
+                  <strong :title="item.name || '成片 #' + item.id">{{item.name || '成片 #' + item.id}}</strong>
+                  <span>{{item.error ? '不可用' : fmtSize(item.bytes)}}</span>
+                </div>
+                <p class="rename-err" v-if="item.error">{{item.error}}</p>
+                <p class="note" v-for="(warning,i) in item.warnings" :key="i">{{warning}}</p>
               </div>
-              <p class="rename-err" v-if="item.error">{{item.error}}</p>
-              <p class="note" v-for="(warning,i) in item.warnings" :key="i">{{warning}}</p>
             </div>
           </template>
+          <details class="jy-details">
+            <summary>工程包与工作盘说明（含完整源文件及被裁部分、请保留工程包）</summary>
+            <p>每条成片生成独立工程，包含用到的完整候选源文件及被裁掉部分；拆条素材只带完整拆条文件。</p>
+            <p>剪映解包还需额外工作盘空间。导入后请保留工程包，避免草稿素材离线。</p>
+          </details>
           <label v-if="jyNeedsAck && !jyCheck.loading && !jyCheck.error && !jyNoSpace" class="jy-warning-ack">
             <input type="checkbox" v-model="jyCheck.acknowledged" :disabled="jyCheck.starting"/>
             <span>我已核对上述警告，继续处理可用项</span>
           </label>
-          <p v-if="jyCheck.error" class="rename-err" role="alert">{{jyCheck.error}}</p>
+          <p v-if="jyCheck.error" class="rename-err jy-alert" role="alert">{{jyCheck.error}}</p>
         </div>
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" :disabled="jyCheck.starting" @click="jyClose">{{jyCheck.fromQueue ? '返回队列' : '取消'}}</button>
@@ -3728,23 +3896,26 @@
       </template>
       <template v-else>
         <div class="modal-body">
-          <p class="jy-lead" v-if="jyDesktop">「已发起导入」只表示系统已接收请求。请回到剪映首页核对任务列表和本地草稿。确认没有正在导入或已完成的同名工程后，再逐条重试。</p>
-          <p class="note" v-if="jyDesktop && isMac">若剪映显示两张同名卡片，它们可能指向同一份草稿。请暂停重发，先核对保存位置。位置相同时请勿删除任一张。</p>
-          <p class="note">手动导入请在剪映首页的草稿区选择「… → 导入外部剪映草稿」，打开对应的 .otioz 文件。</p>
-          <p class="note">工程包保存在 WAMX 数据目录的 jianying 文件夹中。取消会保留已生成的包，重启后不会自动重发。</p>
+          <p class="jy-lead" v-if="jyDesktop">「已发起导入」只表示系统已接收请求。请回到剪映首页核对任务列表和本地草稿，确认没有同名工程后再逐条重试。</p>
+          <p class="note jy-caution" v-if="jyDesktop && isMac">若剪映显示两张同名卡片，它们可能指向同一份草稿。请暂停重发并先核对保存位置，位置相同时请勿删除任一张。</p>
+          <details class="jy-details">
+            <summary>手动导入与工程包位置说明</summary>
+            <p>手动导入请在剪映首页的草稿区选择「… → 导入外部剪映草稿」，打开对应的 .otioz 文件。</p>
+            <p>工程包保存在 WAMX 数据目录的 jianying 文件夹中。取消会保留已生成的包，重启后不会自动重发。</p>
+          </details>
           <section v-for="job in jyJobs" :key="job.job_id" class="jy-batch">
             <div class="jy-name">
               <strong>任务 #{{job.task_id}} · {{job.items.length}} 条</strong>
               <button type="button" v-if="job.items.some(item => jyCanCancel(job,item))" class="btn btn-sm btn-ghost"
                       :disabled="job.cancellingRest" @click="jyCancelRest(job)">取消未发送项</button>
             </div>
-            <p v-if="job.error" class="rename-err" role="alert">{{job.error}}</p>
-            <p class="note" v-if="job.paused && jyDesktop && job.items.some(item => ['queued','packing','ready'].includes(item.state))">
+            <p v-if="job.error" class="rename-err jy-alert" role="alert">{{job.error}}</p>
+            <p class="note jy-caution" v-if="job.paused && jyDesktop && job.items.some(item => ['queued','packing','ready'].includes(item.state))">
               本批自动发送已暂停，已生成的工程包仍可手动导入。
             </p>
-            <div class="jy-row" v-for="item in job.items" :key="item.id">
+            <div class="jy-row" v-for="item in job.items" :key="item.id" :class="{'is-blocked': !!(job.issues[item.id] || item.error)}">
               <div class="jy-name">
-                <strong>{{item.name || '成片 #' + item.id}}</strong>
+                <strong :title="item.name || '成片 #' + item.id">{{item.name || '成片 #' + item.id}}</strong>
                 <span role="status">{{jyStatus(job,item)}}</span>
               </div>
               <p class="rename-err" v-if="job.issues[item.id] || item.error">{{job.issues[item.id] || item.error}}</p>
@@ -3815,21 +3986,6 @@
     </div>
   </div>
 
-  <!-- B 成片多选批量条 -->
-  <div class="batch-bar" v-if="resSelMode && nav==='task' && taskTab==='r'" v-show="!jyPanel" role="toolbar" aria-label="成片批量操作">
-    <span class="batch-cnt">已选 <b>{{resSelected.length}}</b> / {{taskResults.length}}</span>
-    <button type="button" class="bbtn" title="全选（Ctrl/⌘+A）" @click="resSelectAllVisible">全选</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" :disabled="!resSelected.length" @click="openResRename">重命名</button>
-    <button type="button" class="bbtn" :disabled="!resSelected.length" @click="resToLibrary">回传素材库</button>
-    <button type="button" class="bbtn" :disabled="!taskSel || !resSelected.length"
-            @click="jyPreview(taskSel.id, resSelected)">发送到剪映（{{resSelected.length}}）</button>
-    <button type="button" class="bbtn" :disabled="!resSelected.length" @click="resExportManifest(true)">导出清单</button>
-    <button type="button" class="bbtn danger" :disabled="!resSelected.length" title="删除（多选态可按 Delete）" @click="resBatchDelete">删除</button>
-    <span class="bb-sep"></span>
-    <button type="button" class="bbtn" @click="exitResSelectMode">取消</button>
-  </div>
-
   <!-- 批量标签弹窗：可勾选现有标签 + 输入新标签 -->
   <div class="modal" v-if="batchTagOpen" role="dialog" aria-modal="true" aria-labelledby="batch-tag-title" @click.self="batchTagOpen=false">
     <div class="modal-box batch-tag-box">
@@ -3886,7 +4042,7 @@
     <span class="ui-jy-pill-open">查看队列</span>
   </button>
   <!-- v4.64：临时通知统一进黑卡；黑卡被弹窗 / 全屏抽屉遮挡或筛选栏收起时，同一通知浮在黑卡位置 -->
-  <div class="bc-notice" ref="bcNotice" v-if="bcFloat" :class="[bcFloatKind, { dock: dockMode, stack: bcFloatStack }]" role="status" aria-live="polite">
+  <div class="bc-notice" ref="bcNotice" v-if="bcFloat" :class="[bcFloatKind, { dock: dockMode && nav!=='vora', 'vora-notice': nav==='vora', stack: bcFloatStack }]" role="status" aria-live="polite">
     <svg v-if="bcFloatKind==='ok'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
     <svg v-else-if="bcFloatKind==='err'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
     <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8h.01"/></svg>
@@ -3999,6 +4155,9 @@
 <script src="/static/jianying.js"></script>
 <script src="/static/clip-export.js"></script>
 <script src="/static/ui-interactions.js"></script>
+<script src="/static/vora.js"></script>
+<script src="/static/pack-presets.js"></script>
+<script src="/static/vendor/dawnui/dawn-controls.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/frame.js"></script>
 </body>

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "vora",
+  "description": "仅 WAMX 主界面可用默认浏览器打开固定的 Vora 官网页面。",
+  "local": false,
+  "webviews": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*/"] },
+  "permissions": ["allow-open-vora-url"]
+}

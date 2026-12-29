@@ -29,7 +29,7 @@ function historyScope(item) {
 }
 
 const app = createApp({
-  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace, uiInteractions],
+  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace, uiInteractions, voraWorkspace, packPresets, dawnControls],
   data() {
     return {
       nav: "lib",
@@ -335,11 +335,13 @@ const app = createApp({
       return check;
     },
     taskCanStart() {
-      return !this.uiStepDrag && !this.uiStepEdit && !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
+      return (this.taskReplay || (this.packLoaded && !this.packBusy && !this.packLoadError))
+        && !this.uiStepDrag && !this.uiStepEdit && !this.taskStarting && !this.taskLoading && !this.taskError && this.taskPlanValid
         && !this.taskCheck.busy && !this.taskCheck.error && !this.taskCheck.blocked
         && this.taskCheck.ready > 0 && !this.invalidMusic.length && !this.clipMusicIssue && !this.nameRuleIssue;
     },
     taskStartNote() {
+      if (!this.taskReplay && this.packLoadError) return this.packLoadError;
       if (!this.packCount) return "请先选择框架、条数和成片尺寸";
       if (this.packCount > 100) return "计划超过单任务 100 条上限";
       if (this.taskCheck.error) return "请返回创建任务，重新检查候选";
@@ -360,15 +362,21 @@ const app = createApp({
     },
     invalidMusic() {
       const music = this.taskReplay?.music || this.taskMusic;
-      if (!music.enabled) return [];
+      if (this.taskReplay) {
+        const entries = [music, ...this.taskReplay.items.map(it => it.music)];
+        return entries.flatMap(m => m?.enabled ? m.singles || [] : []).filter(s =>
+          !this.taskPlanItems[s.item_index] || this.taskPlanItems[s.item_index].count < s.seq);
+      }
+      if (!this.packUsesMusic && !this.packSettingsFor("").taskMusic.enabled) return [];
       return (music.singles || []).filter(s => {
-        const i = this.taskReplay ? s.item_index : this.singleMusicIndex(s);
+        const i = this.singleMusicIndex(s);
         return i < 0 || !this.taskPlanItems[i] || this.taskPlanItems[i].count < s.seq;
       });
     },
     activeClipMusic() {
-      const music = this.taskReplay?.music || this.taskMusic;
-      return music.enabled ? (music.clips || []) : [];
+      if (!this.taskReplay) return this.packUsesMusic || this.packSettingsFor("").taskMusic.enabled ? this.taskMusic.clips : [];
+      const { music, items } = this.taskReplay;
+      return [music, ...items.map(it => it.music)].flatMap(m => m?.enabled ? m.clips || [] : []);
     },
     clipMusicTargets() {
       const targets = new Map();
@@ -385,12 +393,18 @@ const app = createApp({
       return targets;
     },
     invalidClipMusic() {
-      return this.clipMusicTargets ? this.activeClipMusic.filter(c => !this.clipMusicTargets.has(c.media_id)) : [];
+      if (!this.clipMusicTargets) return [];
+      return this.activeClipMusic.filter(c => {
+        const owner = this.taskReplay?.items.find(it => it.music?.clips?.includes(c));
+        return owner ? !this.hasPackClip(owner.framework_id, c.media_id) : !this.clipMusicTargets.has(c.media_id);
+      });
     },
     clipMusicChoices() {
       if (!this.invalidClipMusic.length) return [];
       const used = new Set(this.activeClipMusic.map(x => x.media_id));
-      return [...this.clipMusicTargets.values()].filter(c => !used.has(c.media_id));
+      const owners = this.taskReplay?.items.filter(it => it.music?.clips?.some(c => this.invalidClipMusic.includes(c))) || [];
+      return [...this.clipMusicTargets.values()].filter(c => !used.has(c.media_id)
+        && owners.every(it => this.hasPackClip(it.framework_id, c.media_id)));
     },
     clipMusicIssue() {
       if (!this.clipMusicTargets) {
@@ -403,15 +417,7 @@ const app = createApp({
       return { create: this.taskReplay ? "重跑前确认" : "创建任务", q: "任务队列", r: "已生成片" }[this.taskTab];
     },
     /* v4.58：命名模板（预设 → 模板字符串；自定义用输入框） */
-    taskNameTplResolved() {
-      if (this.taskNamePreset === "custom") return (this.taskNameTpl || "").trim();
-      const map = {
-        default: "{框架}_{序号}_{比例}",
-        date: "{日期}_{框架}_{序号}_{比例}",
-        short: "{框架}_{比例}_{序号}",
-      };
-      return map[this.taskNamePreset] || map.default;
-    },
+    taskNameTplResolved() { return packTemplate(this); },
     // 同一个素材可在不同槽位用不同的裁剪，绑定按候选 ID 保留。
     nameGroups() {
       const groups = [];
@@ -450,10 +456,15 @@ const app = createApp({
       return rows;
     },
     nameRuleIssue() {
-      if (this.taskReplay || this.taskNamePreset !== "custom") return "";
+      if (this.taskReplay) return "";
       if (this.namePicker?.ids.length) return "请在输出规格中保存或取消候选选择";
-      if (this.nameRuleRows.some(r => r.invalid)) return "按素材加字有失效候选，请重新选择或移除规则";
-      if (this.nameRuleRows.some(r => !r.rule.text.trim())) return "请填写按素材添加的文字或移除规则";
+      for (const rule of this.taskNameRules) {
+        for (const t of rule.targets) {
+          if (!this.musicSingleItems.some(f => f.id === t.fid) || this.packSettingsFor(t.fid).taskNamePreset !== "custom") continue;
+          if (this._fwDetails[t.fid]?.slots && !this.nameCandidateMap.get(t.id)?.available) return "按素材加字有失效候选，请重新选择或移除规则";
+          if (!rule.text.trim()) return "请填写按素材添加的文字或移除规则";
+        }
+      }
       return "";
     },
     nameUsedIds() {
@@ -531,8 +542,7 @@ const app = createApp({
     /* 参考帧候选：本任务已勾选框架 → slots.candidates（可用、按素材与旧裁点去重） */
     subRefCands() {
       const out = [], seen = new Set();
-      for (const f of this.taskFws) {
-        if (!f.checked) continue;
+      for (const f of this.packEditingFrameworks) {
         const d = this._fwDetails[f.id];
         if (!d || !d.slots) continue;
         for (const slot of d.slots) {
@@ -645,6 +655,7 @@ const app = createApp({
       const rows = [];
       if (this.taskSum > 100) return rows;
       this.musicSingleItems.forEach((f, idx) => {
+        if (this.packScope && this.packScope !== String(f.id)) return;
         for (let seq = 1; seq <= (f.count || 0); seq++) {
           const ov = this.taskMusic.singles.find(s => this.singleMusicIndex(s) === idx && s.seq === seq);
           const batchOv = this.taskMusic.batch.find(b => b.framework_id === f.id);
@@ -667,7 +678,7 @@ const app = createApp({
       return this.musicSingleRows;
     },
     musicBatchRows() {
-      return this.taskFws.filter(f => f.checked).map(f => {
+      return this.packEditingFrameworks.map(f => {
         const ov = this.taskMusic.batch.find(b => b.framework_id === f.id);
         const has = !!(ov && ov.track_ids.length);
         return { fw: f, ov: has ? ov : null, count: (f.count || 0) * (this.taskRatios.length || 1),
@@ -677,7 +688,7 @@ const app = createApp({
     musicClipRows() {
       const out = [];
       const seen = new Set();
-      for (const f of this.taskFws.filter(x => x.checked)) {
+      for (const f of this.packEditingFrameworks) {
         const d = this._fwDetails[f.id];
         if (!d) continue;
         for (const slot of d.slots || []) {
@@ -806,7 +817,7 @@ const app = createApp({
       return !this.libOrigin && !this.favorites && this.folder === null && this.tag === null && !this.kind && !this.status && !this.unfiled;
     },
     pageTitle() {
-      return { lib: "素材库", fw: "框架库", music: "音乐库", task: "任务后台" }[this.nav] || "";
+      return { lib: "素材库", fw: "框架库", music: "音乐库", task: "任务后台", vora: "Vora Agent" }[this.nav] || "";
     },
     pageMeta() {
       if (this.nav === "lib") {
@@ -964,11 +975,11 @@ const app = createApp({
       return (this.nav === "lib" && this.importBusy) || (this.nav === "task" && this.taskStats.running > 0);
     },
     bcFloat() {
-      return !!(this.bcReceipt && (this.dialogDepth > 0 || this.settingsOpen || !this.sideOpen || this.bcCardBusy));
+      return !!(this.bcReceipt && (this.dialogDepth > 0 || this.settingsOpen || !this.sideVisible || this.bcCardBusy));
     },
     /* 出片中 / 导入中：黑卡本身要留着显示进度与入口，浮层通知叠在卡上方；其余遮挡场景贴卡原位 */
     bcFloatStack() {
-      return !!(this.bcFloat && this.sideOpen && !this.dialogDepth && !this.settingsOpen && this.bcCardBusy);
+      return !!(this.bcFloat && this.sideVisible && !this.dialogDepth && !this.settingsOpen && this.bcCardBusy);
     },
     bcFloatKind() {
       return (this.bcReceipt && this.bcReceipt.kind) || "info";
@@ -1019,7 +1030,7 @@ const app = createApp({
 
     taskSelectionKey() { this.namePicker = null; this.ensureFwDetails(); },
     taskNameRules: { deep: true, handler() { this.refreshNamePreview(); } },
-    taskPlan() { if (this.nameRuleRows.length) this.refreshNamePreview(); },
+    taskPlan() { if (this.nameRuleRows.length || this.packScope) this.refreshNamePreview(); },
     taskPlanBaseKey() { this.planApprovals = {}; },
     taskPlanKey() { this.requestPlan(); },
     taskTab() {
@@ -1413,6 +1424,7 @@ const app = createApp({
       this.license.activating = !!busy;
     },
     toggleSide() {
+      if (this.nav === "vora") return;
       this.sideOpen = !this.sideOpen;
       this.moreOpen = false;
       try { localStorage.setItem("wamx-side", this.sideOpen ? "open" : "collapsed"); } catch (e) {}
@@ -1450,14 +1462,14 @@ const app = createApp({
       this.$nextTick(() => {
         const pill = this.$refs.navPill;
         if (!pill) return;
-        const i = ["lib", "fw", "music", "task"].indexOf(this.nav);
+        const i = ["lib", "fw", "music", "task", "vora"].indexOf(this.nav);
         pill.style.transform = "translateY(" + (Math.max(0, i) * 44) + "px)";
       });
     },
     moveNavPill() {
       const pill = this.$refs.navPill;
       if (!pill) return;
-      const i = ["lib", "fw", "music", "task"].indexOf(this.nav);
+      const i = ["lib", "fw", "music", "task", "vora"].indexOf(this.nav);
       const toY = Math.max(0, i) * 44;
       let fromY = toY;
       try { fromY = new DOMMatrixReadOnly(getComputedStyle(pill).transform).m42; } catch (e) {}
@@ -1492,11 +1504,11 @@ const app = createApp({
       });
     },
     dockEnter(i, name, e) {
+      const el = e && e.currentTarget;
       this.dockHoverIdx = i;
       this.dockTip = name;
       this.$nextTick(() => {
         const dock = document.querySelector(".dock");
-        const el = e && e.currentTarget;
         if (!dock || !el) return;
         const dr = dock.getBoundingClientRect(), er = el.getBoundingClientRect();
         this.dockTipX = (er.left + er.width / 2) - dr.left;
@@ -3493,19 +3505,18 @@ const app = createApp({
       this.showToast("已恢复整首", "ok");
     },
     /* 提交 payload：显式字段 + 当前任务范围内的覆盖层；未启用传 {} */
-    taskMusicPayload() {
-      const m = this.taskMusic;
+    taskMusicPayload(m = this.taskMusic, onlyIndex = null) {
       if (!m.enabled || !m.track_ids.length) return {};
-      const checked = this.taskFws.filter(f => f.checked && f.count > 0);
-      const batch = (m.batch || [])
+      const checked = this.musicSingleItems.filter((f, i) => onlyIndex == null ? !this.hasPackOverride(f.id) : i === onlyIndex);
+      const batch = this.taskMusic.batch
         .filter(b => b.track_ids && b.track_ids.length && checked.some(f => f.id === b.framework_id))
         .map(b => ({ framework_id: b.framework_id, track_ids: [...b.track_ids] }));
-      const singles = (m.singles || []).map(s => ({
+      const singles = this.taskMusic.singles.filter(s => checked.includes(this.musicSingleItems[this.singleMusicIndex(s)])).map(s => ({
         item_index: this.singleMusicIndex(s), seq: s.seq, track_ids: [...s.track_ids],
       }));
       // 失效目标在出片前由用户处理，不能在组装请求时悄悄丢掉。
-      const clips = (m.clips || [])
-        .filter(c => c.track_ids && c.track_ids.length)
+      const clips = this.taskMusic.clips
+        .filter(c => c.track_ids?.length && checked.some(f => this.hasPackClip(f.id, c.media_id)))
         .map(c => ({ media_id: c.media_id, track_ids: [...c.track_ids] }));
       return {
         enabled: true,
@@ -3640,8 +3651,7 @@ const app = createApp({
       this.taskSubtitle.block.box = this.normalizeSubBox(next);
     },
     /* 提交 payload：始终显式提交全量字段（不依赖后端默认；遮挡 UI 默认开） */
-    taskSubtitlePayload() {
-      const s = this.taskSubtitle;
+    taskSubtitlePayload(s = this.taskSubtitle) {
       const b = this.normalizeSubBox(s.block.box);
       return {
         block: { en: !!s.block.en, style: s.block.style,
@@ -4128,13 +4138,22 @@ const app = createApp({
     removeInvalidMusic() {
       const music = this.taskReplay?.music || this.taskMusic;
       const invalid = this.invalidMusic;
-      music.singles = music.singles.filter(s => !invalid.includes(s));
+      for (const entry of [music, ...(this.taskReplay?.items || []).map(it => it.music)]) {
+        if (entry?.singles) entry.singles = entry.singles.filter(s => !invalid.includes(s));
+      }
+    },
+    hasPackClip(fid, mid) {
+      return this._fwDetails[fid]?.slots?.some(slot => slot.candidates.some(c =>
+        c.available && c.media_id === mid && ["a", "b", "c"].includes(c.letter)));
     },
     repairClipMusic(oldId, newId) {
-      const music = this.taskReplay?.music || this.taskMusic;
-      if (!newId) music.clips = music.clips.filter(c => c.media_id !== oldId);
-      else if (this.clipMusicChoices.some(c => c.media_id === newId)) {
-        music.clips = music.clips.map(c => c.media_id === oldId ? { ...c, media_id:newId } : c);
+      const invalid = this.invalidClipMusic.filter(c => c.media_id === oldId);
+      if (newId && !this.clipMusicChoices.some(c => c.media_id === newId)) return;
+      const entries = this.taskReplay ? [this.taskReplay.music, ...this.taskReplay.items.map(it => it.music)] : [this.taskMusic];
+      for (const m of entries) {
+        if (!m?.clips) continue;
+        m.clips = newId ? m.clips.map(c => invalid.includes(c) ? { ...c, media_id: newId } : c)
+          : m.clips.filter(c => !invalid.includes(c));
       }
     },
     invalidMusicLabel(s) {
@@ -4167,7 +4186,7 @@ const app = createApp({
       this.fwCheckTarget = null;
       this.taskLoading = true; this.taskError = "";
       try {
-        await this.taskLoadFws();
+        await Promise.all([this.taskLoadFws(), this.packLoaded ? null : this.loadPackPresets()]);
         this.refreshPlan();
         await this.taskLoadList(true);
         if (this.taskTab !== "create") await this.taskLoadResults();
@@ -4267,27 +4286,28 @@ const app = createApp({
       this.taskVary = { speed: false, mirror: false, zoom: false, color: false };
     },
     /* ── v4.58 输出与包装（字段名不变；v4.63 滑杆默认 20 / 50） ── */
-    nameOptions(fid) {
-      const name_rules = this.nameRuleRows.map(({ targets, rule }) => ({
-        candidate_ids: targets.filter(t => t.fid === fid).map(t => t.id),
+    nameOptions(fid, settings = this) {
+      const name_rules = settings.taskNamePreset !== "custom" ? [] : this.taskNameRules.map(rule => ({
+        candidate_ids: rule.targets.filter(t => t.fid === fid).map(t => t.id),
         text: rule.text, position: rule.position,
       })).filter(r => r.candidate_ids.length);
-      return { name_tpl: name_rules.length ? this.taskNameTpl : this.taskNameTplResolved, name_rules };
+      return { name_tpl: name_rules.length ? settings.taskNameTpl : packTemplate(settings), name_rules };
     },
-    taskOutputOpts(fid) {
+    taskOutputOpts(fid, settings) {
       return {
-        ...this.nameOptions(fid),
-        audio_norm: !!this.taskAudioNorm,
-        fill: this.taskFill,
-        cover_mode: this.taskCoverMode,
-        cover_sec: this.taskCoverMode === "sec" ? Math.max(0, Number(this.taskCoverSec) || 0) : 0,
-        watermark: this.taskWatermark.asset_id
-          ? { asset_id: this.taskWatermark.asset_id, position: this.taskWatermark.position,
-              scale: Math.round(Math.max(5, Math.min(30, Number(this.taskWmScale) || 20))),
-              opacity: Math.round(Math.max(10, Math.min(100, Number(this.taskWmOpacity) || 50))) }
+        ...this.nameOptions(fid, settings),
+        vary: Object.fromEntries(Object.keys(settings.taskVary).map(k => [k, settings.taskVary[k] ? settings.taskVaryLevels[k] : false])),
+        audio_norm: !!settings.taskAudioNorm,
+        fill: settings.taskFill,
+        cover_mode: settings.taskCoverMode,
+        cover_sec: settings.taskCoverMode === "sec" ? Math.max(0, Number(settings.taskCoverSec) || 0) : 0,
+        watermark: settings.taskWatermark.asset_id
+          ? { asset_id: settings.taskWatermark.asset_id, position: settings.taskWatermark.position,
+              scale: Math.round(Math.max(5, Math.min(30, Number(settings.taskWmScale) || 20))),
+              opacity: Math.round(Math.max(10, Math.min(100, Number(settings.taskWmOpacity) || 50))) }
           : {},
-        cta: this.taskCta.asset_id
-          ? { asset_id: this.taskCta.asset_id, seconds: Number(this.taskCta.seconds) || 3 }
+        cta: settings.taskCta.asset_id
+          ? { asset_id: settings.taskCta.asset_id, seconds: Number(settings.taskCta.seconds) || 3 }
           : {},
       };
     },
@@ -4303,6 +4323,7 @@ const app = createApp({
       const back = ev && ev.currentTarget;
       this._packFocusBack = (back && back.focus) ? back : document.activeElement;
       if (this.settingsOpen) this.closeSettings();
+      if (!this.packLoaded) this.loadPackPresets();
       this.packDrawerOpen = true;
       this.refreshNamePreview();
       this.ensurePackSection(this.packSec);
@@ -4315,6 +4336,7 @@ const app = createApp({
     },
     closePack() {
       if (!this.packDrawerOpen) return;
+      this.switchPackScope("");
       this.packDrawerOpen = false;
       this.setPackBackInert(false);
       const back = this._packFocusBack;
@@ -4455,24 +4477,26 @@ const app = createApp({
       this._namePreviewT = setTimeout(async () => {
         try {
           let d;
-          if (this.nameRuleRows.length) {
+          const index = this.musicSingleItems.findIndex(f => String(f.id) === this.packScope);
+          const planned = this.taskPlan?.key === this.taskPlanKey && this.taskPlan?.data;
+          if ((this.nameRuleRows.length && !this.packScope) || (index >= 0 && planned)) {
             if (this.taskPlan?.key !== this.taskPlanKey || !this.taskPlan?.data) {
               this.namePreviewError = this.taskCheck.busy ? "正在检查候选…" : "请先检查选片计划";
               return;
             }
             const items = this.taskPlanItems.map((it, i) => ({
-              ...it, ...this.taskPlan.data.items[i], ...this.nameOptions(it.framework_id),
+              ...it, ...this.taskPlan.data.items[i], ...this.nameOptions(it.framework_id, this.packSettingsFor(it.framework_id)),
             }));
-            d = await this.api("/api/naming/preview", { method: "POST", body: { items } });
+            d = await this.api("/api/naming/preview" + (index < 0 ? "" : "?item_index=" + index), { method: "POST", body: { items } });
           } else {
-            const fw = this.taskFws.find(f => f.checked) || this.taskFws[0];
+            const fw = this.taskFws.find(f => String(f.id) === this.packScope) || this.taskFws.find(f => f.checked) || this.taskFws[0];
             const q = new URLSearchParams({ tpl: this.taskNameTplResolved, framework: fw?.name || "框架",
-              ratio: this.taskRatios[0] || "9:16", seq: "1", item: "1" });
+              ratio: this.taskRatios[0] || "9:16", seq: "1", item: String(Math.max(1, index + 1)) });
             d = await this.api("/api/naming/preview?" + q.toString());
           }
           if (request !== this.namePreviewRequest) return;
-          this.nameSamples = d.samples || [];
-          this.taskNamePreview = d.name || this.nameSamples[0]?.name || "";
+          this.nameSamples = this.nameRuleRows.length ? d.samples || [] : [];
+          this.taskNamePreview = d.name || d.samples?.[0]?.name || "";
           this.taskNameUnknown = d.unknown || [];
           if (!this.taskNamePreview) this.namePreviewError = "暂无可出片的搭配";
         } catch (e) {
@@ -4590,23 +4614,34 @@ const app = createApp({
       this.taskCta = { asset_id: null, seconds: 3 };
       this.resetTaskMusic();
       this.resetTaskSubtitle();
-      this.refreshNamePreview();
+      this.packDrafts = {};
+      this.packScope = "";
+      this.restorePackForm();
     },
     async taskStart() {
       if (!this.taskCanStart) return;
       this.taskStarting = true;
       try {
         const replay = this.taskReplay;
-        const vary = Object.fromEntries(Object.keys(this.taskVary).map(k => [k, this.taskVary[k] ? this.taskVaryLevels[k] : false]));
-        const items = this.taskPlanItems.map((it,i) => {
+        const uniform = this.packSettingsFor("");
+        let usesUniform = false;
+        const items = this.taskPlanItems.map((it, i) => {
           const { selection_seed, selection_version, plan_digest } = this.taskPlan.data.items[i];
-          return { ...it, selection_seed, selection_version, plan_digest,
-            ...(replay ? {} : { vary, ...this.taskOutputOpts(it.framework_id) }) };
+          const item = { ...it, selection_seed, selection_version, plan_digest };
+          if (replay) return item;
+          const settings = this.packSettingsFor(it.framework_id);
+          Object.assign(item, this.taskOutputOpts(it.framework_id, settings));
+          if (this.hasPackOverride(it.framework_id)) {
+            item.music = this.taskMusicPayload(settings.taskMusic, i);
+            item.subtitle = this.taskSubtitlePayload(settings.taskSubtitle);
+          } else usesUniform = true;
+          return item;
         });
         const total = this.packCount;
         const body = replay
           ? { items, name: replay.name, music: replay.music, subtitle: replay.subtitle, output_dir: replay.output_dir }
-          : { items, music: this.taskMusicPayload(), subtitle: this.taskSubtitlePayload() };
+          : { items, music: usesUniform ? this.taskMusicPayload(uniform.taskMusic) : {},
+              subtitle: usesUniform ? this.taskSubtitlePayload(uniform.taskSubtitle) : {} };
         const d = await this.api("/api/tasks", { method: "POST", body });
         if (replay) this.taskReplay = null;
         else this.taskReset();
@@ -4809,6 +4844,8 @@ const app = createApp({
             fill: c.fill || "blur", cover_mode: c.cover_mode || "first", cover_sec: c.cover_sec || 0,
             watermark: c.watermark || {}, cta: c.cta || {},
           };
+          if (c.music != null) it.music = c.music;
+          if (c.subtitle != null) it.subtitle = c.subtitle;
           if (legacy) it.fixed_group = letter || c.fixed_group || "a";
           else it.group_scope = letter || c.group_scope;
           return it;
@@ -5031,7 +5068,7 @@ const app = createApp({
       const el = this.$refs.bc;
       const n = this.$refs.bcNotice;
       if (!el || !n) return;
-      if (!this.sideOpen) { n.style.left = ""; n.style.width = ""; n.style.bottom = ""; return; }
+      if (!this.sideVisible) { n.style.left = ""; n.style.width = ""; n.style.bottom = ""; return; }
       const r = el.getBoundingClientRect();
       const vh = window.innerHeight || document.documentElement.clientHeight;
       n.style.left = r.left + "px";

@@ -2,6 +2,7 @@
 
 只测试预览、选择快照与前端派发策略，不访问现有服务、素材库或剪映。
 """
+import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -68,13 +69,15 @@ window.vm = Vue.createApp({
 
 def prepare(browser):
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    one = html.split('<div class="preview-side">', 1)[1].split('<div class="dl">', 1)[0]
-    batch = html.split("<!-- B 成片多选批量条 -->", 1)[1].split("<!--", 1)[0]
+    one = re.search(r'<button\b[^>]*ref="jyPreviewButton".*?</button>', html, re.S).group()
+    batch = re.search(r'<footer class="lib-footer res-selection-footer".*?</footer>', html, re.S).group()
     panel = html.split('<!-- 单条和多选共用预检。', 1)[1].split("-->", 1)[1].split("<!--", 1)[0]
     page = browser.new_page(viewport={"width": 1024, "height": 700})
     page.route("**/*", lambda route: route.abort())
-    page.set_content(f'<div id="app">{one}{batch}{panel}</div>')
-    for style in ["tokens.css", "style.css"]:
+    # 使用真实的页脚父容器，让浮坞在成片网格上方展开。
+    page.set_content(f'<div id="app"><div class="task-side-panel">'
+                     f'{one}<div class="pane-pad"></div>{batch}</div>{panel}</div>')
+    for style in ["tokens.css", "style.css", "library.css", "results.css"]:
         page.add_style_tag(path=STATIC / style)
     for script in ["vendor/vue.global.prod.js", "jianying.js"]:
         page.add_script_tag(path=STATIC / script)
@@ -143,12 +146,18 @@ def main():
         browser = pw.chromium.launch()
         p = prepare(browser)
         queue = p.locator(".jy-box")
-        batch = p.locator(".batch-bar").get_by_text("发送到剪映")
-        expect(batch).to_be_disabled()
+        batch = p.get_by_role("toolbar", name="成片批量操作").get_by_role("button", name="发送到剪映")
+        expect(p.locator(".res-footer-count")).to_contain_text("已选 0 / 100")
+        expect(batch).to_have_count(0)
         assert p.evaluate("calls.length") == 0
         p.evaluate("ids => vm.resSelected = ids", SELECTED)
+        expect(batch).to_have_accessible_name("发送到剪映（5）")
+        p.evaluate("vm.taskSel = null")
+        expect(batch).to_be_disabled()
+        p.evaluate("vm.taskSel = { id: 7 }")
+        expect(batch).to_be_enabled()
         p.get_by_text("在剪映中编辑").click()
-        expect(queue.get_by_text("停在编辑页时，剪映可能不会导入。")).to_be_visible()
+        expect(queue.get_by_text("停在编辑页时可能不会导入")).to_be_visible()
         assert p.evaluate("calls[0]") == ["/api/tasks/8/jianying/preview", {"ids": [724]}]
         queue.get_by_text("取消", exact=True).click()
         batch.click()

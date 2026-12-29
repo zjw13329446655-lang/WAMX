@@ -1,6 +1,6 @@
 """v4.63 S3 布局壳 UI 验收（可独立复跑）。
 
-覆盖：左轨 4 项 + 音乐库页壳（S4 接入真实数据后为四态之一）/ 任务第一步瘦身（摘要条 + 紧凑换片卡）/
+覆盖：左轨 5 项 + 音乐库页壳（S4 接入真实数据后为四态之一）/ 任务第一步瘦身（摘要条 + 紧凑换片卡）/
 C 全屏抽屉（5 分区 + 摘要卡 + 底条 + 1024 折叠 + 键盘焦点 + 嵌套弹窗）/ 提交选片计划与原有包装字段 /
 素材库·框架库·任务页回归。
 
@@ -202,13 +202,13 @@ def run_1366_light(browser) -> None:
     goto_root(pg)
 
     navs = pg.locator(".rail-nav .rail-btn")
-    check("nav 左轨 4 项", navs.count() == 4, f"count={navs.count()}")
+    check("nav 左轨 5 项", navs.count() == 5, f"count={navs.count()}")
     music_btn = pg.locator(".rail-nav .rail-btn[aria-label='音乐库']")
     check("nav 音乐库图标为双八分音符（2 个圆音符）",
           music_btn.count() == 1 and music_btn.locator("svg circle").count() == 2)
-    check("nav 顺序 素材库/框架库/音乐库/任务后台",
+    check("nav 顺序 素材库/框架库/音乐库/任务后台/Vora Agent",
           pg.evaluate("[...document.querySelectorAll('.rail-nav .rail-btn')].map(b=>b.getAttribute('aria-label')).join('/')")
-          == "素材库/框架库/音乐库/任务后台")
+          == "素材库/框架库/音乐库/任务后台/Vora Agent")
 
     # 音乐库页壳（S4 后是真实数据页：四态之一 + 页头工具行）
     music_btn.click()
@@ -374,7 +374,9 @@ def run_1366_light(browser) -> None:
 
     # 分区内容：输出规格
     check("输出规格：命名预设/模板/文件名预览/统一响度",
-          pg.locator(".pd-select").count() == 1
+          pg.locator(".pd-select[aria-label=命名预设]").count() == 1
+          and pg.locator("select[aria-label=输出预设]").count() == 1
+          and pg.locator("select[aria-label=预设范围]").count() == 1
           and pg.locator(".pd-input").count() == 1
           and pg.locator(".pd-file").count() == 1
           and "mp4" in pg.locator(".pd-file").inner_text())
@@ -713,20 +715,20 @@ def run_payload(browser) -> None:
 
 
 def run_dock_drawer(browser) -> None:
-    """底部停靠模式也必须有第 4 项，抽屉在 dock 模式下贴 left=--shell-pad。"""
+    """底部停靠模式的第 5 项为 Vora，抽屉在 dock 模式下贴 left=--shell-pad。"""
     ctx = browser.new_context(viewport={"width": 1366, "height": 768})
     ctx.add_init_script(INIT_JS % "light" + "try { localStorage.setItem('wamx-nav','dock'); } catch (e) {}")
     pg = ctx.new_page()
     watch(pg, "dock")
     goto_root(pg)
-    check("dock 模式 4 项", pg.locator(".dock .dock-item").count() == 4)
+    check("dock 模式 5 项", pg.locator(".dock .dock-item").count() == 5)
     pg.locator(".dock .dock-item").nth(3).click()
     pg.wait_for_timeout(900)
     pg.locator(".dock .dock-item").nth(1).hover()
     pg.wait_for_timeout(300)
-    cls = [pg.locator(".dock .dock-item").nth(i).get_attribute("class") for i in range(4)]
-    check("dock 相邻高亮 n1/n2 按 4 项调整",
-          "n1" in cls[0] and "n1" in cls[2] and "n2" in cls[3], " | ".join(cls))
+    cls = [pg.locator(".dock .dock-item").nth(i).get_attribute("class") for i in range(5)]
+    check("dock 相邻高亮 n1/n2 按 5 项调整",
+          "n1" in cls[0] and "n1" in cls[2] and "n2" in cls[3] and "n2" not in cls[4], " | ".join(cls))
     select_task(pg, 1)
     open_drawer(pg)
     left = pg.locator(".pack-drawer").bounding_box()["x"]

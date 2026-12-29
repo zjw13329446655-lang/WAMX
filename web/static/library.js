@@ -412,19 +412,23 @@ const libraryWorkspace = {
         this.libMenu = "";
       }
     },
+    getActiveDock() {
+      return this.nav === "task" ? this.$refs.resultSelectionDock : this.$refs.libSelectionDock;
+    },
     isDockReducedMotion() {
       return this.reduceMotion
         || document.documentElement.getAttribute("data-motion") === "reduce"
         || (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     },
     applyDockMagnify(pos, active) {
-      const dock = this.$refs.libSelectionDock;
+      const dock = this.getActiveDock();
       if (!dock) return;
-      if (!active || this.libMenu || this.dialogDepth) { this.resetDockMagnify(); return; }
+      if (!active || !dock.contains(active) || this.libMenu || this.dialogDepth) { this.resetDockMagnify(); return; }
       const reduce = this.isDockReducedMotion();
       // 每帧先量完固定点击区，再一起更新图标，避免读写交替触发布局。
-      const region = (dock.closest(".lib-sheet") || dock).getBoundingClientRect();
-      const half = active.querySelector(".lib-dock-blip").offsetWidth / 2 + 8;
+      const region = (dock.closest(".task-side-panel, .lib-sheet") || dock).getBoundingClientRect();
+      const blip = active.querySelector(".lib-dock-blip");
+      const half = (blip ? blip.offsetWidth : 0) / 2 + 8;
       const tools = Array.from(dock.querySelectorAll(".lib-dock-tool"), btn => {
         const { left, width } = btn.getBoundingClientRect();
         return { btn, width, cx: left + width / 2 };
@@ -446,13 +450,14 @@ const libraryWorkspace = {
         this._dockRaf = 0;
       }
       this._dockPending = null;
-      const dock = this.$refs.libSelectionDock;
-      if (!dock) return;
-      for (const btn of dock.querySelectorAll(".lib-dock-tool")) {
-        btn.style.removeProperty("--zoom");
-        btn.style.removeProperty("--up");
-        btn.style.removeProperty("--shift");
-        btn.classList.remove("is-active");
+      for (const dock of [this.$refs.libSelectionDock, this.$refs.resultSelectionDock]) {
+        if (!dock) continue;
+        for (const btn of dock.querySelectorAll(".lib-dock-tool")) {
+          btn.style.removeProperty("--zoom");
+          btn.style.removeProperty("--up");
+          btn.style.removeProperty("--shift");
+          btn.classList.remove("is-active");
+        }
       }
     },
     onDockPointerDown() {
@@ -495,7 +500,7 @@ const libraryWorkspace = {
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
       if (!keys.includes(e.key)) return;
-      const dock = this.$refs.libSelectionDock;
+      const dock = this.getActiveDock();
       if (!dock) return;
       const tools = [...dock.querySelectorAll(".lib-dock-tool:not(:disabled)")];
       const idx = tools.indexOf(e.target.closest(".lib-dock-tool"));

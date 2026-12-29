@@ -1,0 +1,334 @@
+/* Output & packaging presets bar + framework row preset indicator */
+
+.pd-preset-bar,
+.fw-row .fw-preset-tag {
+  --pp-accent: var(--accent, #2563eb);
+  --pp-warn: var(--warn, #b45309);
+  --pp-danger: var(--danger, #dc2626);
+}
+
+html[data-theme="dark"] .pd-preset-bar,
+html[data-theme="dark"] .fw-row .fw-preset-tag {
+  --pp-accent: var(--accent, #60a5fa);
+  --pp-warn: var(--warn, #f59e0b);
+  --pp-danger: var(--danger, #f87171);
+}
+
+/* Slightly tighten drawer header vertical padding when preset strip sits below */
+.pd-head:has(+ .pd-preset-bar) {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+
+.pd-preset-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px var(--s-5);
+  border-bottom: 1px solid var(--line-1);
+  background: var(--surface-2, color-mix(in srgb, currentColor 3%, transparent));
+}
+
+.pd-preset-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 28px;
+}
+
+.pd-preset-bar.is-busy .pd-preset-controls {
+  opacity: 0.72;
+}
+
+.pd-preset-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.pd-preset-label {
+  flex: none;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.pd-preset-bar .select.pd-select.pd-preset-scope,
+.pd-preset-bar .select.pd-select.pd-preset-select {
+  width: 172px;
+  min-width: 148px;
+  max-width: 180px;
+  height: 28px;
+  padding-block: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pd-preset-bar .select.pd-select.pd-preset-scope.is-scoped {
+  border-color: color-mix(in srgb, var(--pp-accent) 48%, var(--line-1));
+}
+
+.pd-preset-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--line-1);
+  margin: 0 2px;
+}
+
+.pd-preset-tip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--text-2);
+  opacity: 0.72;
+  cursor: help;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.pd-preset-tip:hover,
+.pd-preset-tip:focus-visible {
+  opacity: 1;
+  color: var(--text-1, inherit);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  outline: none;
+}
+
+.pd-preset-tip svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.pd-preset-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pd-preset-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--pp-warn);
+  background: color-mix(in srgb, var(--pp-warn) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pp-warn) 24%, transparent);
+}
+
+.pd-preset-dirty::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.pd-preset-revert,
+.pd-preset-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.pd-preset-save {
+  height: 28px;
+  padding: 0 10px;
+}
+
+.pd-preset-revert {
+  height: 26px;
+  padding: 0 9px;
+}
+
+.pd-preset-revert svg,
+.pd-preset-save svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.pd-preset-spacer {
+  flex: 1 1 8px;
+}
+
+.pd-preset-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.pd-preset-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line-1);
+}
+
+.pd-preset-icon-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pd-preset-icon-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.pd-preset-icon-btn.is-accent:not(:disabled) {
+  color: var(--pp-accent);
+  border-color: color-mix(in srgb, var(--pp-accent) 42%, var(--line-1));
+  background: color-mix(in srgb, var(--pp-accent) 10%, transparent);
+}
+
+.pd-preset-icon-btn.is-accent:not(:disabled):hover {
+  background: color-mix(in srgb, var(--pp-accent) 16%, transparent);
+}
+
+.pd-preset-icon-btn.is-danger:not(:disabled):hover {
+  color: var(--pp-danger);
+  border-color: color-mix(in srgb, var(--pp-danger) 36%, var(--line-1));
+  background: color-mix(in srgb, var(--pp-danger) 10%, transparent);
+}
+
+.pd-preset-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: var(--fs-12);
+  color: var(--pp-danger);
+  background: color-mix(in srgb, var(--pp-danger) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pp-danger) 24%, transparent);
+}
+
+.pd-preset-error svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.pd-preset-error-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pd-preset-retry {
+  height: 24px;
+  padding: 0 10px;
+  flex: none;
+  font-size: var(--fs-12);
+}
+
+/* Framework row compact preset / draft meta tag (never crowds stepper) */
+.fw-row .fw-main {
+  min-width: 0;
+}
+
+.fw-row .fw-meta.has-preset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.fw-row .fw-meta-counts {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fw-row .fw-preset-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  display: inline-block;
+  height: 17px;
+  line-height: 15px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--pp-accent);
+  background: color-mix(in srgb, var(--pp-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pp-accent) 22%, transparent);
+}
+
+.fw-row .fw-preset-tag.is-draft {
+  color: var(--pp-warn);
+  background: color-mix(in srgb, var(--pp-warn) 11%, transparent);
+  border-color: color-mix(in srgb, var(--pp-warn) 24%, transparent);
+}
+
+/* Compact 1024x700 and narrow drawer adaptations */
+@media (max-width: 1120px) {
+  .pd-preset-bar {
+    padding: 6px var(--s-4);
+  }
+  .pd-preset-controls {
+    gap: 5px 6px;
+  }
+  .pd-preset-bar .select.pd-select.pd-preset-scope,
+  .pd-preset-bar .select.pd-select.pd-preset-select {
+    width: 164px;
+    min-width: 140px;
+    max-width: 172px;
+  }
+  .pd-preset-sep {
+    margin: 0;
+  }
+}
+
+@media (max-width: 780px) {
+  .pd-preset-sep,
+  .pd-preset-spacer {
+    display: none;
+  }
+  .pd-preset-bar .select.pd-select.pd-preset-scope,
+  .pd-preset-bar .select.pd-select.pd-preset-select {
+    width: 160px;
+    max-width: 160px;
+  }
+}

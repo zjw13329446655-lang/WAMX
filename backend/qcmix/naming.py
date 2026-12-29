@@ -1,6 +1,6 @@
 """C1-1 命名规则：模板变量 → Windows 安全文件名（清洗 / 保留名 / 重名避让）。
 
-模板整任务一份；变量用大括号，未知变量原样保留（不报错、不吞字）。
+模板按任务条目保存；变量用大括号，未知变量原样保留（不报错、不吞字）。
 默认模板与 v4.57 之前的落盘名接近：`{框架}_{序号}_{比例}` → `框架名_001_9x16.mp4`。
 清洗规则按 Windows：非法字符 `<>:"/\\|?*` 换成 `-`；去首尾空白与结尾点；
 设备保留名（CON/PRN/AUX/NUL/COM1…/LPT1…）后面补 `_`；同目录重名自动 `_2` `_3`。
@@ -189,7 +189,7 @@ def render_stem(
     return sanitize_stem(left + serial + right)
 
 
-def preview_names(items: list[dict], entries: list) -> list[dict]:
+def preview_names(items: list[dict], entries: list, *, item_index: int | None = None) -> list[dict]:
     """同一批最多 100 条，跨条目和比例各取一条命中、未命中样例。"""
     samples = {}
     taken: set[str] = set()
@@ -203,6 +203,9 @@ def preview_names(items: list[dict], entries: list) -> list[dict]:
             stem = render_stem(config["name_tpl"], framework=row["framework_name"],
                                seq=seq, ratio=row["ratio"], item=index + 1, ts=ts, words=words)
             name = unique_stem(stem, taken=taken) + ".mp4"
+            # 只展示指定条目时，仍需让同批更早条目的文件名参与重名避让。
+            if item_index is not None and item_index != index:
+                continue
             samples.setdefault(bool(words), dict(name=name, matched=bool(words), seq=seq,
                                                    ratio=row["ratio"], item=index + 1))
             if len(samples) == 2:
