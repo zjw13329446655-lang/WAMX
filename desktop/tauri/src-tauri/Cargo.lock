@@ -4293,10 +4293,11 @@ dependencies = [
 
 [[package]]
 name = "wamx-shell"
-version = "0.9.13"
+version = "0.9.14"
 dependencies = [
  "libc",
  "license",
+ "ring",
  "serde",
  "serde_json",
  "tauri",

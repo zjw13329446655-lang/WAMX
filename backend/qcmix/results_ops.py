@@ -171,8 +171,18 @@ def export_manifest(conn, task_id: int, ids: list[int] | None = None) -> dict:
         raise ValueError("这个任务还没有成片")
     out_dir = tasks_mod.task_output_root(task) / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"成片清单_{time.strftime('%Y%m%d-%H%M%S')}.csv"
-    with path.open("w", encoding="utf-8-sig", newline="") as f:
+    # 同秒导出不覆盖旧清单，也不跟随同名链接写入输出目录之外。
+    stem = f"成片清单_{time.strftime('%Y%m%d-%H%M%S')}"
+    for i in range(1, 1001):
+        path = out_dir / (f"{stem}_{i}.csv" if i > 1 else f"{stem}.csv")
+        try:
+            handle = path.open("x", encoding="utf-8-sig", newline="")
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ValueError("成片清单同名文件过多，请稍后重试")
+    with handle as f:
         w = csv.writer(f)
         w.writerow(["序号", "文件名", "比例", "时长(秒)", "片段数", "创建时间", "文件路径"])
         for i, r in enumerate(rows, 1):
@@ -180,7 +190,11 @@ def export_manifest(conn, task_id: int, ids: list[int] | None = None) -> dict:
                 seg_count = len(__import__("json").loads(r["segments"] or "[]"))
             except Exception:
                 seg_count = 0
-            w.writerow([i, r["name"], r["ratio"] or "", round(float(r["duration"] or 0), 2),
+            name = r["name"] or ""
+            # 外部伙伴也能命名成片，表格软件打开清单时应把文件名视为纯文本。
+            if name.lstrip().startswith(("=", "+", "-", "@")):
+                name = "'" + name
+            w.writerow([i, name, r["ratio"] or "", round(float(r["duration"] or 0), 2),
                         seg_count, r["created_at"] or "", r["abs_path"]])
     return {"path": str(path), "count": len(rows), "name": path.name}
 

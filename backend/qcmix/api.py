@@ -1773,83 +1773,105 @@ def planned_name_preview(body: TaskIn, item_index: int | None = None):
                    "unknown": naming.unknown_vars(items[item_index or 0]["name_tpl"])})
 
 
+def _task_packaging(conn, body, items, plan, modern):
+    """工作台提交、连接器预检和最终入队共用同一套包装归一及资源检查。"""
+    for index, (it, item) in enumerate(zip(body.items, items)):
+        vary = it.vary or {}
+        for k in ("intro", "outro"):
+            mid = vary.get(k)
+            if mid:
+                m = conn.execute("SELECT id FROM media_items WHERE id = ?", (mid,)).fetchone()
+                if m is None:
+                    raise err(f"片头/片尾素材不存在: {mid}")
+        # C2：水印 / 片尾 CTA（引用 assets 表，校验后归一写回 config）
+        item["watermark"] = _norm_watermark(conn, it.watermark)
+        item["cta"] = _norm_cta(conn, it.cta)
+        if it.music is not None:
+            cfg = _norm_music(conn, it.music, body.items)
+            if any(b["framework_id"] != it.framework_id for b in cfg.get("batch", [])):
+                raise err(f"条目 {index + 1} 的批次 BGM 只能指定当前框架")
+            if any(s["item_index"] != index for s in cfg.get("singles", [])):
+                raise err(f"条目 {index + 1} 的单条成片 BGM 只能指定当前条目")
+            _check_music_clips(cfg, [plan.frameworks[it.framework_id]])
+            item["music"] = cfg
+        if it.subtitle is not None:
+            item["subtitle"] = {} if it.subtitle == {} else _norm_subtitle(it.subtitle)
+    # S5：任务级 BGM（四层级联；未启用整体存 "{}"，渲染层按无 BGM 快路径走）
+    music_cfg = _norm_music(conn, body.music, body.items)
+    # S6/S7：任务级字幕（省略/关闭时也存默认值，前端直接回显）
+    subtitle_cfg = _norm_subtitle(body.subtitle)
+    if modern:
+        _check_music_clips(music_cfg, plan.frameworks.values())
+        _check_packaging_files(conn, items, music_cfg)
+    return music_cfg, subtitle_cfg
+
+
+def _insert_task(conn, body: TaskIn, *, retry_positions=None, agent=False, expected_pack=None) -> int:
+    """调用者已开启写事务。在同一事务记录入队回执，提交成功后才能通知渲染线程。"""
+    items, total = _task_items(body)
+    plan = _task_plan(conn, items, submitting=True)
+    modern = False
+    for it, item, token in zip(body.items, items, plan.items):
+        if it.group_scope or it.plan_digest or it.selection_version is not None:
+            modern = True
+            if (it.selection_version != selection.VERSION or not it.selection_seed
+                    or it.plan_digest != token["plan_digest"]):
+                raise err(selection.STALE, 409)
+        item.update(token)
+    _check_name_rules(items, plan)
+    for entry in plan.entries:
+        row = entry.summary
+        if agent and row["gaps"]:
+            raise err(f"条目 {row['item_index']+1} · {row['ratio']} 缺少可用候选，请重新预检")
+        if row["blocked"]:
+            raise err(f"条目 {row['item_index']+1} · {row['ratio']} 最多 {row['capacity']} 套，"
+                      f"超出 {row['overflow']} 条，请调整条数或确认用完后允许重复")
+    if modern and not any(e.picks for e in plan.entries):
+        raise err("没有可出片的搭配，请先补候选")
+    music_cfg, subtitle_cfg = _task_packaging(conn, body, items, plan, modern)
+    if modern:
+        proofs = tasks_mod.queued_sources(conn, plan)
+        if proofs:
+            items[0]["_queued_sources"] = proofs
+    if retry_positions is not None:
+        items[0]["_retry_positions"] = retry_positions
+        total = len(retry_positions)
+    if agent:
+        proof = tasks_mod.packaging_snapshot(conn, items, music_cfg)
+        if expected_pack and expected_pack != proof:
+            raise err("配乐或包装素材已变化，请重新预检", 409)
+        items[0]["_agent_packaging"] = proof
+        items[0]["_agent_output"] = True
+    if body.output_dir and body.output_dir.strip():
+        try:
+            output_dir = str(tasks_mod.validate_output_root(body.output_dir))
+        except ValueError as exc:
+            raise err(str(exc))
+    else:
+        output_dir = str(tasks_mod.default_output_root())
+    name = body.name.strip() or f"任务 {total} 条"
+    cur = conn.execute(
+        "INSERT INTO tasks (name, config, total, planned, output_dir, music, subtitle) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            name,
+            _json.dumps(items),
+            total,
+            total,
+            output_dir,
+            _json.dumps(music_cfg, ensure_ascii=False),
+            _json.dumps(subtitle_cfg, ensure_ascii=False),
+        ),
+    )
+    return cur.lastrowid
+
+
 @app.post("/api/tasks")
 def task_create(body: TaskIn):
-    items, total = _task_items(body)
     with db.connect() as conn:
         # 快照复核与写入任务同一事务，复核未通过不创建输出目录，不入队。
         conn.execute("BEGIN IMMEDIATE")
-        plan = _task_plan(conn, items, submitting=True)
-        modern = False
-        for it, item, token in zip(body.items, items, plan.items):
-            if it.group_scope or it.plan_digest or it.selection_version is not None:
-                modern = True
-                if (it.selection_version != selection.VERSION or not it.selection_seed
-                        or it.plan_digest != token["plan_digest"]):
-                    raise err(selection.STALE, 409)
-            item.update(token)
-        _check_name_rules(items, plan)
-        for entry in plan.entries:
-            row = entry.summary
-            if row["blocked"]:
-                raise err(f"条目 {row['item_index']+1} · {row['ratio']} 最多 {row['capacity']} 套，"
-                          f"超出 {row['overflow']} 条，请调整条数或确认用完后允许重复")
-        if modern and not any(e.picks for e in plan.entries):
-            raise err("没有可出片的搭配，请先补候选")
-        for index, (it, item) in enumerate(zip(body.items, items)):
-            vary = it.vary or {}
-            for k in ("intro", "outro"):
-                mid = vary.get(k)
-                if mid:
-                    m = conn.execute("SELECT id FROM media_items WHERE id = ?", (mid,)).fetchone()
-                    if m is None:
-                        raise err(f"片头/片尾素材不存在: {mid}")
-            # C2：水印 / 片尾 CTA（引用 assets 表，校验后归一写回 config）
-            item["watermark"] = _norm_watermark(conn, it.watermark)
-            item["cta"] = _norm_cta(conn, it.cta)
-            if it.music is not None:
-                cfg = _norm_music(conn, it.music, body.items)
-                if any(b["framework_id"] != it.framework_id for b in cfg.get("batch", [])):
-                    raise err(f"条目 {index + 1} 的批次 BGM 只能指定当前框架")
-                if any(s["item_index"] != index for s in cfg.get("singles", [])):
-                    raise err(f"条目 {index + 1} 的单条成片 BGM 只能指定当前条目")
-                _check_music_clips(cfg, [plan.frameworks[it.framework_id]])
-                item["music"] = cfg
-            if it.subtitle is not None:
-                item["subtitle"] = {} if it.subtitle == {} else _norm_subtitle(it.subtitle)
-        # S5：任务级 BGM（四层级联；未启用整体存 "{}"，渲染层按无 BGM 快路径走）
-        music_cfg = _norm_music(conn, body.music, body.items)
-        # S6/S7：任务级字幕（省略/关闭时也存默认值，前端直接回显）
-        subtitle_cfg = _norm_subtitle(body.subtitle)
-        if modern:
-            _check_music_clips(music_cfg, plan.frameworks.values())
-            _check_packaging_files(conn, items, music_cfg)
-            proofs = tasks_mod.queued_sources(conn, plan)
-            if proofs:
-                items[0]["_queued_sources"] = proofs
-        if body.output_dir and body.output_dir.strip():
-            try:
-                output_dir = str(tasks_mod.validate_output_root(body.output_dir))
-            except ValueError as exc:
-                raise err(str(exc))
-        else:
-            output_dir = str(tasks_mod.default_output_root())
-        name = body.name.strip() or f"任务 {total} 条"
-        cur = conn.execute(
-            "INSERT INTO tasks (name, config, total, planned, output_dir, music, subtitle) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                name,
-                _json.dumps(items),
-                total,
-                total,
-                output_dir,
-                _json.dumps(music_cfg, ensure_ascii=False),
-                _json.dumps(subtitle_cfg, ensure_ascii=False),
-            ),
-        )
-        conn.commit()
-        tid = cur.lastrowid
+        tid = _insert_task(conn, body)
     tasks_mod.enqueue(tid)
     return ok({"id": tid})
 

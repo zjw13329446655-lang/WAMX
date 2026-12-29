@@ -243,7 +243,7 @@ def test_manual_checks(browser) -> None:
             check("从设置查看授权", account.is_visible() and not page.locator("#settingsPop").count())
             page.keyboard.press("Escape")
             page.locator('.rail-btn[aria-label="设置"]').click()
-            page.locator(".set-access button").last.click()
+            page.locator(".set-access", has_text="在线热更新").get_by_role("button", name="检查更新").click()
         page.get_by_text("无法连接更新服务", exact=True).wait_for()
         check("主动检查失败可见", len(checks) == 1)
         page.get_by_text("重新检查", exact=True).click()

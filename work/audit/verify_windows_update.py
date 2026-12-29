@@ -910,6 +910,8 @@ def install(exe, dest):
 
 
 def upgrade_v8(dest, head, setup, candidate, version):
+    from fixtures.agent_packaged import run as check_connector
+
     baseline = release_cache.package(version)
     assert head != baseline.commit
     with install_scratch(isolated_runner(dest)) as tmp:
@@ -932,6 +934,8 @@ def upgrade_v8(dest, head, setup, candidate, version):
         for _ in range(2):
             launch(dest, dest, VERSION, env)
             check_v8(dest, before)
+        check_connector(dest, tmp / "agent-nsis", VERSION, head)
+        check_v8(dest, before)
         print(f"PASS NSIS {version} -> {VERSION}, v8 history and second start", flush=True)
         retry_locked(lambda: dest.rename(tmp / "checked-upgrade"))
 
@@ -955,6 +959,8 @@ def check_offline_render(dest, head, tmp):
 
 
 def fresh_install(dest, head, setup, candidate, *, offline=False):
+    from fixtures.agent_packaged import run as check_connector
+
     with install_scratch(isolated_runner(dest)) as tmp:
         assert not dest.exists()
         install(setup, dest)
@@ -967,6 +973,7 @@ def fresh_install(dest, head, setup, candidate, *, offline=False):
                 assert db.execute("SELECT COUNT(*) FROM media").fetchone() == (0,)
         print("PASS NSIS isolated empty library on first and second start", flush=True)
         print(f"PASS NSIS {VERSION} clean install path and new library", flush=True)
+        check_connector(dest, tmp / "agent-fresh", VERSION, head)
         webview_ui(dest, tmp / "webview-test")
         if offline:
             check_offline_render(dest, head, tmp)
@@ -1032,6 +1039,8 @@ def packaged(installed: Path, candidate: Path):
 
 
 def check_native_update(installed: Path, candidate: Path, old: Path, previous: str, checksum: str):
+    from fixtures.agent_packaged import run as check_connector
+
     with install_scratch(isolated_runner(installed)) as tmp:
         root = tmp / "中文 内测 [WAMX]"
         assert digest(old) == checksum
@@ -1091,6 +1100,8 @@ def check_native_update(installed: Path, candidate: Path, old: Path, previous: s
             check_payload(root, candidate, VERSION, os.environ["GITHUB_SHA"])
             check_v8(root, before)
             launch(root, root, VERSION, env)
+            check_v8(root, before)
+            check_connector(root, tmp / "agent-zip", VERSION, os.environ["GITHUB_SHA"])
             check_v8(root, before)
             print(f"PASS {previous} helper, v8 clips, tags, grouping, name rules, output and WebView2 restart")
         if previous == "0.9.11":

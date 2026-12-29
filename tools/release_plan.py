@@ -37,6 +37,11 @@ MAC_SUITES = WINDOWS_SUITES | frozenset("""
     v475 v476 library_ui selection_ui production_ui v477 clip_webkit clip_volume selection_render
     v463_s4s5_ui v465 v466 p0_task_status
 """.split())
+# 附加套件按产品源码识别，旧签名快照仍按原始 36/49 项回放。
+AGENT_SUITES = frozenset("""
+    dawn_controls polish_ui vora_ui agent_ui vora_backend agent_library
+    agent_plans agent_connector agent_media item_packaging pack_presets pack_presets_ui
+""".split())
 SHA = re.compile("[0-9a-f]{40}")
 # 仅登记实际审阅的文件，新增业务入口不能因目录相同而自动降级。
 BACKEND = {
@@ -391,7 +396,7 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
     folder = None
     changes, rules = [], []
     versions = None
-    paths = set(_git(repo, "ls-tree", "-rz", "--name-only", candidate, "--", "work/audit", "tools").split("\0"))
+    paths = set(_git(repo, "ls-tree", "-rz", "--name-only", candidate, "--", "work/audit", "tools", "backend/qcmix", "web/static").split("\0"))
     scripts = {p for p in paths if re.fullmatch("work/audit/(?:verify_|test_release_)[^/]+[.]py", p)}
     # 旧发布快照尚无优化工具；一旦引入任一新工程入口，缺失同组自测即阻断。
     engineering = bool(paths & {"tools/release_tests.json", SDK_TEST,
@@ -399,6 +404,12 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
                                                                     "evidence", "gate", "promotion")),
                                 *(f"work/audit/verify_{n}.py" for n in ENGINEERING)})
     suites = list(_suite_records(catalog, engineering))
+    agent = bool({"backend/qcmix/agent.py", "web/static/agent.js", "backend/qcmix/vora.py"} & paths)
+    if agent:
+        for module, names in catalog["agent_suites"].items():
+            for name in names:
+                for platform in PLATFORMS:
+                    suites.append((platform, name, module, "regression", catalog["entry"].format(name=name)))
     known = {s[-1] for s in suites}
     retired = {catalog["entry"].format(name=n) for n in catalog["retired"]}
     if known - scripts:
@@ -464,7 +475,7 @@ def build_plan(repo, candidate, manifest, *, notes="", minimum=0, full=False,
         level, history = 4, []
         entries = _test_list(catalog, suites, modules, changes, level, full, current)
 
-    plan = dict(schema=1, rules_version=catalog["version"], catalog_sha256=_hash(catalog), engineering=engineering,
+    plan = dict(schema=1, rules_version=catalog["version"], catalog_sha256=_hash(catalog), engineering=engineering, agent=agent,
                 planner_sha256=hashlib.sha256(Path(__file__).read_text("utf-8").encode()).hexdigest(),
                 candidate=candidate, version=version, baseline=base, baseline_version=current,
                 manifest_sha256=manifest_hash, notes=notes.strip(), changes=changes, test_changes=changed_tests,
@@ -496,7 +507,7 @@ def _verify_coverage(plan):
             raise ValueError(f"目录缺失入口或平台、模式不符 {key}")
 
     for platform, names in (("windows", WINDOWS_SUITES), ("mac", MAC_SUITES)):
-        for name in names:
+        for name in names | (AGENT_SUITES if plan.get("agent") else set()):
             expect(platform, "verify_" + name, "regression")
     if plan["rules_version"] == "1.0":
         # 旧对照回执仍可读取。正式签发一律通过 revalidate 重新计算。

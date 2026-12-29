@@ -11,6 +11,13 @@
     "extra": "脚本目录和原 33 套回归中的其他有效入口，需独立环境及适用证据",
     "manual": "逐端留证，模拟与实装分列，未执行或部分覆盖不得记为通过"
   },
+  "agent_suites": {
+    "ui": ["dawn_controls", "polish_ui", "vora_ui", "agent_ui"],
+    "library": ["vora_backend", "agent_library"],
+    "selection": ["agent_plans", "agent_connector"],
+    "av": ["agent_media"],
+    "delivery": ["item_packaging", "pack_presets", "pack_presets_ui"]
+  },
   "base": {
     "B01": "六处版本、源码干净、同提交与构建信息",
     "B02": "安装包与程序 ZIP 的结构、架构、大小、摘要、模型和平台签名状态",

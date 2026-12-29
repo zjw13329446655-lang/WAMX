@@ -39,6 +39,7 @@ mod licensing;
 mod diagnostics;
 mod jianying;
 mod vora;
+mod agent;
 #[cfg(any(windows, test))]
 mod windows_update;
 
@@ -636,7 +637,11 @@ async fn license_status(app: tauri::AppHandle) -> Result<LicenseStatusDto, Strin
     let check = tauri::async_runtime::spawn_blocking(move || licensing.status())
         .await
         .map_err(|e| format!("授权校验失败：{e}"))?;
-    Ok(status_dto(check))
+    let dto = status_dto(check);
+    let until = dto.ends_at.or(dto.offline_until).unwrap_or(0);
+    let root = shell_data_root(&app);
+    let _ = tauri::async_runtime::spawn_blocking(move || agent::license(&root, until)).await;
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -652,6 +657,9 @@ async fn license_activate(
     match result {
         Ok(info) => {
             let seats = info.seats;
+            let root = shell_data_root(&app);
+            let until = info.offline_until;
+            let _ = tauri::async_runtime::spawn_blocking(move || agent::license(&root, until)).await;
             licensing::log(&format!("激活成功（{seats} 席，码 {masked}）"));
             Ok(LicenseActivateDto {
                 ok: true,
@@ -866,6 +874,13 @@ async fn apply_update(app: tauri::AppHandle, zip_path: String, version: String) 
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--wamx-mcp")) {
+        if let Err(message) = agent::stdio() {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--finish-windows-update")) {
         // 独立更新进程不创建窗口，也不注册主程序的单实例锁。
@@ -895,6 +910,7 @@ fn main() {
             license_meta,
             open_license_url,
             vora::open_vora_url,
+            agent::agent_manage,
             dispatch_jianying,
             restart_app,
             restart_app_with_port,
@@ -1390,6 +1406,7 @@ fn build_sidecar_command(resource_root: &Path, data_root: &Path, port: u16) -> R
         ));
     };
 
+    agent::configure(&mut cmd, data_root);
     cmd.env("WAMX_SIDECAR", "1")
         .env("WAMX_JY_SESSION", jianying::session().unwrap_or_default())
         .env("QCMIX_PORT", port.to_string())

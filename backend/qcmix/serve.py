@@ -343,6 +343,9 @@ def main() -> None:
     # 拆条同样仅在当前进程运行。旧进程退出后不让遗留标志阻塞路径恢复。
     with db.connect() as conn:
         conn.execute("UPDATE media SET split_status='error' WHERE split_status='processing'")
+    if _sidecar_mode():
+        from .agent import start_desktop
+        start_desktop()
     from . import media_paths
     threading.Thread(target=media_paths.fill_fingerprints, daemon=True, name="wamx-source-hash").start()
     if interrupted:

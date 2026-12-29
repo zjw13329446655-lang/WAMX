@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "agent",
+  "description": "仅 WAMX 本机工作台可管理伙伴连接。每次调用另核对顶层页面与 IPC 来源。",
+  "local": false,
+  "webviews": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*/"] },
+  "permissions": ["allow-agent-manage"]
+}

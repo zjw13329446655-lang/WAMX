@@ -182,6 +182,8 @@ def validate(app, sample, version, commit):
         result = render(resources, root / "render", sample, version, commit)
         result["windows"] = [window(exe, root / str(m), m) for m in (False, True)]
         if not win:
+            from fixtures.agent_packaged import run as check_connector
+            result["connector"] = check_connector(app, root / "agent", version, commit)
             result["nativeOverride"] = [window(exe, root / f"native-{m}", m, native=True)
                                         for m in (False, True)]
         return result

@@ -268,7 +268,7 @@ class FullEntryTests(unittest.TestCase):
         suites, installs = ci.groups(plan)
         self.assertEqual(len(plan["required"]), len(plan["tests"]))
         self.assertEqual(set(installs), {"fresh", "0.9.7", "0.9.10", "0.9.11", "0.9.12", "0.9.13"})
-        self.assertEqual(sum(len(suites[g]) for g in ci.DOMAINS), 36)
+        self.assertEqual(sum(len(suites[g]) for g in ci.DOMAINS), 48 if plan.get("agent") else 36)
         self.assertEqual(len([t for t in plan["tests"] if t["mode"] == "base"]), 20)
         # A later style-only cycle can have a much shorter suggestion. Both runners must ignore it.
         style = deepcopy(plan)
@@ -339,7 +339,7 @@ class FullEntryTests(unittest.TestCase):
         def validate(data):
             return self.entry.verified_results(data, self.ctx, 2, self.plan, self.files)
         report = self.report()
-        self.assertEqual(len(validate(report)), 48)
+        self.assertEqual(len(validate(report)), 60 if self.plan.get("agent") else 48)
         for edit in (
             lambda r: r.update(repository=self.entry.MIRROR),
             lambda r: r.update(scope="b" * 64),
@@ -371,9 +371,10 @@ class FullEntryTests(unittest.TestCase):
             entry.import_report(self.base, plan, build)
             entry.import_report(self.base, plan, build)
             entry.import_report(self.base, plan, build, verify_only=True)
-            self.assertEqual(len(list((self.base / "evidence").glob("*/*/result.json"))), 48)
+            receipts = 60 if self.plan.get("agent") else 48
+            self.assertEqual(len(list((self.base / "evidence").glob("*/*/result.json"))), receipts)
             result = entry.ev.summarize(self.base, plan, {"windows": build})
-            self.assertEqual(len(result["missing"]), len(plan["required"]) - 48)
+            self.assertEqual(len(result["missing"]), len(plan["required"]) - receipts)
             self.assertIn("windows:B05", result["missing"])
             self.assertIn("mac:B10", result["missing"])
             report.write_bytes(b"changed")

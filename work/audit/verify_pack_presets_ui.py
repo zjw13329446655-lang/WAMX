@@ -170,8 +170,10 @@ def run(page, port, shots):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shots", type=Path, required=True)
-    shots = parser.parse_args().shots.resolve()
+    parser.add_argument("--shots", type=Path)
+    from tempfile import TemporaryDirectory
+    scratch = TemporaryDirectory(prefix="wamx-ui-")
+    shots = (parser.parse_args().shots or Path(scratch.name)).resolve()
     shots.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=shots,prefix="pack-ui-") as tmp:
         tasks.CACHE = root = Path(tmp).resolve()

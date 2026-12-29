@@ -73,6 +73,19 @@ def task_output_root(task) -> Path:
         v = None
     return Path(v) if v else default_output_root()
 
+
+def checked_task_folder(root: Path, task_id: int) -> Path:
+    """自动出片只写在用户已选根目录的直接子目录，拒绝软链与 Windows 联接。"""
+    folder = root / f"task_{task_id}"
+    try:
+        if not root.is_absolute() or root.resolve() != root or folder.resolve() != folder:
+            raise ValueError
+        if os.path.lexists(folder):
+            media_paths._directory_id(folder)
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("任务输出目录已变化，请在 WAMX 重新选择输出位置") from None
+    return folder
+
 # v4.57 效果强度档位：light / std / strong；旧配置 bool True 等同 std
 VARY_LEVELS = ("light", "std", "strong")
 SPEED_LEVELS = {
@@ -1030,6 +1043,38 @@ def _resolve_media(conn: sqlite3.Connection, mid: int | None) -> Path | None:
     return Path(row["abs_path"]) if row else None
 
 
+def packaging_snapshot(conn, items, music) -> str:
+    """自动出片的包装快照覆盖图片、配乐、片头和片尾，不把路径写入任务。"""
+    paths = {}
+    for item in items:
+        for key in ("intro", "outro"):
+            mid = item["vary"].get(key)
+            if mid:
+                path = _resolve_media(conn, mid)
+                if not path:
+                    raise ValueError("片头或片尾已不可用，请重新预检")
+                paths[f"clip.{mid}"] = path
+    layers = []
+    for cfg in [music, *(it["music"] for it in items if "music" in it)]:
+        layers.extend([cfg, *cfg.get("batch", []), *cfg.get("singles", []), *cfg.get("clips", [])])
+    track_ids = {tid for layer in layers for tid in layer.get("track_ids", [])}
+    asset_ids = {it[k]["asset_id"] for it in items for k in ("watermark", "cta") if it[k]}
+    for table, ids in (("music", track_ids), ("assets", asset_ids)):
+        for file_id in ids:
+            row = conn.execute(f"SELECT path FROM {table} WHERE id=?", (file_id,)).fetchone()
+            if not row:
+                raise ValueError("配乐或包装图片已删除，请重新预检")
+            path = db.LIBRARY_ROOT / row[0]
+            if path.resolve().parent != db.LIBRARY_ROOT.resolve() / table:
+                raise ValueError("请先检查配乐或包装图片的位置")
+            paths[f"{table}.{file_id}"] = path
+    try:
+        return selection.digest({k: [str(p), media_paths._version(media_paths._stat(p))]
+                                 for k, p in paths.items()})
+    except OSError:
+        raise ValueError("无法读取包装素材，请重新预检") from None
+
+
 def enqueue(task_id: int) -> None:
     _task_queue.put(task_id)
 
@@ -1808,6 +1853,9 @@ def run_task(task_id: int) -> None:
         try:
             conn.execute("BEGIN")
             plan = _checked_plan(conn, config)
+            expected_pack = config[0].get("_agent_packaging") if config else None
+            if expected_pack and packaging_snapshot(conn, config, music_cfg) != expected_pack:
+                raise ValueError("排队期间配乐或包装素材变化，请重新预检")
             conn.commit()
         except ValueError as exc:
             conn.rollback()
@@ -1820,7 +1868,9 @@ def run_task(task_id: int) -> None:
             conn.commit()
             return
 
-    out_dir = task_output_root(t) / f"task_{task_id}"
+    root = task_output_root(t)
+    agent = config[0].get("_agent_output") if config else False
+    out_dir = checked_task_folder(root, task_id) if agent else root / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
     # C1-1 命名：同目录已有成片参与重名避让（大小写不敏感）
     taken: set[str] = {p.stem.lower() for p in out_dir.glob("*.mp4")}
@@ -1828,6 +1878,10 @@ def run_task(task_id: int) -> None:
     planned = 0
     for it in config:
         planned += it["count"] * len(it.get("ratios") or [])
+    # 重试必须保留原批次的索引、种子和单条配乐，不可把失败条数改成新的选片数量。
+    retry = {tuple(p) for p in config[0].get("_retry_positions", [])} if agent else set()
+    if retry:
+        planned = len(retry)
     processed = 0
     produced = 0
     skipped = 0
@@ -1901,6 +1955,10 @@ def run_task(task_id: int) -> None:
             before = produced
             for k in range(item["count"]):
                 seq = k + 1
+                if retry and (item_i, ratio, seq) not in retry:
+                    continue
+                if agent:
+                    checked_task_folder(root, task_id)
                 round_no = entry.round_number(seq)
                 location = f"条目 {item_i+1} · {ratio} · 第 {seq} 条 · 第 {round_no} 轮"
                 with db.connect() as conn:

@@ -1,0 +1,1522 @@
+/* ============================================================
+   Vora Agent · Dawn UI 独立作用域样式
+   遵循：黑白灰主色 + 品牌极光绿仅用于品牌/选中；状态用形状+文字双编码
+   支持：浅色/深色主题、减少透明、减少动效、窄小屏、设置浮层防截断、键盘焦点可达
+   ============================================================ */
+
+/* ── 设置浮层小窗防截断保护 ───────────────────────────────── */
+.settings-pop {
+  max-height: calc(100vh - var(--titlebar-h, 64px) - var(--shell-pad, 12px) * 2);
+  max-width: calc(100vw - var(--shell-pad, 12px) * 2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 560px) {
+  .settings-pop {
+    left: var(--shell-pad, 12px);
+    right: var(--shell-pad, 12px);
+    width: auto;
+    bottom: var(--shell-pad, 12px);
+  }
+}
+
+/* ── 设置行：Vora Agent ───────────────────────────────────── */
+.agent-set-row .agent-set-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-set-row .agent-set-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.agent-set-row .agent-set-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--ink-card);
+  border: 1px solid var(--ink-card-line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.agent-set-row .agent-set-mark .vora-mark {
+  width: 12px;
+  height: 11px;
+  display: block;
+}
+
+.agent-set-row .agent-set-mark .vora-mark-v {
+  fill: var(--ink-text);
+}
+
+.agent-set-row .agent-set-mark .vora-mark-core {
+  fill: var(--brand-500);
+}
+
+.agent-set-row .agent-set-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.agent-set-row .agent-set-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-set-row .agent-set-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* ── 黑白灰双编码状态图元（复用至设置行与弹窗）─────────────── */
+.agent-state-glyph {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  box-sizing: border-box;
+  position: relative;
+  display: inline-block;
+  border: 1.5px solid var(--text-2);
+  background: transparent;
+}
+
+/* connected: 实心墨点 */
+.is-connected .agent-state-glyph {
+  background: var(--text-1);
+  border-color: var(--text-1);
+}
+
+/* waiting: 实线环 + 轻脉动 */
+.is-waiting .agent-state-glyph {
+  background: transparent;
+  border-color: var(--text-1);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+
+/* paused: 双竖杠 */
+.is-paused .agent-state-glyph {
+  border: 0;
+  border-radius: 0;
+  width: 7px;
+  height: 8px;
+  background: linear-gradient(
+    90deg,
+    var(--text-1) 0,
+    var(--text-1) 2px,
+    transparent 2px,
+    transparent 5px,
+    var(--text-1) 5px,
+    var(--text-1) 7px
+  );
+}
+
+/* offline: 虚线空心点 */
+.is-offline .agent-state-glyph {
+  border-style: dashed;
+  border-color: var(--text-2);
+  background: transparent;
+}
+
+/* unpaired: 柔和空心环 */
+.is-unpaired .agent-state-glyph {
+  border-color: var(--text-3);
+  background: transparent;
+}
+
+/* error: 实心菱形警示 */
+.is-error .agent-state-glyph {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.85);
+  background: var(--text-1);
+  border-color: var(--text-1);
+}
+
+/* unavailable: 斜杠圆 */
+.is-unavailable .agent-state-glyph {
+  border-color: var(--text-3);
+  background: linear-gradient(
+    135deg,
+    transparent 42%,
+    var(--text-3) 42%,
+    var(--text-3) 58%,
+    transparent 58%
+  );
+}
+
+/* ── 独立管理弹窗容器 ─────────────────────────────────────── */
+.agent-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-4);
+  background: var(--overlay);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--font-ui);
+  color: var(--text-1);
+  animation: agentFadeIn var(--t-fast) both;
+}
+
+.agent-modal *,
+.agent-modal *::before,
+.agent-modal *::after {
+  box-sizing: border-box;
+}
+
+.agent-modal .agent-modal-box {
+  position: relative;
+  inset: auto;
+  top: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  transform: none;
+  width: min(640px, calc(100vw - 24px));
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper-bg);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-5);
+  box-shadow: var(--sh-2);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  overflow: hidden;
+  outline: none;
+  animation: agentScaleIn var(--t-base) both;
+}
+
+[data-theme="dark"] .agent-modal .agent-modal-box {
+  border-color: var(--line-2);
+}
+
+/* ── 弹窗头部 ─────────────────────────────────────────────── */
+.agent-modal .agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 18px 22px 15px;
+  border-bottom: 1px solid var(--line-1);
+  flex: none;
+}
+
+.agent-modal .agent-head-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.agent-modal .agent-mark-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--ink-card);
+  border: 1px solid var(--ink-card-line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.agent-modal .agent-mark-badge .vora-mark {
+  width: 20px;
+  height: 18px;
+  display: block;
+}
+
+.agent-modal .agent-mark-badge .vora-mark-v {
+  fill: var(--ink-text);
+}
+
+.agent-modal .agent-mark-badge .vora-mark-core {
+  fill: var(--brand-500);
+}
+
+.agent-modal .agent-head-copy {
+  min-width: 0;
+}
+
+.agent-modal .agent-head-copy h2 {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-1);
+  letter-spacing: -0.01em;
+}
+
+.agent-modal .agent-head-copy p {
+  margin: 2px 0 0;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.agent-modal .agent-close-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--text-2);
+}
+
+.agent-modal .agent-close-btn:hover {
+  color: var(--text-1);
+}
+
+/* ── 弹窗正文 ─────────────────────────────────────────────── */
+.agent-modal .agent-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── 缺壳空态 ─────────────────────────────────────────────── */
+.agent-modal .agent-empty-shell {
+  padding: 36px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-0);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-3);
+}
+
+.agent-modal .agent-empty-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--ink-card);
+  border: 1px solid var(--ink-card-line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.agent-modal .agent-empty-mark .vora-mark {
+  width: 24px;
+  height: 21px;
+}
+
+.agent-modal .agent-empty-mark .vora-mark-v {
+  fill: var(--ink-text);
+}
+
+.agent-modal .agent-empty-mark .vora-mark-core {
+  fill: var(--brand-500);
+}
+
+.agent-modal .agent-empty-shell h3 {
+  margin: 4px 0 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.agent-modal .agent-empty-shell p {
+  margin: 0;
+  max-width: 340px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+/* ── 通用卡片与状态栏 ─────────────────────────────────────── */
+.agent-modal .agent-card {
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-3);
+  padding: 14px 16px;
+}
+
+.agent-modal .agent-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-status-main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.agent-modal .agent-status-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-1);
+  background: var(--bg-3);
+  border: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-state-pill.is-connected {
+  border-color: var(--line-3);
+}
+
+.agent-modal .agent-state-pill.is-error {
+  border-color: var(--line-3);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    var(--hatch-soft) 5px,
+    var(--hatch-soft) 10px
+  );
+}
+
+.agent-modal .agent-meta-chip {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-modal .agent-status-hint {
+  margin: 6px 0 0;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.agent-modal .agent-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+/* ── 按钮补充（复用 .btn 基础）────────────────────────────── */
+.agent-modal .agent-btn-primary {
+  background: var(--btn-black);
+  color: var(--on-black);
+  border: 1px solid var(--btn-black);
+}
+
+.agent-modal .agent-btn-primary:hover:not(:disabled) {
+  background: var(--btn-black-hover);
+  border-color: var(--btn-black-hover);
+}
+
+.agent-modal .agent-btn-primary:active:not(:disabled) {
+  background: var(--btn-black-act);
+}
+
+.agent-modal .agent-btn-danger {
+  background: var(--btn-black);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    var(--hatch) 6px,
+    var(--hatch) 12px
+  );
+  color: var(--on-black);
+  border: 1px solid var(--btn-black);
+}
+
+.agent-modal .agent-btn-danger:hover:not(:disabled) {
+  background-color: var(--btn-black-hover);
+}
+
+.agent-modal .agent-btn-danger-ghost {
+  color: var(--text-1);
+  border-color: var(--line-2);
+}
+
+.agent-modal .btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ── 提示条 ───────────────────────────────────────────────── */
+.agent-modal .agent-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--text-1);
+  background: var(--bg-3);
+  border: 1px solid var(--line-2);
+}
+
+.agent-modal .agent-banner.is-error {
+  border-color: var(--line-3);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    var(--hatch-soft) 6px,
+    var(--hatch-soft) 12px
+  );
+}
+
+.agent-modal .agent-banner-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-1);
+  color: var(--bg-1);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 1px;
+}
+
+.agent-modal .agent-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.agent-modal .agent-banner-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+  flex: none;
+  border-radius: var(--r-1);
+}
+
+.agent-modal .agent-banner-close:hover {
+  color: var(--text-1);
+  background: var(--accent-bg);
+}
+
+/* ── 撤销确认卡 ───────────────────────────────────────────── */
+.agent-modal .agent-confirm-card {
+  border-color: var(--line-3);
+  background: var(--bg-0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-confirm-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.agent-modal .agent-confirm-copy h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.agent-modal .agent-confirm-copy p {
+  margin: 4px 0 0;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.agent-modal .agent-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ── 一次性配置卡 ─────────────────────────────────────────── */
+.agent-modal .agent-config-card {
+  border-color: var(--selection-edge);
+  box-shadow: 0 0 0 1px var(--aurora-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-modal .agent-config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-config-head h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.agent-modal .agent-config-head p {
+  margin: 2px 0 0;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-config-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.agent-modal .agent-config-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-1);
+  background: var(--bg-3);
+  border: 1px solid var(--line-1);
+  font-size: var(--fs-12);
+  color: var(--text-1);
+  line-height: 1.45;
+}
+
+.agent-modal .agent-config-code {
+  width: 100%;
+  min-height: 112px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--ink-card-line);
+  background: var(--log-bg);
+  color: var(--log-text);
+  font-family: var(--font-num);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+}
+
+/* ── 可折叠分区 ───────────────────────────────────────────── */
+.agent-modal .agent-section {
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-3);
+  overflow: hidden;
+}
+
+.agent-modal .agent-section-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: background var(--t-fast);
+}
+
+.agent-modal .agent-section-head:hover {
+  background: var(--accent-bg);
+}
+
+.agent-modal .agent-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-pill-count,
+.agent-modal .agent-tag-opt,
+.agent-modal .agent-tag-req,
+.agent-modal .agent-tag-risk,
+.agent-modal .agent-pill-dirty {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-10);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.agent-modal .agent-pill-count,
+.agent-modal .agent-tag-opt,
+.agent-modal .agent-tag-req {
+  background: var(--bg-3);
+  color: var(--text-2);
+  border: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-tag-risk {
+  background: transparent;
+  color: var(--text-1);
+  border: 1px dashed var(--line-3);
+}
+
+.agent-modal .agent-pill-dirty {
+  background: var(--selection-bg);
+  color: var(--selection-ink);
+  border: 1px solid var(--aurora-line);
+}
+
+.agent-modal .agent-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 1.5px solid var(--text-2);
+  border-bottom: 1.5px solid var(--text-2);
+  transform: rotate(45deg);
+  transition: transform var(--t-fast);
+  flex: none;
+  margin-right: 2px;
+}
+
+.agent-modal .agent-chevron.open {
+  transform: rotate(225deg);
+}
+
+.agent-modal .agent-section-body {
+  padding: 0 16px 15px;
+  border-top: 1px solid var(--line-1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-modal .agent-sub-note {
+  margin: 10px 0 0;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* ── 权限网格 ─────────────────────────────────────────────── */
+.agent-modal .agent-group-label {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 8px;
+}
+
+.agent-modal .agent-perm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agent-modal .agent-perm-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.agent-modal .agent-perm-item:hover:not(.is-locked) {
+  border-color: var(--line-2);
+}
+
+.agent-modal .agent-perm-item.is-on {
+  border-color: var(--selection-edge);
+  background: color-mix(in srgb, var(--bg-1) 86%, var(--selection-bg));
+}
+
+.agent-modal .agent-perm-item.is-locked {
+  cursor: default;
+}
+
+.agent-modal .agent-perm-item.is-risk {
+  border-style: dashed;
+}
+
+.agent-modal .agent-perm-item.is-risk.is-on {
+  border-style: solid;
+}
+
+.agent-modal .agent-perm-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.agent-modal .agent-perm-item.is-locked .agent-perm-info {
+  cursor: default;
+}
+
+.agent-modal .agent-perm-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.agent-modal .agent-perm-desc {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.agent-modal .agent-switch {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ── 导入目录列表 ─────────────────────────────────────────── */
+.agent-modal .agent-roots-box {
+  padding: 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-modal .agent-roots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-roots-title {
+  display: block;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.agent-modal .agent-roots-sub {
+  display: block;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-roots-empty {
+  padding: 10px;
+  border-radius: var(--r-1);
+  border: 1px dashed var(--line-2);
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-roots-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-modal .agent-root-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--r-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-root-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-num);
+  font-size: var(--fs-11);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-modal .agent-root-rm {
+  flex: none;
+}
+
+/* ── 高风险折叠块 ─────────────────────────────────────────── */
+.agent-modal .agent-risk-wrap {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+
+.agent-modal .agent-risk-toggle {
+  width: 100%;
+  border: 0;
+  background: var(--bg-0);
+  color: var(--text-1);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.agent-modal .agent-risk-toggle:hover {
+  background: var(--accent-bg);
+}
+
+.agent-modal .agent-risk-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-risk-body {
+  padding: 10px 12px 12px;
+  border-top: 1px dashed var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-modal .agent-risk-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* ── 权限操作底栏 ─────────────────────────────────────────── */
+.agent-modal .agent-perm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-perm-foot-hint {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-perm-foot-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ── 草稿检查与出片 ───────────────────────────────────────── */
+.agent-modal .agent-draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+}
+
+.agent-modal .agent-draft-bar .agent-sub-note {
+  margin: 0;
+}
+
+.agent-modal .agent-empty-inline {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  background: var(--bg-0);
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-draft-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-modal .agent-draft-list {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.agent-modal .agent-draft-tab {
+  flex: none;
+  max-width: 210px;
+  padding: 7px 11px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: inherit;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.agent-modal .agent-draft-tab:hover {
+  border-color: var(--line-2);
+}
+
+.agent-modal .agent-draft-tab.is-active {
+  border-color: var(--selection-edge);
+  background: color-mix(in srgb, var(--bg-1) 84%, var(--selection-bg));
+}
+
+.agent-modal .agent-draft-tab-name {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-modal .agent-draft-tab-meta {
+  font-size: var(--fs-10);
+  color: var(--text-2);
+  font-family: var(--font-num);
+}
+
+.agent-modal .agent-draft-editor {
+  padding: 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-modal .agent-field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.agent-modal .agent-field-label {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.agent-modal .agent-field-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-modal .agent-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+
+.agent-modal .agent-rev-tag {
+  flex: none;
+  font-family: var(--font-num);
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  padding: 3px 8px;
+  border-radius: var(--r-1);
+  background: var(--bg-3);
+}
+
+.agent-modal .agent-draft-items {
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-1);
+  background: var(--bg-1);
+  overflow: hidden;
+}
+
+.agent-modal .agent-draft-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  background: var(--bg-3);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-draft-items-empty {
+  padding: 12px 10px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.agent-modal .agent-draft-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line-1);
+}
+
+.agent-modal .agent-draft-item-row:first-of-type {
+  border-top: 0;
+}
+
+.agent-modal .agent-draft-item-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-modal .agent-draft-fw {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--text-1);
+  font-family: var(--font-num);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-modal .agent-draft-ratios {
+  font-size: var(--fs-10);
+  color: var(--text-2);
+  font-family: var(--font-num);
+}
+
+.agent-modal .agent-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-1);
+  overflow: hidden;
+  background: var(--bg-0);
+  flex: none;
+}
+
+.agent-modal .agent-step-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  font-size: var(--fs-13);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.agent-modal .agent-step-btn:hover:not(:disabled) {
+  background: var(--accent-bg);
+}
+
+.agent-modal .agent-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.agent-modal .agent-count-input {
+  width: 48px;
+  height: 26px;
+  border: 0;
+  border-left: 1px solid var(--line-1);
+  border-right: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--text-1);
+  text-align: center;
+  font-family: var(--font-num);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-modal .agent-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-draft-dirty-tip {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+/* ── 预检结果与回执 ───────────────────────────────────────── */
+.agent-modal .agent-plan-box {
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-modal .agent-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-plan-badge {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-2);
+  color: var(--text-1);
+  background: var(--bg-3);
+}
+
+.agent-modal .agent-plan-badge.is-blocked {
+  border-color: var(--line-3);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    var(--hatch-soft) 5px,
+    var(--hatch-soft) 10px
+  );
+}
+
+.agent-modal .agent-plan-id {
+  font-family: var(--font-num);
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-plan-rows {
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-1);
+  overflow: hidden;
+  font-size: var(--fs-11);
+}
+
+.agent-modal .agent-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 78px 64px;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line-1);
+  align-items: center;
+}
+
+.agent-modal .agent-plan-row-head {
+  border-top: 0;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.agent-modal .agent-plan-row.has-shortfall {
+  background: var(--accent-bg);
+  font-weight: 600;
+}
+
+.agent-modal .agent-plan-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-modal .agent-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-modal .agent-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-modal .agent-plan-tip {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+.agent-modal .agent-submit-receipt {
+  padding: 9px 12px;
+  border-radius: var(--r-1);
+  background: var(--selection-bg);
+  color: var(--selection-ink);
+  border: 1px solid var(--aurora-line);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+/* ── 调用记录 ─────────────────────────────────────────────── */
+.agent-modal .agent-log-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.agent-modal .agent-log-row {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  font-size: var(--fs-11);
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-0);
+}
+
+.agent-modal .agent-log-row:first-child {
+  border-top: 0;
+}
+
+.agent-modal .agent-log-time {
+  font-family: var(--font-num);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-modal .agent-log-tool {
+  font-family: var(--font-num);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-modal .agent-log-status {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* ── 弹窗底栏 ─────────────────────────────────────────────── */
+.agent-modal .agent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--line-1);
+  flex: none;
+}
+
+.agent-modal .agent-foot-meta {
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+
+/* ── 键盘焦点可达 ─────────────────────────────────────────── */
+.agent-set-row button:focus-visible,
+.agent-modal button:focus-visible,
+.agent-modal input:focus-visible,
+.agent-modal textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.agent-modal .agent-switch input:focus-visible + .track {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ── 窄小屏适配 ───────────────────────────────────────────── */
+@media (max-width: 600px) {
+  .agent-modal {
+    padding: var(--s-2);
+  }
+
+  .agent-modal-box {
+    width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    border-radius: var(--r-4);
+  }
+
+  .agent-modal .agent-head,
+  .agent-modal .agent-body,
+  .agent-modal .agent-foot {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .agent-modal .agent-perm-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .agent-modal .agent-status-actions,
+  .agent-modal .agent-perm-foot-btns,
+  .agent-modal .agent-confirm-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* ── 减少透明支持 ─────────────────────────────────────────── */
+@media (prefers-reduced-transparency: reduce) {
+  .agent-modal {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(0, 0, 0, 0.48);
+  }
+  .agent-modal-box {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--bg-1);
+  }
+}
+
+html.reduce-transparency .agent-modal,
+body.reduce-transparency .agent-modal,
+html[data-reduce-transparency="1"] .agent-modal,
+html[data-reduce-transparency="true"] .agent-modal,
+html[data-transparency="reduce"] .agent-modal {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.48);
+}
+
+html.reduce-transparency .agent-modal-box,
+body.reduce-transparency .agent-modal-box,
+html[data-reduce-transparency="1"] .agent-modal-box,
+html[data-reduce-transparency="true"] .agent-modal-box,
+html[data-transparency="reduce"] .agent-modal-box {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--bg-1);
+}
+
+/* ── 减少动效支持 ─────────────────────────────────────────── */
+@keyframes agentFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes agentScaleIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-modal,
+  .agent-modal-box,
+  .agent-modal * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+html.reduce-motion .agent-modal,
+html.reduce-motion .agent-modal-box,
+html.reduce-motion .agent-modal *,
+body.reduce-motion .agent-modal,
+body.reduce-motion .agent-modal-box,
+body.reduce-motion .agent-modal *,
+html[data-reduce-motion="1"] .agent-modal,
+html[data-reduce-motion="1"] .agent-modal-box,
+html[data-reduce-motion="1"] .agent-modal *,
+html[data-reduce-motion="true"] .agent-modal,
+html[data-reduce-motion="true"] .agent-modal-box,
+html[data-reduce-motion="true"] .agent-modal *,
+html[data-motion="reduce"] .agent-modal,
+html[data-motion="reduce"] .agent-modal-box,
+html[data-motion="reduce"] .agent-modal * {
+  animation: none !important;
+  transition: none !important;
+}
+.agent-modal .agent-body {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.agent-modal .agent-body > *,
+.agent-modal .agent-body .agent-section {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}

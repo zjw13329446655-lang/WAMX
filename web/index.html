@@ -38,6 +38,7 @@
   <link rel="stylesheet" href="/static/style.css"/>
   <link rel="stylesheet" href="/static/workbench.css"/>
   <link rel="stylesheet" href="/static/vora.css"/>
+  <link rel="stylesheet" href="/static/agent.css"/>
   <link rel="stylesheet" href="/static/library.css"/>
   <link rel="stylesheet" href="/static/video.css"/>
   <link rel="stylesheet" href="/static/music.css"/>
@@ -2712,6 +2713,26 @@
       <div><span class="set-label">在线热更新</span><small :title="upd.buildId">{{ upd.current ? 'WAMX ' + upd.current : 'WAMX' }}{{ upd.available ? ' · 有新版' : '' }}</small></div>
       <button type="button" class="btn btn-sm btn-ghost" @click="openUpdate">检查更新</button>
     </div>
+    <div class="set-row set-access agent-set-row">
+      <div class="agent-set-info">
+        <span class="set-label agent-set-title">
+          <span class="agent-set-mark" aria-hidden="true">
+            <svg class="vora-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+              <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+              <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+            </svg>
+          </span>
+          <span>Vora Agent</span>
+        </span>
+        <small class="agent-set-status" :class="agentStateClass" :title="agentRowStatusTitle">
+          <span class="agent-state-glyph" aria-hidden="true"></span>
+          <span class="agent-set-status-text">{{ agentRowStatusText }}</span>
+        </small>
+      </div>
+      <button type="button" class="btn btn-sm btn-ghost agent-set-btn" @click="agentOpenModal($event)">
+        {{ agentStatus.paired ? '管理' : '连接' }}
+      </button>
+    </div>
     <div class="set-row">
       <span class="set-label">主题</span>
       <span class="seg" role="group" aria-label="主题">
@@ -2745,6 +2766,631 @@
     <div class="set-row">
       <span class="set-label" title="水印 / 片尾 CTA 用到的图片（library/assets）">包装素材</span>
       <button type="button" class="btn btn-sm btn-ghost" @click="openAssets('manage')">管理</button>
+    </div>
+  </div>
+
+  <!-- ==================== Vora Agent 管理弹窗 ==================== -->
+  <div
+    class="modal agent-modal"
+    v-if="agentOpen"
+    ref="agentModalEl"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="agent-modal-title"
+    aria-describedby="agent-modal-desc"
+    @click.self="agentOnBackdropClick"
+    @keydown.stop="agentOnModalKeydown"
+  >
+    <div class="modal-box agent-modal-box" ref="agentModalBox" tabindex="-1">
+      <div class="modal-head agent-head">
+        <div class="agent-head-brand">
+          <span class="agent-mark-badge" aria-hidden="true">
+            <svg class="vora-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+              <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+              <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+            </svg>
+          </span>
+          <div class="agent-head-copy">
+            <h2 id="agent-modal-title">Vora Agent</h2>
+            <p id="agent-modal-desc">本地 MCP 连接、权限控制与可选草稿检查</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost agent-close-btn"
+          ref="agentCloseBtn"
+          aria-label="关闭 Vora Agent 弹窗"
+          @click="agentCloseModal"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body agent-body">
+        <!-- 非桌面端降级提示 -->
+        <div class="agent-empty-shell" v-if="!agentDesktopAvailable">
+          <div class="agent-empty-mark" aria-hidden="true">
+            <svg class="vora-mark" viewBox="16 30 224 195" fill="none" aria-hidden="true" focusable="false">
+              <path class="vora-mark-v" d="M20 34 L74 34 L128 127.53 L182 34 L213 34 L143.5 154.38 L148.5 163.04 L223 34 L236 34 L128 221.06 Z" />
+              <path class="vora-mark-core" d="M92.08 48 L163.92 48 L144.29 82 L111.71 82 Z" />
+            </svg>
+          </div>
+          <h3>需要桌面端</h3>
+          <p>Vora Agent 依赖本地桌面壳通信，请在 WAMX 桌面应用中连接和管理。</p>
+        </div>
+
+        <template v-else>
+          <!-- 状态总览与会话控制 -->
+          <section class="agent-card agent-status-card" aria-label="连接状态">
+            <div class="agent-status-main">
+              <div class="agent-status-top">
+                <span class="agent-state-pill" :class="agentStateClass">
+                  <span class="agent-state-glyph" aria-hidden="true"></span>
+                  <span>{{ agentStateLabel }}</span>
+                </span>
+                <span class="agent-meta-chip" v-if="agentStatus.paired">
+                  已授权 {{ agentServerPermCount }} 项
+                </span>
+              </div>
+              <p class="agent-status-hint">{{ agentStateHint }}</p>
+            </div>
+            <div class="agent-status-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                :disabled="agentBusy || agentChecking"
+                @click="agentCheckStatus"
+              >
+                {{ agentChecking ? '检测中…' : '检测' }}
+              </button>
+              <template v-if="agentStatus.paired">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  :disabled="agentBusy"
+                  @click="agentFetchConfig"
+                >
+                  查看配置
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  v-if="agentStatus.state === 'paused'"
+                  :disabled="agentBusy"
+                  @click="agentResume"
+                >
+                  恢复
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  v-else
+                  :disabled="agentBusy"
+                  @click="agentPause"
+                >
+                  暂停
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost agent-btn-danger-ghost"
+                  :disabled="agentBusy"
+                  @click="agentOpenRevokeConfirm"
+                >
+                  撤销
+                </button>
+              </template>
+            </div>
+          </section>
+
+          <!-- 操作反馈条 -->
+          <div class="agent-banner is-error" v-if="agentActionError" role="alert">
+            <span class="agent-banner-icon" aria-hidden="true">!</span>
+            <span class="agent-banner-text">{{ agentActionError }}</span>
+            <button type="button" class="agent-banner-close" aria-label="关闭提示" @click="agentActionError = ''">×</button>
+          </div>
+          <div class="agent-banner is-notice" v-if="agentNotice" role="status" aria-live="polite">
+            <span class="agent-banner-icon" aria-hidden="true">✓</span>
+            <span class="agent-banner-text">{{ agentNotice }}</span>
+            <button type="button" class="agent-banner-close" aria-label="关闭提示" @click="agentNotice = ''">×</button>
+          </div>
+
+          <!-- 撤销二次确认 -->
+          <section
+            class="agent-card agent-confirm-card"
+            v-if="agentRevokeConfirm"
+            role="alertdialog"
+            aria-labelledby="agent-revoke-title"
+            aria-describedby="agent-revoke-desc"
+          >
+            <div class="agent-confirm-copy">
+              <h3 id="agent-revoke-title">确认撤销 Vora Agent 配对？</h3>
+              <p id="agent-revoke-desc">
+                撤销后旧配置将立即作废，Vora 无法继续连接；已在队列中的出片任务会继续完成。
+              </p>
+            </div>
+            <div class="agent-confirm-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                ref="agentRevokeCancelBtn"
+                :disabled="agentBusy"
+                @click="agentCancelRevoke"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm agent-btn-danger"
+                :disabled="agentBusy"
+                @click="agentConfirmRevoke"
+              >
+                {{ agentBusy ? '撤销中…' : '确认撤销' }}
+              </button>
+            </div>
+          </section>
+
+          <!-- 一次性配置区（绝不持久化） -->
+          <section class="agent-card agent-config-card" v-if="agentConfigText" aria-label="MCP 连接配置">
+            <div class="agent-config-head">
+              <div>
+                <h3>MCP 连接配置</h3>
+                <p>仅本次窗口可见，关闭后自动清除，不会写入本地记录。</p>
+              </div>
+              <div class="agent-config-btns">
+                <button type="button" class="btn btn-sm agent-btn-primary" @click="agentCopyConfig">
+                  {{ agentConfigCopied ? '已复制' : '复制配置' }}
+                </button>
+                <button type="button" class="btn btn-sm btn-ghost" @click="agentHideConfig">
+                  收起
+                </button>
+              </div>
+            </div>
+            <p class="agent-config-warn">
+              仅粘贴到 Vora 的 MCP 连接器，切勿发送给伙伴或他人；连接期间请保持 WAMX 开启。
+            </p>
+            <textarea
+              class="agent-config-code"
+              ref="agentConfigArea"
+              readonly
+              spellcheck="false"
+              aria-label="MCP JSON 配置文本，可手动全选复制"
+              :value="agentConfigText"
+              @focus="$event.target.select()"
+            ></textarea>
+          </section>
+
+          <!-- 权限配置分区 -->
+          <section class="agent-section">
+            <button
+              type="button"
+              class="agent-section-head"
+              :aria-expanded="String(agentPermsOpen)"
+              @click="agentPermsOpen = !agentPermsOpen"
+            >
+              <span class="agent-section-title">
+                <span>权限范围</span>
+                <span class="agent-pill-count">{{ agentSelectedPermCount }} 项</span>
+                <span class="agent-pill-dirty" v-if="agentStatus.paired && agentPermDirty">未保存</span>
+              </span>
+              <span class="agent-chevron" :class="{ open: agentPermsOpen }" aria-hidden="true"></span>
+            </button>
+
+            <div class="agent-section-body" v-if="agentPermsOpen">
+              <p class="agent-sub-note">
+                多个伙伴共享以下权限；如需限制单个伙伴，可在 Vora 中单独关闭该伙伴的工具。
+              </p>
+
+              <div class="agent-perm-group">
+                <div class="agent-group-label">基础与常用</div>
+                <div class="agent-perm-grid">
+                  <div
+                    v-for="item in agentStandardPermDefs"
+                    :key="item.key"
+                    class="agent-perm-item"
+                    :class="{ 'is-on': agentHasPerm(item.key), 'is-locked': item.locked }"
+                  >
+                    <label class="agent-perm-info" :for="'agent-perm-' + item.key">
+                      <span class="agent-perm-name">
+                        {{ item.label }}
+                        <span class="agent-tag-req" v-if="item.locked">必选</span>
+                      </span>
+                      <span class="agent-perm-desc">{{ item.desc }}</span>
+                    </label>
+                    <label class="switch agent-switch" :title="item.label">
+                      <input
+                        :id="'agent-perm-' + item.key"
+                        type="checkbox"
+                        :checked="agentHasPerm(item.key)"
+                        :disabled="item.locked || agentBusy"
+                        :aria-label="item.label"
+                        @change="agentTogglePerm(item.key)"
+                      />
+                      <span class="track"></span><span class="knob"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 导入目录白名单（启用 import 时必填） -->
+              <div class="agent-roots-box" v-if="agentHasPerm('import')">
+                <div class="agent-roots-head">
+                  <div>
+                    <span class="agent-roots-title">允许导入的目录</span>
+                    <span class="agent-roots-sub">仅允许从以下目录导入素材，启用导入时至少保留一项</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    :disabled="agentBusy"
+                    @click="agentPickRootDir"
+                  >
+                    添加目录
+                  </button>
+                </div>
+                <div class="agent-roots-empty" v-if="!agentDraftRoots.length">
+                  尚未选择目录，请点击「添加目录」选取至少一个本地文件夹。
+                </div>
+                <ul class="agent-roots-list" v-else>
+                  <li v-for="(dir, idx) in agentDraftRoots" :key="dir" class="agent-root-row">
+                    <span class="agent-root-path" :title="dir">{{ dir }}</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost agent-root-rm"
+                      :disabled="agentBusy"
+                      :aria-label="'移除目录 ' + dir"
+                      @click="agentRemoveRootDir(idx)"
+                    >
+                      移除
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <!-- 高风险权限子区（默认折叠，已开启时可展开查看） -->
+              <div class="agent-risk-wrap">
+                <button
+                  type="button"
+                  class="agent-risk-toggle"
+                  :aria-expanded="String(agentHighRiskOpen)"
+                  @click="agentHighRiskOpen = !agentHighRiskOpen"
+                >
+                  <span class="agent-risk-title">
+                    <span>高风险权限</span>
+                    <span class="agent-tag-risk">默认关闭</span>
+                    <span class="agent-pill-count" v-if="agentSelectedHighRiskCount">
+                      已开启 {{ agentSelectedHighRiskCount }}
+                    </span>
+                  </span>
+                  <span class="agent-chevron" :class="{ open: agentHighRiskOpen }" aria-hidden="true"></span>
+                </button>
+
+                <div class="agent-risk-body" v-if="agentHighRiskOpen">
+                  <p class="agent-risk-note">
+                    开启「发送抽帧图片」或「传递源文件与内容」会将对应内容外发给云模型，可能产生计费；未启用图像发送时，仍可使用本地已有的文字分析结果。
+                  </p>
+                  <div class="agent-perm-grid">
+                    <div
+                      v-for="item in agentHighRiskPermDefs"
+                      :key="item.key"
+                      class="agent-perm-item is-risk"
+                      :class="{ 'is-on': agentHasPerm(item.key) }"
+                    >
+                      <label class="agent-perm-info" :for="'agent-perm-' + item.key">
+                        <span class="agent-perm-name">
+                          {{ item.label }}
+                          <span class="agent-tag-risk">高风险</span>
+                        </span>
+                        <span class="agent-perm-desc">{{ item.desc }}</span>
+                      </label>
+                      <label class="switch agent-switch" :title="item.label">
+                        <input
+                          :id="'agent-perm-' + item.key"
+                          type="checkbox"
+                          :checked="agentHasPerm(item.key)"
+                          :disabled="agentBusy"
+                          :aria-label="item.label"
+                          @change="agentTogglePerm(item.key)"
+                        />
+                        <span class="track"></span><span class="knob"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 权限提交栏 -->
+              <div class="agent-perm-foot">
+                <span class="agent-perm-foot-hint" v-if="agentImportMissingRoots">
+                  请先添加至少一个允许导入的目录
+                </span>
+                <span class="agent-perm-foot-hint" v-else-if="!agentStatus.paired">
+                  首次默认仅开启基础读取，确认权限后生成一次性配置
+                </span>
+                <span class="agent-perm-foot-hint" v-else-if="agentPermDirty">
+                  权限已修改，保存后立即生效
+                </span>
+                <span class="agent-perm-foot-hint" v-else>
+                  权限已与当前授权同步
+                </span>
+
+                <div class="agent-perm-foot-btns">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    v-if="agentStatus.paired && agentPermDirty"
+                    :disabled="agentBusy"
+                    @click="agentResetPermEdits"
+                  >
+                    还原
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm agent-btn-primary"
+                    v-if="!agentStatus.paired"
+                    :disabled="!agentCanSubmitPerms"
+                    @click="agentPair"
+                  >
+                    {{ agentBusy ? '生成中…' : '授权并生成配置' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm agent-btn-primary"
+                    v-else
+                    :disabled="!agentCanSubmitPerms || !agentPermDirty"
+                    @click="agentSavePerms"
+                  >
+                    {{ agentBusy ? '保存中…' : '保存权限' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 草稿人工检查与出片（可选） -->
+          <section class="agent-section">
+            <button
+              type="button"
+              class="agent-section-head"
+              :aria-expanded="String(agentDraftsOpen)"
+              @click="agentToggleDraftsSection"
+            >
+              <span class="agent-section-title">
+                <span>草稿检查与出片</span>
+                <span class="agent-tag-opt">可选</span>
+                <span class="agent-pill-count" v-if="agentDraftsLoaded">{{ agentDrafts.length }} 份</span>
+              </span>
+              <span class="agent-chevron" :class="{ open: agentDraftsOpen }" aria-hidden="true"></span>
+            </button>
+
+            <div class="agent-section-body" v-if="agentDraftsOpen">
+              <div class="agent-draft-bar">
+                <span class="agent-sub-note">人工核对草稿名称与数量，保存并预检通过后再提交出片。</span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  :disabled="agentDraftsLoading || agentDraftBusy"
+                  @click="agentLoadDrafts"
+                >
+                  {{ agentDraftsLoading ? '加载中…' : (agentDraftsLoaded ? '刷新列表' : '加载草稿') }}
+                </button>
+              </div>
+
+              <div class="agent-banner is-error" v-if="agentDraftError" role="alert">
+                <span class="agent-banner-icon" aria-hidden="true">!</span>
+                <span class="agent-banner-text">{{ agentDraftError }}</span>
+                <button type="button" class="agent-banner-close" aria-label="关闭草稿错误" @click="agentDraftError = ''">×</button>
+              </div>
+              <div class="agent-banner is-notice" v-if="agentDraftNotice" role="status" aria-live="polite">
+                <span class="agent-banner-icon" aria-hidden="true">✓</span>
+                <span class="agent-banner-text">{{ agentDraftNotice }}</span>
+                <button type="button" class="agent-banner-close" aria-label="关闭草稿提示" @click="agentDraftNotice = ''">×</button>
+              </div>
+
+              <div class="agent-empty-inline" v-if="agentDraftsLoaded && !agentDrafts.length && !agentDraftsLoading">
+                暂无可检查的草稿。
+              </div>
+
+              <div class="agent-draft-layout" v-if="agentDrafts.length">
+                <div class="agent-draft-list" role="listbox" aria-label="草稿列表">
+                  <button
+                    type="button"
+                    v-for="draft in agentDrafts"
+                    :key="draft.draft_id"
+                    class="agent-draft-tab"
+                    role="option"
+                    :aria-selected="String(agentSelectedDraftId === draft.draft_id)"
+                    :class="{ 'is-active': agentSelectedDraftId === draft.draft_id }"
+                    @click="agentSelectDraft(draft)"
+                  >
+                    <span class="agent-draft-tab-name">{{ draft.name || draft.draft_id }}</span>
+                    <span class="agent-draft-tab-meta">
+                      r{{ draft.revision }} · {{ Array.isArray(draft.items) ? draft.items.length : 0 }} 项
+                    </span>
+                  </button>
+                </div>
+
+                <div class="agent-draft-editor" v-if="agentDraftEdit">
+                  <div class="agent-field-row">
+                    <label class="agent-field-label" for="agent-draft-name-input">草稿名称</label>
+                    <div class="agent-field-control">
+                      <input
+                        id="agent-draft-name-input"
+                        type="text"
+                        class="agent-input"
+                        v-model="agentDraftEdit.name"
+                        :disabled="agentDraftBusy"
+                        placeholder="输入草稿名称"
+                        @input="agentOnDraftFieldChange"
+                      />
+                      <span class="agent-rev-tag">版本 r{{ agentDraftEdit.revision }}</span>
+                    </div>
+                  </div>
+
+                  <div class="agent-draft-items">
+                    <div class="agent-draft-items-head">
+                      <span>框架条目</span>
+                      <span>出片数量</span>
+                    </div>
+                    <div class="agent-draft-items-empty" v-if="!agentDraftEdit.items.length">
+                      该草稿暂无框架条目。
+                    </div>
+                    <div
+                      v-for="(entry, idx) in agentDraftEdit.items"
+                      :key="(entry.framework_id || 'item') + '-' + idx"
+                      class="agent-draft-item-row"
+                    >
+                      <div class="agent-draft-item-info">
+                        <span class="agent-draft-fw">{{ entry.framework_id || ('条目 ' + (idx + 1)) }}</span>
+                        <span class="agent-draft-ratios" v-if="Array.isArray(entry.ratios) && entry.ratios.length">
+                          {{ entry.ratios.join(' / ') }}
+                        </span>
+                      </div>
+                      <div class="agent-stepper">
+                        <button
+                          type="button"
+                          class="agent-step-btn"
+                          :disabled="agentDraftBusy || Number(entry.count) <= 1"
+                          aria-label="减少数量"
+                          @click="agentStepDraftItemCount(idx, -1)"
+                        >−</button>
+                        <input
+                          type="number"
+                          class="agent-count-input"
+                          min="1"
+                          step="1"
+                          inputmode="numeric"
+                          :aria-label="(entry.framework_id || ('条目 ' + (idx + 1))) + ' 数量'"
+                          v-model.number="entry.count"
+                          :disabled="agentDraftBusy"
+                          @input="agentOnDraftFieldChange"
+                        />
+                        <button
+                          type="button"
+                          class="agent-step-btn"
+                          :disabled="agentDraftBusy"
+                          aria-label="增加数量"
+                          @click="agentStepDraftItemCount(idx, 1)"
+                        >+</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="agent-draft-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      :disabled="agentDraftBusy || !agentDraftDirty"
+                      @click="agentSaveDraft"
+                    >
+                      {{ agentDraftBusy ? '处理中…' : '保存草稿' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm agent-btn-primary"
+                      :disabled="agentDraftBusy || agentDraftDirty"
+                      :title="agentDraftDirty ? '请先保存草稿修改后再预检' : '预检出片容量与缺口'"
+                      @click="agentPreviewPlan"
+                    >
+                      预检计划
+                    </button>
+                    <span class="agent-draft-dirty-tip" v-if="agentDraftDirty">
+                      已修改，保存后可重新预检
+                    </span>
+                  </div>
+
+                  <!-- 预检结果 -->
+                  <div class="agent-plan-box" v-if="agentPlanPreview">
+                    <div class="agent-plan-head">
+                      <span class="agent-plan-badge" :class="agentPlanPreview.blocked ? 'is-blocked' : 'is-ready'">
+                        {{ agentPlanPreview.blocked ? '预检未通过（禁止提交）' : '预检通过' }}
+                      </span>
+                      <span class="agent-plan-id">计划 {{ agentPlanPreview.plan_id }}</span>
+                    </div>
+                    <div class="agent-plan-rows" v-if="Array.isArray(agentPlanPreview.rows) && agentPlanPreview.rows.length">
+                      <div class="agent-plan-row agent-plan-row-head">
+                        <span>条目</span>
+                        <span>可用容量</span>
+                        <span>缺口</span>
+                      </div>
+                      <div
+                        v-for="(row, rIdx) in agentPlanPreview.rows"
+                        :key="rIdx"
+                        class="agent-plan-row"
+                        :class="{ 'has-shortfall': Number(row.shortfall) > 0 }"
+                      >
+                        <span class="agent-plan-row-name">{{ row.framework_id || row.name || ('项 ' + (rIdx + 1)) }}</span>
+                        <span class="agent-num">{{ row.capacity }}</span>
+                        <span class="agent-num">{{ row.shortfall }}</span>
+                      </div>
+                    </div>
+                    <div class="agent-plan-foot">
+                      <span class="agent-plan-tip" v-if="agentPlanPreview.blocked">
+                        存在阻塞项，请调整草稿数量或补足素材后重新预检。
+                      </span>
+                      <span class="agent-plan-tip" v-else>
+                        确认无误后点击提交出片任务。
+                      </span>
+                      <button
+                        type="button"
+                        class="btn btn-sm agent-btn-primary"
+                        :disabled="!agentCanSubmitPlan"
+                        @click="agentSubmitPlan"
+                      >
+                        提交出片任务
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 提交成功回执 -->
+                  <div class="agent-submit-receipt" v-if="agentSubmitTaskId" role="status" aria-live="polite">
+                    已提交出片任务：<span class="agent-num">{{ agentSubmitTaskId }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 最近调用记录 -->
+          <section class="agent-section">
+            <button
+              type="button"
+              class="agent-section-head"
+              :aria-expanded="String(agentLogsOpen)"
+              @click="agentLogsOpen = !agentLogsOpen"
+            >
+              <span class="agent-section-title">
+                <span>调用记录</span>
+                <span class="agent-pill-count">{{ agentStatus.logs.length }}</span>
+              </span>
+              <span class="agent-chevron" :class="{ open: agentLogsOpen }" aria-hidden="true"></span>
+            </button>
+
+            <div class="agent-section-body" v-if="agentLogsOpen">
+              <div class="agent-empty-inline" v-if="!agentStatus.logs.length">
+                暂无调用记录。
+              </div>
+              <ul class="agent-log-list" v-else>
+                <li v-for="(log, lIdx) in agentStatus.logs" :key="lIdx" class="agent-log-row">
+                  <span class="agent-log-time">{{ log.time || '--:--:--' }}</span>
+                  <span class="agent-log-tool">{{ log.tool || '-' }}</span>
+                  <span class="agent-log-status">{{ log.status || '' }}</span>
+                </li>
+              </ul>
+            </div>
+          </section>
+        </template>
+      </div>
+
+      <div class="modal-foot agent-foot">
+        <span class="agent-foot-meta">
+          <template v-if="!agentDesktopAvailable">仅桌面端可用</template>
+          <template v-else-if="agentStatus.paired">每 4 秒自动更新状态 · 保持 WAMX 开启</template>
+          <template v-else>每 4 秒自动检测状态</template>
+        </span>
+        <button type="button" class="btn btn-sm btn-ghost" @click="agentCloseModal">关闭</button>
+      </div>
     </div>
   </div>
 
@@ -4156,6 +4802,7 @@
 <script src="/static/clip-export.js"></script>
 <script src="/static/ui-interactions.js"></script>
 <script src="/static/vora.js"></script>
+<script src="/static/agent.js"></script>
 <script src="/static/pack-presets.js"></script>
 <script src="/static/vendor/dawnui/dawn-controls.js"></script>
 <script src="/static/app.js"></script>

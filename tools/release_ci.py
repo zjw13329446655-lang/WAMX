@@ -77,6 +77,8 @@ def attempt():
 
 
 def groups(plan):
+    import release_plan
+    required = release_plan.WINDOWS_SUITES | (release_plan.AGENT_SUITES if plan.get("agent") else set())
     suites, installs = {}, {}
     for t in plan["tests"]:
         if t["platform"] != "windows" or t["id"] not in plan["required"]:
@@ -94,7 +96,9 @@ def groups(plan):
                 group = "rust" if t["id"] == "windows:cargo-test" else "engineering"
             suites.setdefault(group, []).append(t)
     require(set(installs) == {"fresh", plan["baseline_version"], "0.9.7", "0.9.10", "0.9.11", "0.9.12"}
-            and "rust" in suites and sum(len(suites.get(k, [])) for k in DOMAINS) == 36,
+            and "rust" in suites
+            and sorted(t["id"] for k in DOMAINS for t in suites.get(k, []))
+            == sorted("windows:verify_" + name for name in required),
             "完整回归或安装矩阵不全，请核对目录")
     return suites, installs
 

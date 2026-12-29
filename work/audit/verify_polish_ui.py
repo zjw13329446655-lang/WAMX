@@ -309,8 +309,10 @@ def run(page, base, dest, theme, nav):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shots", type=Path, required=True)
-    shots = parser.parse_args().shots.resolve()
+    parser.add_argument("--shots", type=Path)
+    from tempfile import TemporaryDirectory
+    scratch = TemporaryDirectory(prefix="wamx-ui-")
+    shots = (parser.parse_args().shots or Path(scratch.name)).resolve()
     shots.mkdir(parents=True, exist_ok=True)
     root = tasks.CACHE = Path(mkdtemp(dir=shots, prefix="fixture-"))
     db = root / "lib" / "library.db"

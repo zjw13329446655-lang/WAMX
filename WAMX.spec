@@ -8,14 +8,26 @@
 # v4.78：同一份 spec 也用于 Tauri 壳的 sidecar（PyInstaller onedir，无控制台）：
 #   WAMX_EXE_NAME=wamx-server WAMX_CONSOLE=0 pyinstaller --noconfirm --clean WAMX.spec
 import os
+from pathlib import Path
+import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 EXE_NAME = os.environ.get("WAMX_EXE_NAME", "WAMX")
 CONSOLE = os.environ.get("WAMX_CONSOLE", "1") == "1"
 
 HERE = os.path.abspath(os.getcwd())
+# 共用虚拟环境里可能还有其他工作树的可编辑安装。导入钩子、依赖图和
+# 最终 PYZ 均以当前打包工作树为准，避免只有 BUILD-INFO 指向本次提交。
+BACKEND = Path(HERE).resolve() / "backend"
+sys.path.insert(0, str(BACKEND))
+AGENT_MODULES = (
+    "qcmix.agent", "qcmix.agent_rpc", "qcmix.agent_library", "qcmix.agent_ingest",
+    "qcmix.agent_media", "qcmix.agent_plans", "qcmix.agent_frameworks",
+    "qcmix.agent_packaging", "qcmix.agent_outputs",
+)
 
 hiddenimports = collect_submodules("uvicorn") + [
+    *AGENT_MODULES,
     "qcmix.serve",
     "qcmix.api",
     "qcmix.db",
@@ -85,7 +97,7 @@ if not vad_assets:
 
 a = Analysis(
     ["run_wamx.py"],
-    pathex=[HERE, os.path.join(HERE, "backend")],
+    pathex=[str(BACKEND), HERE],
     binaries=[],
     datas=_build_info_datas() + vad_assets,
     hiddenimports=hiddenimports,
@@ -95,6 +107,16 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+bundled = set()
+for module, source, _kind in a.pure:
+    if module == "qcmix" or module.startswith("qcmix."):
+        if not Path(source).resolve(strict=True).is_relative_to(BACKEND / "qcmix"):
+            raise RuntimeError(f"{module} 未从本次打包工作树读取")
+        bundled.add(module)
+missing = {*AGENT_MODULES, "qcmix.serve", "qcmix.api", "qcmix.version"} - bundled
+if missing:
+    raise RuntimeError(f"随包服务模块缺失 {sorted(missing)}")
+print(f"已核验 {len(bundled)} 个 qcmix 模块来自当前工作树，含本机连接器")
 pyz = PYZ(a.pure)
 
 exe = EXE(

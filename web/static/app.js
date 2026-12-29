@@ -29,7 +29,7 @@ function historyScope(item) {
 }
 
 const app = createApp({
-  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace, uiInteractions, voraWorkspace, packPresets, dawnControls],
+  mixins: [videoWorkspace, libraryWorkspace, jianyingWorkspace, clipExportWorkspace, uiInteractions, voraWorkspace, agentWorkspace, packPresets, dawnControls],
   data() {
     return {
       nav: "lib",
@@ -767,7 +767,7 @@ const app = createApp({
       return Math.min(100, Math.round((j.done / j.total) * 100));
     },
     dialogDepth() {
-      return (this.relinkDlg ? 1 : 0) + (this.destination ? 1 : 0) + (this.batchTagOpen ? 1 : 0) + (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
+      return (this.agentOpen ? 1 : 0) + (this.relinkDlg ? 1 : 0) + (this.destination ? 1 : 0) + (this.batchTagOpen ? 1 : 0) + (this.detail ? 1 : 0) + (this.scanDlg ? 1 : 0) + (this.tagMgr.open ? 1 : 0) + (this.musicBatchTagOpen ? 1 : 0) +
         (this.picker.open ? 1 : 0) + (this.ruleDlg ? 1 : 0) + (this.taskLogItem ? 1 : 0) + (this.taskPreviewItem ? 1 : 0) +
         (this.confirmDlg.open ? 1 : 0) + (this.nameDlg.open ? 1 : 0) + (this.shortcutsDlg ? 1 : 0) +
         (this.assetsDlg.open ? 1 : 0) + (this.trimDlg.open ? 1 : 0) +

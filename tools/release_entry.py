@@ -30,6 +30,7 @@ ASSETS = {
     "tools/fetch_ffmpeg_win.ps1", "tools/windows_build.py", WORKFLOW, ci.WORKFLOW,
     ".github/actions/wamx-history/action.yml", ".github/actions/wamx-tools/action.yml",
     "work/audit/clip_webkit.swift", "work/audit/fixtures/legacy_media.sql",
+    "work/audit/fixtures/agent_packaged.py",
     "work/audit/fixtures/seed_library.py", "work/audit/fixtures/webview_selection.js",
     "work/audit/fixtures/window_probe.cjs", "vendor/margin-license/sdk/license/Cargo.toml",
     "samples/sA.mp4", "samples/sB.mp4", "samples/sC.mp4", "samples/sample_source.mp4",
