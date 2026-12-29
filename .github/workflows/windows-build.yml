@@ -1,190 +1,112 @@
-name: windows-build
-run-name: WAMX Windows • ${{ github.ref_name }} • ${{ github.sha }}
+name: WAMX native acceptance
+run-name: WAMX 0.9.14 acceptance of 1ee4de0 · ${{ inputs.suite }}
 on:
   workflow_dispatch:
     inputs:
-      history_generation:
+      suite:
+        description: JSON array of test jobs
+        required: true
         type: string
-        description: Positive generation to replace a corrupt immutable history cache
-        default: '1'
-  push:
-    # 正式标签由本机 release_gate.py tag 复核同一提交的完整批准记录，不再重复编译。
-    branches: [main, 'codex/isolated-check/*']
-    paths:
-      - '.gitattributes'
-      - '.github/**'
-      - 'backend/**'
-      - 'desktop/tauri/**'
-      - 'tools/**'
-      - 'vendor/**'
-      - 'web/**'
-      - 'samples/**'
-      - 'work/audit/**'
-      - 'WAMX*.spec'
-      - 'run_wamx.py'
-      - 'pyproject.toml'
+      acceptance_doc:
+        description: Public non-stable manifest (pinned SHA-256)
+        required: false
+        type: string
+      acceptance_pair:
+        description: Public verification signature, never a key
+        required: false
+        type: string
 permissions:
-  actions: read
   contents: read
-concurrency:
-  group: windows-build-${{ github.ref }}
-  cancel-in-progress: false
+  actions: read
 env:
   PYTHONUTF8: '1'
   PYTHONIOENCODING: utf-8
   WAMX_SKIP_SINGLE_INSTANCE: '1'
-  WAMX_HISTORY_GENERATION: ${{ inputs.history_generation || '1' }}
-  CARGO_TERM_COLOR: never
-  CARGO_PROFILE_TEST_DEBUG: '0'
-
+  PRODUCT: '1ee4de087afff27b0103e8d40abfb3a14258eda7'
 jobs:
-  plan:
-    if: >-
-      (github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main') ||
-      (github.repository == 'zjw13329446655-lang/WAMX-release-rehearsal-20261227' &&
-       github.event.repository.private && github.event.repository.id == 1513474957 &&
-       github.event_name == 'push' && github.event.created &&
-       github.ref == format('refs/heads/codex/isolated-check/{0}', github.sha))
-    runs-on: windows-2025
-    timeout-minutes: 10
-    outputs:
-      plan: ${{ steps.freeze.outputs.digest }}
-      scope: ${{ steps.freeze.outputs.scope }}
-      suites: ${{ steps.freeze.outputs.suites }}
-      installs: ${{ steps.freeze.outputs.installs }}
-      id: ${{ steps.save.outputs.artifact-id }}
-      digest: ${{ steps.save.outputs.artifact-digest }}
-      attempt: ${{ steps.freeze.outputs.attempt }}
-    steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - &python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.11'
-          cache: ${{ github.job != 'plan' && 'pip' || '' }}
-          cache-dependency-path: pyproject.toml
-      - id: freeze
-        run: python tools/release_entry.py freeze
-      - id: save
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: plan-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/frozen-plan/
-          retention-days: 1
-          if-no-files-found: error
-
-  regression:
-    name: test-${{ matrix.group }}
-    needs: plan
-    if: github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main'
+  supplement:
+    if: github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/codex/wamx-0914-native-acceptance'
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.suites) }}
+        suite: ${{ fromJSON(inputs.suite) }}
+    name: evidence-${{ matrix.suite }}
     runs-on: windows-2025
-    timeout-minutes: 60
-    env:
-      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
+    timeout-minutes: 22
     steps:
-      - *checkout
-      - *python
-      - &restore
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: audit
+          sparse-checkout: work/audit/acceptance
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ env.PRODUCT }}
+          path: product
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Verify product and audit source
+        run: |
+          if ((git -C product rev-parse HEAD) -ne $env:PRODUCT -or (git -C audit rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Commit mismatch" }
+          if (git -C product status --porcelain) { throw "Dirty source" }
+          Get-FileHash audit/work/audit/acceptance/*.py | Format-List Path,Hash
+      - name: Retrieve original main artifact without rebuilding
+        if: matrix.suite == 'upgrade' || matrix.suite == 'installed'
         env:
           GH_TOKEN: ${{ github.token }}
-          FROZEN: ${{ toJSON(needs.plan.outputs) }}
-        run: python tools/release_entry.py restore
-      - uses: ./.github/actions/wamx-tools
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'accepted-windows.zip'
+          $path = 'repos/zjw13329446655-lang/WAMX/actions/artifacts/18147125871'
+          $metadata = gh api $path | ConvertFrom-Json
+          if ($LASTEXITCODE -or $metadata.workflow_run.id -ne 52519824402 -or $metadata.workflow_run.head_sha -ne $env:PRODUCT -or $metadata.expired) { throw 'artifact identity' }
+          gh api "$path/zip" > $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash $zip).Hash.ToLower()
+          if ($hash -ne 'd30aab1fedfc5ce50918625766d9abf134926a0df1507b812cec9c431b1981ba' -or $metadata.digest -ne "sha256:$hash") { throw 'artifact digest' }
+          Write-Host "Verified 52519824402 18147125871 $hash"
+          python -m zipfile -e $zip "$env:RUNNER_TEMP/packages"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -LiteralPath $zip
+      - name: Identify each signed old package
+        id: keys
+        if: matrix.suite == 'upgrade'
+        working-directory: product
+        run: |
+          foreach ($kind in 'program','installer') {
+            $info = python tools/release_cache.py key 0.9.13 $kind | ConvertFrom-Json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            "${kind}_key=$($info.key)" >> $env:GITHUB_OUTPUT
+            "${kind}_path=$($info.path)" >> $env:GITHUB_OUTPUT
+          }
+      - if: matrix.suite == 'upgrade'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        continue-on-error: true
         with:
-          group: ${{ matrix.group }}
-      - name: Execute tests
+          key: ${{ steps.keys.outputs.program_key }}
+          path: ${{ steps.keys.outputs.program_path }}
+      - if: matrix.suite == 'upgrade'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        continue-on-error: true
+        with:
+          key: ${{ steps.keys.outputs.installer_key }}
+          path: ${{ steps.keys.outputs.installer_path }}
+      - name: Installed B07, persist and test license
+        if: matrix.suite == 'installed'
+        working-directory: product
+        run: python -u -B ../audit/work/audit/acceptance/check_installed.py --repo . --packages "$env:RUNNER_TEMP/packages" --out "$env:RUNNER_TEMP/checks/installed"
+      - name: Old service and original helper B08
+        if: matrix.suite == 'upgrade'
+        working-directory: product
         env:
-          GROUP: ${{ matrix.group }}
-        run: python tools/release_entry.py test $env:GROUP
+          ACCEPT_BODY: ${{ inputs.acceptance_doc }}
+          ACCEPT_SIG: ${{ inputs.acceptance_pair }}
+        run: python -u -B ../audit/work/audit/acceptance/check_upgrade.py
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: result-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/results.json
+          name: native-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checks/
           retention-days: 1
-          if-no-files-found: error
-
-  windows:
-    name: test-packages
-    needs: [plan, regression]
-    if: github.repository == 'zjw13329446655-lang/WAMX' && github.ref == 'refs/heads/main'
-    runs-on: windows-2025
-    timeout-minutes: 180
-    env:
-      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
-    steps:
-      - *checkout
-      - *python
-      - *restore
-      - name: Verify all regression receipts and previous attempts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/release_entry.py collect
-      - uses: ./.github/actions/wamx-tools
-        with:
-          group: build
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.7', kind: program}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.10', kind: program}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.11', kind: program}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.12', kind: program}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.12', kind: installer}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.13', kind: program}
-      - uses: ./.github/actions/wamx-history
-        with: {version: '0.9.13', kind: installer}
-      - run: python tools/release_model.py --fetch
-      - env:
-          WAMX_BUILD_COMMIT: ${{ github.sha }}
-        run: ./tools/build_windows_tauri.ps1 -Prepared
-      - run: python tools/release_pipeline.py windows
-      - name: Execute tests
-        run: python tools/release_entry.py install
-      - name: Save verified results
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows-results.json
-          retention-days: 1
-          if-no-files-found: error
-      - name: Deliver checked installer and program
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: WAMX-windows-${{ github.sha }}
-          path: dist-release/${{ github.sha }}/windows/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-  isolated:
-    needs: plan
-    if: >-
-      github.repository == 'zjw13329446655-lang/WAMX-release-rehearsal-20261227' &&
-      github.event.repository.private && github.event.repository.id == 1513474957 &&
-      github.event_name == 'push' && github.event.created &&
-      github.ref == format('refs/heads/codex/isolated-check/{0}', github.sha)
-    runs-on: windows-2025
-    timeout-minutes: 18
-    env:
-      EXPECTED_SCOPE: ${{ needs.plan.outputs.scope }}
-    steps:
-      - *checkout
-      - *python
-      - *restore
-      - uses: ./.github/actions/wamx-tools
-        with:
-          group: platform
-      - name: Check integration only, no packages or release credentials
-        run: python tools/release_entry.py check
+          if-no-files-found: warn
