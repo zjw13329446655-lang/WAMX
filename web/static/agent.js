@@ -1,71 +1,76 @@
 const agentWorkspace = (function () {
   const AGENT_POLL_MS = 4000;
+  const AGENT_DRAFT_PAGE_SIZE = 20;
 
   const STANDARD_PERMS = [
     {
       key: 'read',
       label: '基础读取',
-      desc: '读取素材与工程基础元数据（必选）',
+      desc: '查看素材、框架、草稿与成片的基础信息',
       locked: true
     },
     {
       key: 'import',
       label: '导入指定目录',
-      desc: '允许从已授权的本地目录导入素材',
+      desc: '从你授权的本地文件夹导入素材',
       locked: false
     },
     {
       key: 'organize',
       label: '素材整理',
-      desc: '编辑素材信息与剪裁片段',
+      desc: '编辑素材信息、分组与剪裁片段',
       locked: false
     },
     {
       key: 'edit',
       label: '编辑框架与草稿',
-      desc: '修改框架、预设与出片草稿',
+      desc: '创建或修改框架、预设与出片草稿',
       locked: false
     },
     {
       key: 'results',
       label: '整理成片',
-      desc: '归档和整理已生成的成片结果',
+      desc: '归档与整理已生成的成片记录',
       locked: false
     },
     {
       key: 'analyze',
       label: '写入分析',
-      desc: '将素材分析结果写入本地记录',
+      desc: '把素材分析结果写入本地记录',
       locked: false
     }
   ];
 
+  const RENDER_PERM = {
+    key: 'render',
+    label: '直接出片',
+    desc: '允许 Vora 直接提交、取消或重试出片任务，不用回 WAMX 确认。关闭时伙伴只能建草稿，需你在此核对后出片。'
+  };
+
   const HIGH_RISK_PERMS = [
-    {
-      key: 'render',
-      label: '直接出片控制',
-      desc: '可直接批量出片、取消或重试任务，无需回 WAMX 确认'
-    },
     {
       key: 'frames',
       label: '发送抽帧图片',
-      desc: '发送视频抽帧给云模型，可能计费；未启用图像时可用已有文字分析'
+      desc: '按需提取视频抽帧供伙伴查看，不会自动上传，图片可能发给云模型并产生模型费用'
     },
     {
       key: 'files',
-      label: '提供源文件与内容',
-      desc: '提供源文件路径和原始内容给云模型，可能计费；未启用图像时可用已有文字分析'
+      label: '提供源文件路径',
+      desc: '提供已入库源文件的本机路径，伙伴可据此读取或外发原件'
     },
     {
       key: 'destructive',
-      label: '破坏性操作',
-      desc: '允许移除记录和删除成片等不可逆操作'
+      label: '移除未引用记录',
+      desc: '可移除未引用的素材记录与成片记录，保留本机原片和成片文件'
     }
   ];
 
-  const ALL_PERM_KEYS = STANDARD_PERMS.concat(HIGH_RISK_PERMS).map(function (p) {
-    return p.key;
-  });
+  const ALL_PERM_KEYS = STANDARD_PERMS
+    .concat([RENDER_PERM])
+    .concat(HIGH_RISK_PERMS)
+    .map(function (p) {
+      return p.key;
+    });
 
   const STATE_LABELS = {
     unpaired: '未配对',
@@ -126,6 +131,44 @@ const agentWorkspace = (function () {
     return out;
   }
 
+  function normalizeStringList(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const text = String(list[i] == null ? '' : list[i]).trim();
+      if (text) out.push(text);
+    }
+    return out;
+  }
+
+  function normalizePlanRows(rows) {
+    if (!Array.isArray(rows)) return [];
+    const out = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (!row || typeof row !== 'object') continue;
+      const ratioText = row.ratio != null && String(row.ratio).trim()
+        ? String(row.ratio).trim()
+        : (Array.isArray(row.ratios) ? row.ratios.join(' / ') : '');
+      const shortfallNum = Number(row.shortfall);
+      out.push({
+        framework_name: row.framework_name != null && String(row.framework_name).trim()
+          ? String(row.framework_name).trim()
+          : (row.name != null && String(row.name).trim()
+            ? String(row.name).trim()
+            : (row.framework_id != null && String(row.framework_id).trim()
+              ? String(row.framework_id).trim()
+              : ('条目 ' + (i + 1)))),
+        ratio: ratioText,
+        count: row.count != null ? row.count : '-',
+        capacity: row.capacity != null ? row.capacity : '-',
+        shortfall: Number.isFinite(shortfallNum) ? shortfallNum : (row.shortfall != null ? row.shortfall : 0),
+        suggestions: normalizeStringList(row.suggestions)
+      });
+    }
+    return out;
+  }
+
   function normalizeStatus(raw) {
     const data = raw && typeof raw === 'object' ? raw : {};
     const rawState = String(data.state || (data.paired ? 'offline' : 'unpaired'));
@@ -146,6 +189,23 @@ const agentWorkspace = (function () {
     return fallback || '操作失败，请稍后重试';
   }
 
+  function formatRetryHint(msg) {
+    const text = String(msg || '').trim();
+    if (!text) return '连接状态异常，请点击「检测」重试。';
+    if (text.indexOf('重试') !== -1) return text;
+    return text + '，请点击「检测」重试。';
+  }
+
+  function parseStrictPositiveInt(val) {
+    if (typeof val === 'number') {
+      return Number.isSafeInteger(val) && val >= 1 ? val : null;
+    }
+    const str = String(val == null ? '' : val).trim();
+    if (!/^[1-9]\d*$/.test(str)) return null;
+    const num = Number(str);
+    return Number.isSafeInteger(num) && num >= 1 ? num : null;
+  }
+
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
@@ -158,6 +218,14 @@ const agentWorkspace = (function () {
       if (sa[i] !== sb[i]) return false;
     }
     return true;
+  }
+
+  function prefersReducedMotion() {
+    return Boolean(
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
   }
 
   function getFocusableElements(container) {
@@ -202,7 +270,6 @@ const agentWorkspace = (function () {
         agentDraftPermissions: ['read'],
         agentDraftRoots: [],
         agentPermDirty: false,
-        agentUserTouchedPerms: false,
         agentPermsOpen: true,
         agentHighRiskOpen: false,
         agentRevokeConfirm: false,
@@ -216,9 +283,13 @@ const agentWorkspace = (function () {
         agentDraftError: '',
         agentDraftNotice: '',
         agentDrafts: [],
+        agentDraftTotal: 0,
+        agentDraftOffset: 0,
+        agentDraftLimit: AGENT_DRAFT_PAGE_SIZE,
         agentSelectedDraftId: '',
         agentDraftEdit: null,
         agentDraftDirty: false,
+        agentPendingDraftAction: null,
         agentPlanPreview: null,
         agentSubmitTaskId: '',
 
@@ -229,6 +300,10 @@ const agentWorkspace = (function () {
     computed: {
       agentStandardPermDefs: function () {
         return STANDARD_PERMS;
+      },
+
+      agentRenderPermDef: function () {
+        return RENDER_PERM;
       },
 
       agentHighRiskPermDefs: function () {
@@ -246,22 +321,22 @@ const agentWorkspace = (function () {
 
       agentStateLabel: function () {
         if (!this.agentDesktopAvailable) return '需要桌面端';
-        return STATE_LABELS[this.agentStatus.state] || '未知状态';
+        return STATE_LABELS[this.agentStatus.state] || '异常';
       },
 
       agentRowStatusText: function () {
         if (!this.agentDesktopAvailable) return '需要桌面端';
         if (this.agentChecking && !this.agentStatusLoaded) return '检测中…';
-        if (this.agentStatus.state === 'error' && this.agentStatus.error) {
-          return '异常 · ' + this.agentStatus.error;
+        if (this.agentStatus.state === 'error') {
+          return this.agentStatus.error ? ('异常 · ' + this.agentStatus.error) : '异常 · 请点开重试';
         }
         return STATE_LABELS[this.agentStatus.state] || '未配对';
       },
 
       agentRowStatusTitle: function () {
         if (!this.agentDesktopAvailable) return 'Vora Agent 仅在 WAMX 桌面端可用';
-        if (this.agentStatus.state === 'error' && this.agentStatus.error) {
-          return '异常：' + this.agentStatus.error;
+        if (this.agentStatus.state === 'error') {
+          return formatRetryHint(this.agentStatus.error || '连接状态异常');
         }
         return this.agentRowStatusText;
       },
@@ -272,9 +347,9 @@ const agentWorkspace = (function () {
         if (state === 'connected') return 'Vora 已连接，保持 WAMX 开启以维持当前会话。';
         if (state === 'waiting') return '配置已就绪，请在 Vora 的 MCP 连接器中粘贴配置并保持 WAMX 开启。';
         if (state === 'offline') return '当前未检测到活跃会话，可在 Vora 中重新连接。';
-        if (state === 'paused') return '已暂停且原会话已失效；点击「恢复」后可在 Vora 重新连接。';
-        if (state === 'error') return this.agentStatus.error || '连接状态异常，请点击「检测」重试。';
-        return '尚未配对，选择所需权限后点击「授权并生成配置」。';
+        if (state === 'paused') return '已暂停且原会话已失效，点击「恢复」后可在 Vora 重新连接。';
+        if (state === 'error') return formatRetryHint(this.agentStatus.error || '连接状态异常');
+        return '尚未配对，选好权限后点击「授权并生成配置」。';
       },
 
       agentServerPermCount: function () {
@@ -303,6 +378,36 @@ const agentWorkspace = (function () {
         return this.agentDesktopAvailable && !this.agentBusy && !this.agentImportMissingRoots;
       },
 
+      agentShowDraftsSection: function () {
+        return Boolean(this.agentStatus.paired && this.agentStatus.state !== 'paused');
+      },
+
+      agentDraftPage: function () {
+        return Math.floor(this.agentDraftOffset / this.agentDraftLimit) + 1;
+      },
+
+      agentDraftPageCount: function () {
+        return Math.max(1, Math.ceil(this.agentDraftTotal / this.agentDraftLimit));
+      },
+
+      agentDraftHasPrev: function () {
+        return this.agentDraftOffset > 0;
+      },
+
+      agentDraftHasNext: function () {
+        return this.agentDraftOffset + this.agentDrafts.length < this.agentDraftTotal;
+      },
+
+      agentDraftInvalidCount: function () {
+        if (!this.agentDraftEdit || !Array.isArray(this.agentDraftEdit.items)) return false;
+        for (let i = 0; i < this.agentDraftEdit.items.length; i += 1) {
+          if (parseStrictPositiveInt(this.agentDraftEdit.items[i].count) === null) {
+            return true;
+          }
+        }
+        return false;
+      },
+
       agentCanSubmitPlan: function () {
         if (!this.agentDesktopAvailable || this.agentBusy || this.agentDraftBusy || this.agentDraftDirty) {
           return false;
@@ -321,7 +426,7 @@ const agentWorkspace = (function () {
         if (isOpen) {
           this.agentDesktopAvailable = hasTauriCoreInvoke();
           if (this.agentDesktopAvailable) {
-            this.agentRefreshStatus({ silent: true, syncForm: !this.agentOpen });
+            this.agentRefreshStatus({ silent: true, syncForm: false });
           }
         }
       }
@@ -334,9 +439,13 @@ const agentWorkspace = (function () {
       this._agentPrevFocus = null;
       this._agentCopyTimer = null;
       this._agentWindowKeyHandler = null;
+      this._agentBeforeUnloadHandler = null;
+      this._agentPermUserEdited = false;
+      this._agentInitialSynced = false;
+      this._agentStatusErrorShown = false;
       this.agentDesktopAvailable = hasTauriCoreInvoke();
       if (this.settingsOpen && this.agentDesktopAvailable) {
-        this.agentRefreshStatus({ silent: true, syncForm: true });
+        this.agentRefreshStatus({ silent: true, syncForm: false });
       }
     },
 
@@ -368,22 +477,22 @@ const agentWorkspace = (function () {
         }
 
         this._agentOpenSeq = (this._agentOpenSeq || 0) + 1;
+        this._agentPermUserEdited = false;
+        this._agentInitialSynced = false;
+        this._agentStatusErrorShown = false;
         this.agentActionError = '';
         this.agentNotice = '';
         this.agentRevokeConfirm = false;
+        this.agentPendingDraftAction = null;
         this.agentConfigText = '';
         this.agentConfigCopied = false;
         this.agentPermDirty = false;
-        this.agentUserTouchedPerms = false;
         this.agentPermsOpen = true;
-        this.agentDraftError = '';
-        this.agentDraftNotice = '';
-        this.agentPlanPreview = null;
-        this.agentSubmitTaskId = '';
+        this.agentResetDraftState();
 
         this.agentSyncDraftPermsFromStatus();
         this.agentOpen = true;
-        this.agentBindWindowKeyGuard();
+        this.agentBindWindowGuards();
 
         this.$nextTick(function () {
           const closeBtn = this.$refs.agentCloseBtn;
@@ -401,10 +510,43 @@ const agentWorkspace = (function () {
         }
       },
 
+      agentResetDraftState: function () {
+        this.agentDraftsOpen = false;
+        this.agentDraftsLoading = false;
+        this.agentDraftsLoaded = false;
+        this.agentDraftBusy = false;
+        this.agentDraftError = '';
+        this.agentDraftNotice = '';
+        this.agentDrafts = [];
+        this.agentDraftTotal = 0;
+        this.agentDraftOffset = 0;
+        this.agentSelectedDraftId = '';
+        this.agentDraftEdit = null;
+        this.agentDraftDirty = false;
+        this.agentPendingDraftAction = null;
+        this.agentPlanPreview = null;
+        this.agentSubmitTaskId = '';
+      },
+
       agentCloseModal: function () {
+        if (!this.agentOpen) return;
+        if (this.agentDraftDirty && this.agentShowDraftsSection) {
+          this.agentOpenPendingDraftConfirm({
+            type: 'close',
+            title: '当前草稿有未保存的修改',
+            desc: '现在关闭窗口会丢失这些未保存的改动，建议先保存草稿。',
+            confirmLabel: '放弃修改并关闭'
+          });
+          return;
+        }
+        this.agentForceCloseModal();
+      },
+
+      agentForceCloseModal: function () {
         if (!this.agentOpen) return;
         this._agentOpenSeq = (this._agentOpenSeq || 0) + 1;
         this.agentOpen = false;
+        this.agentResetDraftState();
         this.agentCleanupRuntime();
         this.agentRestoreFocus();
       },
@@ -419,10 +561,11 @@ const agentWorkspace = (function () {
           clearTimeout(this._agentCopyTimer);
           this._agentCopyTimer = null;
         }
-        this.agentUnbindWindowKeyGuard();
+        this.agentUnbindWindowGuards();
         this.agentConfigText = '';
         this.agentConfigCopied = false;
         this.agentRevokeConfirm = false;
+        this.agentPendingDraftAction = null;
       },
 
       agentRestoreFocus: function () {
@@ -444,6 +587,10 @@ const agentWorkspace = (function () {
 
       agentOnBackdropClick: function () {
         if (this.agentBusy || this.agentDraftBusy) return;
+        if (this.agentPendingDraftAction) {
+          this.agentPendingDraftAction = null;
+          return;
+        }
         if (this.agentRevokeConfirm) {
           this.agentRevokeConfirm = false;
           return;
@@ -451,8 +598,8 @@ const agentWorkspace = (function () {
         this.agentCloseModal();
       },
 
-      agentBindWindowKeyGuard: function () {
-        this.agentUnbindWindowKeyGuard();
+      agentBindWindowGuards: function () {
+        this.agentUnbindWindowGuards();
         const self = this;
         this._agentWindowKeyHandler = function (e) {
           if (!self.agentOpen) return;
@@ -480,16 +627,32 @@ const agentWorkspace = (function () {
           e.stopPropagation();
         };
         window.addEventListener('keydown', this._agentWindowKeyHandler, true);
+
+        this._agentBeforeUnloadHandler = function (e) {
+          if (self.agentOpen && self.agentDraftDirty && self.agentShowDraftsSection) {
+            e.preventDefault();
+            e.returnValue = '';
+          }
+        };
+        window.addEventListener('beforeunload', this._agentBeforeUnloadHandler);
       },
 
-      agentUnbindWindowKeyGuard: function () {
+      agentUnbindWindowGuards: function () {
         if (this._agentWindowKeyHandler) {
           window.removeEventListener('keydown', this._agentWindowKeyHandler, true);
           this._agentWindowKeyHandler = null;
         }
+        if (this._agentBeforeUnloadHandler) {
+          window.removeEventListener('beforeunload', this._agentBeforeUnloadHandler);
+          this._agentBeforeUnloadHandler = null;
+        }
       },
 
       agentHandleEscape: function () {
+        if (this.agentPendingDraftAction) {
+          this.agentPendingDraftAction = null;
+          return;
+        }
         if (this.agentRevokeConfirm) {
           this.agentRevokeConfirm = false;
           return;
@@ -525,6 +688,39 @@ const agentWorkspace = (function () {
         }
       },
 
+      agentScrollBodyToEl: function (el) {
+        if (!el) return;
+        const body = this.$refs.agentBodyEl;
+        const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
+        if (body) {
+          const top = Math.max(0, el.offsetTop - 12);
+          if (typeof body.scrollTo === 'function') {
+            body.scrollTo({ top: top, behavior: behavior });
+            return;
+          }
+          body.scrollTop = top;
+          return;
+        }
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: behavior, block: 'start' });
+        }
+      },
+
+      agentScrollToConfig: function () {
+        const self = this;
+        this.$nextTick(function () {
+          self.agentScrollBodyToEl(self.$refs.agentConfigCard);
+          const copyBtn = self.$refs.agentCopyConfigBtn;
+          if (copyBtn && typeof copyBtn.focus === 'function') {
+            try {
+              copyBtn.focus({ preventScroll: true });
+            } catch (_err) {
+              copyBtn.focus();
+            }
+          }
+        });
+      },
+
       agentSchedulePoll: function () {
         if (this._agentPollTimer) {
           clearTimeout(this._agentPollTimer);
@@ -544,9 +740,15 @@ const agentWorkspace = (function () {
               const res = await self.agentInvoke('status', {});
               if (self.agentOpen && seq === self._agentOpenSeq) {
                 self.agentApplyStatus(res, { syncForm: false });
+                if (self._agentStatusErrorShown) {
+                  self.agentActionError = '';
+                  self._agentStatusErrorShown = false;
+                }
               }
-            } catch (_err) {
-              // 轮询失败保持静默，避免打断当前编辑
+            } catch (err) {
+              if (self.agentOpen && seq === self._agentOpenSeq) {
+                self.agentApplyStatusError(extractErrorMessage(err, '本地服务已失联'));
+              }
             } finally {
               self._agentPollInFlight = false;
             }
@@ -562,9 +764,22 @@ const agentWorkspace = (function () {
         const next = normalizeStatus(raw);
         this.agentStatus = next;
         this.agentStatusLoaded = true;
-        if (opts.syncForm) {
+        if (opts.forceSyncForm) {
+          this._agentPermUserEdited = false;
+          this._agentInitialSynced = true;
+          this.agentSyncDraftPermsFromStatus();
+        } else if (opts.syncForm && !this._agentPermUserEdited && !this.agentPermDirty) {
+          this._agentInitialSynced = true;
           this.agentSyncDraftPermsFromStatus();
         }
+      },
+
+      agentApplyStatusError: function (message) {
+        this.agentStatus = Object.assign({}, this.agentStatus, {
+          state: 'error',
+          error: String(message || '无法获取本地服务状态').trim()
+        });
+        this.agentStatusLoaded = true;
       },
 
       agentSyncDraftPermsFromStatus: function () {
@@ -576,7 +791,6 @@ const agentWorkspace = (function () {
           this.agentDraftRoots = [];
         }
         this.agentPermDirty = false;
-        this.agentUserTouchedPerms = false;
         this.agentHighRiskOpen = this.agentSelectedHighRiskCount > 0;
       },
 
@@ -604,15 +818,23 @@ const agentWorkspace = (function () {
         this.agentChecking = true;
         if (!opts.silent) {
           this.agentActionError = '';
+          this._agentStatusErrorShown = false;
         }
         try {
           const res = await this.agentInvoke('status', {});
           if (this.agentOpen && seq !== this._agentOpenSeq) return;
-          const shouldSync = Boolean(opts.syncForm) && !this.agentPermDirty && !this.agentUserTouchedPerms;
-          this.agentApplyStatus(res, { syncForm: shouldSync });
+          this.agentApplyStatus(res, { syncForm: Boolean(opts.syncForm) });
+          if (this._agentStatusErrorShown) {
+            this.agentActionError = '';
+            this._agentStatusErrorShown = false;
+          }
         } catch (err) {
+          if (this.agentOpen && seq !== this._agentOpenSeq) return;
+          const msg = extractErrorMessage(err, '无法连接本地服务');
+          this.agentApplyStatusError(msg);
           if (!opts.silent) {
-            this.agentActionError = extractErrorMessage(err, '检测状态失败');
+            this.agentActionError = formatRetryHint(msg);
+            this._agentStatusErrorShown = true;
           }
         } finally {
           this.agentChecking = false;
@@ -621,7 +843,7 @@ const agentWorkspace = (function () {
 
       agentCheckStatus: function () {
         this.agentNotice = '';
-        return this.agentRefreshStatus({ silent: false, syncForm: false });
+        return this.agentRefreshStatus({ silent: false, syncForm: !this._agentInitialSynced });
       },
 
       agentHasPerm: function (key) {
@@ -637,8 +859,8 @@ const agentWorkspace = (function () {
         } else {
           list.splice(idx, 1);
         }
+        this._agentPermUserEdited = true;
         this.agentDraftPermissions = normalizePerms(list);
-        this.agentUserTouchedPerms = true;
         this.agentActionError = '';
         this.agentNotice = '';
         this.agentCheckPermDirty();
@@ -646,24 +868,37 @@ const agentWorkspace = (function () {
 
       agentPickRootDir: async function () {
         this.agentActionError = '';
-        const dialog = window.__TAURI__ && window.__TAURI__.dialog;
-        if (!dialog || typeof dialog.open !== 'function') {
-          this.agentActionError = '当前环境未提供系统目录选择框';
+        if (!hasTauriCoreInvoke()) {
+          this.agentDesktopAvailable = false;
+          this.agentActionError = '需要桌面端才能选择目录';
           return;
         }
         try {
-          const picked = await dialog.open({
-            directory: true,
-            multiple: true,
-            title: '选择允许导入的目录'
+          const picked = await window.__TAURI__.core.invoke('plugin:dialog|open', {
+            options: {
+              directory: true,
+              multiple: true,
+              title: '选择允许导入的目录',
+              canCreateDirectories: false
+            }
           });
           if (!picked) return;
-          const additions = Array.isArray(picked) ? picked : [picked];
+          const rawList = Array.isArray(picked) ? picked : [picked];
+          const additions = [];
+          for (let i = 0; i < rawList.length; i += 1) {
+            const entry = rawList[i];
+            if (typeof entry === 'string') {
+              additions.push(entry);
+            } else if (entry && typeof entry.path === 'string') {
+              additions.push(entry.path);
+            }
+          }
+          if (!additions.length) return;
+          this._agentPermUserEdited = true;
           this.agentDraftRoots = normalizeRoots(this.agentDraftRoots.concat(additions));
-          this.agentUserTouchedPerms = true;
           this.agentCheckPermDirty();
         } catch (err) {
-          this.agentActionError = extractErrorMessage(err, '选择目录失败');
+          this.agentActionError = extractErrorMessage(err, '选择目录失败，请重试');
         }
       },
 
@@ -671,8 +906,8 @@ const agentWorkspace = (function () {
         if (idx < 0 || idx >= this.agentDraftRoots.length) return;
         const next = this.agentDraftRoots.slice();
         next.splice(idx, 1);
+        this._agentPermUserEdited = true;
         this.agentDraftRoots = next;
-        this.agentUserTouchedPerms = true;
         this.agentActionError = '';
         this.agentCheckPermDirty();
       },
@@ -680,6 +915,7 @@ const agentWorkspace = (function () {
       agentResetPermEdits: function () {
         this.agentActionError = '';
         this.agentNotice = '';
+        this._agentPermUserEdited = false;
         this.agentSyncDraftPermsFromStatus();
       },
 
@@ -693,7 +929,7 @@ const agentWorkspace = (function () {
         this.agentActionError = '';
         this.agentNotice = '';
         if (this.agentImportMissingRoots) {
-          this.agentActionError = '已启用「导入指定目录」，请至少添加一个本地目录';
+          this.agentActionError = '已开启「导入指定目录」，请至少添加一个本地目录';
           return;
         }
         const seq = this._agentOpenSeq;
@@ -701,10 +937,13 @@ const agentWorkspace = (function () {
         try {
           const res = await this.agentInvoke('pair', this.agentBuildPermPayload());
           if (!this.agentOpen || seq !== this._agentOpenSeq) return;
-          this.agentApplyStatus(res, { syncForm: true });
+          this.agentApplyStatus(res, { forceSyncForm: true });
           this.agentConfigText = res && typeof res.config === 'string' ? res.config : '';
           this.agentConfigCopied = false;
-          this.agentNotice = '已授权并生成一次性配置，请复制到 Vora 的 MCP 连接器';
+          this.agentNotice = '配对成功，配置长期有效直到撤销，请复制到 Vora 连接';
+          if (this.agentConfigText) {
+            this.agentScrollToConfig();
+          }
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
             this.agentActionError = extractErrorMessage(err, '授权失败，请重试');
@@ -727,6 +966,8 @@ const agentWorkspace = (function () {
           this.agentConfigCopied = false;
           if (!this.agentConfigText) {
             this.agentActionError = '未获取到配置内容';
+          } else {
+            this.agentScrollToConfig();
           }
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
@@ -779,7 +1020,7 @@ const agentWorkspace = (function () {
         this.agentActionError = '';
         this.agentNotice = '';
         if (this.agentImportMissingRoots) {
-          this.agentActionError = '已启用「导入指定目录」，请至少添加一个本地目录';
+          this.agentActionError = '已开启「导入指定目录」，请至少添加一个本地目录';
           return;
         }
         const seq = this._agentOpenSeq;
@@ -787,8 +1028,8 @@ const agentWorkspace = (function () {
         try {
           const res = await this.agentInvoke('save', this.agentBuildPermPayload());
           if (!this.agentOpen || seq !== this._agentOpenSeq) return;
-          this.agentApplyStatus(res, { syncForm: true });
-          this.agentNotice = '权限已保存';
+          this.agentApplyStatus(res, { forceSyncForm: true });
+          this.agentNotice = '权限已保存，请在 Vora 中重新连接以应用新权限';
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
             this.agentActionError = extractErrorMessage(err, '保存权限失败');
@@ -839,10 +1080,13 @@ const agentWorkspace = (function () {
       agentOpenRevokeConfirm: function () {
         this.agentActionError = '';
         this.agentNotice = '';
+        this.agentPendingDraftAction = null;
         this.agentRevokeConfirm = true;
+        const self = this;
         this.$nextTick(function () {
-          if (this.$refs.agentRevokeCancelBtn) {
-            this.$refs.agentRevokeCancelBtn.focus();
+          self.agentScrollBodyToEl(self.$refs.agentRevokeCard);
+          if (self.$refs.agentRevokeCancelBtn) {
+            self.$refs.agentRevokeCancelBtn.focus();
           }
         });
       },
@@ -862,8 +1106,9 @@ const agentWorkspace = (function () {
           this.agentRevokeConfirm = false;
           this.agentConfigText = '';
           this.agentConfigCopied = false;
-          this.agentApplyStatus(res, { syncForm: true });
-          this.agentNotice = '已撤销配对，旧配置已作废，已排队出片将继续完成';
+          this.agentResetDraftState();
+          this.agentApplyStatus(res, { forceSyncForm: true });
+          this.agentNotice = '已撤销配对，旧配置已作废，已排队出片会继续完成';
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
             this.agentActionError = extractErrorMessage(err, '撤销配对失败');
@@ -874,22 +1119,146 @@ const agentWorkspace = (function () {
       },
 
       /* ── 草稿人工检查与出片 ─────────────────────────────── */
-      agentToggleDraftsSection: function () {
-        this.agentDraftsOpen = !this.agentDraftsOpen;
-        if (this.agentDraftsOpen && !this.agentDraftsLoaded && !this.agentDraftsLoading) {
-          this.agentLoadDrafts();
+      agentFindDraftById: function (draftId) {
+        if (!draftId) return null;
+        for (let i = 0; i < this.agentDrafts.length; i += 1) {
+          if (this.agentDrafts[i].draft_id === draftId) {
+            return this.agentDrafts[i];
+          }
+        }
+        return null;
+      },
+
+      agentComputeDraftDirty: function () {
+        if (!this.agentDraftEdit) return false;
+        const orig = this.agentFindDraftById(this.agentDraftEdit.draft_id);
+        if (!orig) return true;
+        if (String(this.agentDraftEdit.name || '') !== String(orig.name || '')) return true;
+        const curItems = Array.isArray(this.agentDraftEdit.items) ? this.agentDraftEdit.items : [];
+        const origItems = Array.isArray(orig.items) ? orig.items : [];
+        if (curItems.length !== origItems.length) return true;
+        for (let i = 0; i < curItems.length; i += 1) {
+          const curVal = curItems[i].count == null ? '' : String(curItems[i].count).trim();
+          const origVal = origItems[i].count == null ? '' : String(origItems[i].count).trim();
+          if (curVal !== origVal) return true;
+        }
+        return false;
+      },
+
+      agentOpenPendingDraftConfirm: function (action) {
+        this.agentRevokeConfirm = false;
+        this.agentPendingDraftAction = action;
+        const self = this;
+        this.$nextTick(function () {
+          self.agentScrollBodyToEl(self.$refs.agentDraftConfirmCard);
+          if (self.$refs.agentDraftConfirmCancelBtn) {
+            self.$refs.agentDraftConfirmCancelBtn.focus();
+          }
+        });
+      },
+
+      agentCancelPendingDraftAction: function () {
+        this.agentPendingDraftAction = null;
+      },
+
+      agentConfirmPendingDraftAction: function () {
+        const pending = this.agentPendingDraftAction;
+        this.agentPendingDraftAction = null;
+        if (!pending) return;
+        if (pending.type === 'close') {
+          this.agentForceCloseModal();
+          return;
+        }
+        if (pending.type === 'select') {
+          this.agentSelectDraft(pending.draft);
+          return;
+        }
+        if (pending.type === 'refresh' || pending.type === 'page') {
+          this.agentLoadDrafts(pending.offset);
         }
       },
 
-      agentLoadDrafts: async function () {
+      agentToggleDraftsSection: function () {
+        this.agentDraftsOpen = !this.agentDraftsOpen;
+        if (this.agentDraftsOpen && !this.agentDraftsLoaded && !this.agentDraftsLoading) {
+          this.agentLoadDrafts(0);
+        }
+      },
+
+      agentRequestRefreshDrafts: function () {
+        if (this.agentDraftsLoading || this.agentDraftBusy) return;
+        if (this.agentDraftDirty) {
+          this.agentOpenPendingDraftConfirm({
+            type: 'refresh',
+            offset: this.agentDraftOffset,
+            title: '当前草稿有未保存的修改',
+            desc: '刷新列表会覆盖未保存的改动，建议先保存草稿。',
+            confirmLabel: '放弃修改并刷新'
+          });
+          return;
+        }
+        this.agentLoadDrafts(this.agentDraftOffset);
+      },
+
+      agentRequestDraftPage: function (delta) {
+        if (this.agentDraftsLoading || this.agentDraftBusy) return;
+        const nextOffset = Math.max(0, this.agentDraftOffset + delta * this.agentDraftLimit);
+        if (nextOffset === this.agentDraftOffset) return;
+        if (delta > 0 && !this.agentDraftHasNext) return;
+        if (this.agentDraftDirty) {
+          this.agentOpenPendingDraftConfirm({
+            type: 'page',
+            offset: nextOffset,
+            title: '当前草稿有未保存的修改',
+            desc: '翻页会丢失当前未保存的改动，建议先保存草稿。',
+            confirmLabel: '放弃修改并翻页'
+          });
+          return;
+        }
+        this.agentLoadDrafts(nextOffset);
+      },
+
+      agentRequestSelectDraft: function (draft) {
+        if (!draft || draft.draft_id === this.agentSelectedDraftId || this.agentDraftBusy) return;
+        if (this.agentDraftDirty) {
+          this.agentOpenPendingDraftConfirm({
+            type: 'select',
+            draft: draft,
+            title: '当前草稿有未保存的修改',
+            desc: '切换草稿会丢失当前未保存的改动，建议先保存草稿。',
+            confirmLabel: '放弃修改并切换'
+          });
+          return;
+        }
+        this.agentSelectDraft(draft);
+      },
+
+      agentLoadDrafts: async function (offset, isFallback) {
+        if (!this.agentShowDraftsSection) return;
+        const targetOffset = typeof offset === 'number' && offset >= 0 ? offset : 0;
         this.agentDraftError = '';
         this.agentDraftNotice = '';
+        this.agentPendingDraftAction = null;
         const seq = this._agentOpenSeq;
         this.agentDraftsLoading = true;
         try {
-          const res = await this.agentInvoke('drafts', {});
+          const res = await this.agentInvoke('drafts', {
+            offset: targetOffset,
+            limit: this.agentDraftLimit
+          });
           if (!this.agentOpen || seq !== this._agentOpenSeq) return;
           const items = res && Array.isArray(res.items) ? deepClone(res.items) : [];
+          const rawTotal = res && res.total != null ? Number(res.total) : NaN;
+          const total = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : (targetOffset + items.length);
+
+          if (!isFallback && targetOffset > 0 && items.length === 0 && total > 0) {
+            const lastOffset = Math.floor((total - 1) / this.agentDraftLimit) * this.agentDraftLimit;
+            this.agentDraftsLoading = false;
+            return this.agentLoadDrafts(lastOffset, true);
+          }
+
+          this.agentDraftOffset = targetOffset;
+          this.agentDraftTotal = total;
           this.agentDrafts = items;
           this.agentDraftsLoaded = true;
           this.agentPlanPreview = null;
@@ -900,13 +1269,7 @@ const agentWorkspace = (function () {
             this.agentDraftEdit = null;
             this.agentDraftDirty = false;
           } else {
-            let match = null;
-            for (let i = 0; i < items.length; i += 1) {
-              if (items[i].draft_id === this.agentSelectedDraftId) {
-                match = items[i];
-                break;
-              }
-            }
+            const match = this.agentFindDraftById(this.agentSelectedDraftId);
             this.agentSelectDraft(match || items[0]);
           }
         } catch (err) {
@@ -926,31 +1289,75 @@ const agentWorkspace = (function () {
           this.agentDraftEdit.items = [];
         }
         this.agentDraftDirty = false;
+        this.agentPendingDraftAction = null;
         this.agentDraftError = '';
         this.agentDraftNotice = '';
         this.agentPlanPreview = null;
         this.agentSubmitTaskId = '';
       },
 
+      agentRevertDraftEdits: function () {
+        if (!this.agentDraftEdit) return;
+        const orig = this.agentFindDraftById(this.agentDraftEdit.draft_id);
+        if (orig) {
+          this.agentSelectDraft(orig);
+        }
+      },
+
       agentOnDraftFieldChange: function () {
-        this.agentDraftDirty = true;
+        this.agentDraftDirty = this.agentComputeDraftDirty();
         this.agentDraftError = '';
         this.agentDraftNotice = '';
         this.agentPlanPreview = null;
         this.agentSubmitTaskId = '';
+      },
+
+      agentOnCountKeydown: function (idx, event) {
+        const key = event.key;
+        if (key === 'ArrowUp') {
+          event.preventDefault();
+          this.agentStepDraftItemCount(idx, 1);
+          return;
+        }
+        if (key === 'ArrowDown') {
+          event.preventDefault();
+          this.agentStepDraftItemCount(idx, -1);
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const allowed = ['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'];
+        if (allowed.indexOf(key) !== -1) return;
+        if (!/^\d$/.test(key)) {
+          event.preventDefault();
+        }
+      },
+
+      agentOnCountInput: function (idx, event) {
+        if (!this.agentDraftEdit || !Array.isArray(this.agentDraftEdit.items)) return;
+        const entry = this.agentDraftEdit.items[idx];
+        if (!entry) return;
+        const raw = String(event && event.target ? event.target.value : '');
+        const parsed = parseStrictPositiveInt(raw);
+        entry.count = parsed !== null ? parsed : raw;
+        this.agentOnDraftFieldChange();
       },
 
       agentStepDraftItemCount: function (idx, delta) {
         if (!this.agentDraftEdit || !Array.isArray(this.agentDraftEdit.items)) return;
         const entry = this.agentDraftEdit.items[idx];
         if (!entry) return;
-        const current = parseInt(entry.count, 10);
-        const base = Number.isFinite(current) ? current : 1;
+        const parsed = parseStrictPositiveInt(entry.count);
+        const fallback = Math.floor(Number(entry.count));
+        const base = parsed !== null ? parsed : (Number.isFinite(fallback) && fallback >= 1 ? fallback : 1);
         const next = Math.max(1, base + delta);
         if (next !== entry.count) {
           entry.count = next;
           this.agentOnDraftFieldChange();
         }
+      },
+
+      agentIsCountInvalid: function (val) {
+        return parseStrictPositiveInt(val) === null;
       },
 
       agentSaveDraft: async function () {
@@ -968,30 +1375,31 @@ const agentWorkspace = (function () {
         const items = [];
         for (let i = 0; i < origItems.length; i += 1) {
           const rawItem = origItems[i];
-          const numVal = Number(rawItem.count);
-          const count = parseInt(rawItem.count, 10);
-          if (!Number.isFinite(numVal) || !Number.isInteger(numVal) || count < 1) {
-            this.agentDraftError = '所有条目数量必须为不小于 1 的整数';
+          const count = parseStrictPositiveInt(rawItem.count);
+          if (count === null) {
+            this.agentDraftError = '出片数量只支持大于 0 的整数，不能填写小数';
             return;
           }
           items.push(Object.assign({}, deepClone(rawItem), { count: count }));
         }
 
+        const payload = Object.assign({}, deepClone(this.agentDraftEdit), {
+          draft_id: this.agentDraftEdit.draft_id,
+          revision: this.agentDraftEdit.revision,
+          name: name,
+          items: items
+        });
+
         const seq = this._agentOpenSeq;
         this.agentDraftBusy = true;
         try {
-          const updated = await this.agentInvoke('draft_save', {
-            draft_id: this.agentDraftEdit.draft_id,
-            revision: this.agentDraftEdit.revision,
-            name: name,
-            items: items
-          });
+          const updated = await this.agentInvoke('draft_save', payload);
           if (!this.agentOpen || seq !== this._agentOpenSeq) return;
 
           const merged = Object.assign(
             {},
-            deepClone(this.agentDraftEdit),
-            updated && typeof updated === 'object' ? deepClone(updated) : { name: name, items: items }
+            payload,
+            updated && typeof updated === 'object' ? deepClone(updated) : {}
           );
           if (!Array.isArray(merged.items)) {
             merged.items = items;
@@ -1012,9 +1420,10 @@ const agentWorkspace = (function () {
           this.agentDrafts = nextList;
           this.agentDraftEdit = deepClone(merged);
           this.agentDraftDirty = false;
+          this.agentPendingDraftAction = null;
           this.agentPlanPreview = null;
           this.agentSubmitTaskId = '';
-          this.agentDraftNotice = '草稿已保存，可进行预检';
+          this.agentDraftNotice = '草稿已保存，可点击「预检计划」核对容量';
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
             this.agentDraftError = extractErrorMessage(err, '保存草稿失败');
@@ -1047,7 +1456,8 @@ const agentWorkspace = (function () {
             revision: targetRev,
             plan_id: res && res.plan_id != null ? String(res.plan_id) : '',
             blocked: Boolean(res && res.blocked),
-            rows: res && Array.isArray(res.rows) ? deepClone(res.rows) : []
+            rows: normalizePlanRows(res && res.rows),
+            suggestions: normalizeStringList(res && res.suggestions)
           };
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {
@@ -1072,7 +1482,7 @@ const agentWorkspace = (function () {
           this.agentSubmitTaskId = res && res.task_id != null ? String(res.task_id) : '';
           this.agentPlanPreview = null;
           this.agentDraftNotice = this.agentSubmitTaskId
-            ? '出片任务已提交（' + this.agentSubmitTaskId + '）'
+            ? ('出片任务已提交（' + this.agentSubmitTaskId + '）')
             : '出片任务已提交';
         } catch (err) {
           if (this.agentOpen && seq === this._agentOpenSeq) {

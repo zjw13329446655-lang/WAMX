@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import gc
 import os
 from pathlib import Path
 import secrets
@@ -142,3 +143,4 @@ def run(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run(Path(tmp).resolve())
+        gc.collect()

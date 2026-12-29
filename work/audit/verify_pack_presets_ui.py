@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import os
 import sqlite3
 from pathlib import Path
@@ -171,7 +172,6 @@ def run(page, port, shots):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shots", type=Path)
-    from tempfile import TemporaryDirectory
     scratch = TemporaryDirectory(prefix="wamx-ui-")
     shots = (parser.parse_args().shots or Path(scratch.name)).resolve()
     shots.mkdir(exist_ok=True, parents=True)
@@ -182,7 +182,7 @@ def main():
         os.environ.update(QCMIX_DATA_ROOT=str(root/"data"), QCMIX_LIBRARY_DIR=str(lib),
                           QCMIX_OUTPUT_DIR=str(root/"out"), WAMX_UPDATE_DISABLE="1")
         seed_minimal_library(lib)
-        with sqlite3.connect(lib/"library.db") as db:
+        with closing(sqlite3.connect(lib/"library.db")) as db, db:
             db.execute("UPDATE frameworks SET name='日常分享'")
             db.execute("INSERT INTO frameworks(name) VALUES('新品展示')")
             db.execute("INSERT INTO slots(framework_id,name,position) VALUES(2,'展示',0)")

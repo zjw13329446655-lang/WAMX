@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import gc
 import os
 import sys
 import tempfile
@@ -192,3 +193,4 @@ def main(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="wamx-item-packaging-") as tmp:
         main(Path(tmp).resolve())
+        gc.collect()

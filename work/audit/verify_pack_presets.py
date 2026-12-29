@@ -1,6 +1,7 @@
 """本地输出预设 API 验收。仅使用两个新建的临时素材库。"""
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import tempfile
@@ -105,3 +106,4 @@ def main(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="wamx-pack-presets-") as tmp:
         main(Path(tmp).resolve())
+        gc.collect()

@@ -2792,7 +2792,7 @@
           </span>
           <div class="agent-head-copy">
             <h2 id="agent-modal-title">Vora Agent</h2>
-            <p id="agent-modal-desc">本地 MCP 连接、权限控制与可选草稿检查</p>
+            <p id="agent-modal-desc">本地 MCP 连接、权限管理与草稿检查</p>
           </div>
         </div>
         <button
@@ -2808,7 +2808,7 @@
         </button>
       </div>
 
-      <div class="modal-body agent-body">
+      <div class="modal-body agent-body" ref="agentBodyEl">
         <!-- 非桌面端降级提示 -->
         <div class="agent-empty-shell" v-if="!agentDesktopAvailable">
           <div class="agent-empty-mark" aria-hidden="true">
@@ -2896,10 +2896,43 @@
             <button type="button" class="agent-banner-close" aria-label="关闭提示" @click="agentNotice = ''">×</button>
           </div>
 
+          <!-- 未保存草稿编辑提醒 -->
+          <section
+            class="agent-card agent-confirm-card"
+            v-if="agentPendingDraftAction"
+            ref="agentDraftConfirmCard"
+            role="alertdialog"
+            aria-labelledby="agent-draft-confirm-title"
+            aria-describedby="agent-draft-confirm-desc"
+          >
+            <div class="agent-confirm-copy">
+              <h3 id="agent-draft-confirm-title">{{ agentPendingDraftAction.title }}</h3>
+              <p id="agent-draft-confirm-desc">{{ agentPendingDraftAction.desc }}</p>
+            </div>
+            <div class="agent-confirm-actions">
+              <button
+                type="button"
+                class="btn btn-sm agent-btn-primary"
+                ref="agentDraftConfirmCancelBtn"
+                @click="agentCancelPendingDraftAction"
+              >
+                继续编辑
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost agent-btn-danger-ghost"
+                @click="agentConfirmPendingDraftAction"
+              >
+                {{ agentPendingDraftAction.confirmLabel }}
+              </button>
+            </div>
+          </section>
+
           <!-- 撤销二次确认 -->
           <section
             class="agent-card agent-confirm-card"
             v-if="agentRevokeConfirm"
+            ref="agentRevokeCard"
             role="alertdialog"
             aria-labelledby="agent-revoke-title"
             aria-describedby="agent-revoke-desc"
@@ -2907,7 +2940,7 @@
             <div class="agent-confirm-copy">
               <h3 id="agent-revoke-title">确认撤销 Vora Agent 配对？</h3>
               <p id="agent-revoke-desc">
-                撤销后旧配置将立即作废，Vora 无法继续连接；已在队列中的出片任务会继续完成。
+                撤销后旧配置会立即作废，Vora 无法继续连接。已在队列中的出片任务会继续完成。
               </p>
             </div>
             <div class="agent-confirm-actions">
@@ -2931,15 +2964,25 @@
             </div>
           </section>
 
-          <!-- 一次性配置区（绝不持久化） -->
-          <section class="agent-card agent-config-card" v-if="agentConfigText" aria-label="MCP 连接配置">
+          <!-- 连接配置区（长期有效直到撤销，仅本窗口临时展示） -->
+          <section
+            class="agent-card agent-config-card"
+            v-if="agentConfigText"
+            ref="agentConfigCard"
+            aria-label="MCP 连接配置"
+          >
             <div class="agent-config-head">
               <div>
                 <h3>MCP 连接配置</h3>
-                <p>仅本次窗口可见，关闭后自动清除，不会写入本地记录。</p>
+                <p>此配置长期有效，直到你主动撤销。JSON 仅在本窗口展示，关闭后会自动收起，需要时可点「查看配置」重新查看并复制。</p>
               </div>
               <div class="agent-config-btns">
-                <button type="button" class="btn btn-sm agent-btn-primary" @click="agentCopyConfig">
+                <button
+                  type="button"
+                  class="btn btn-sm agent-btn-primary"
+                  ref="agentCopyConfigBtn"
+                  @click="agentCopyConfig"
+                >
                   {{ agentConfigCopied ? '已复制' : '复制配置' }}
                 </button>
                 <button type="button" class="btn btn-sm btn-ghost" @click="agentHideConfig">
@@ -2948,7 +2991,7 @@
               </div>
             </div>
             <p class="agent-config-warn">
-              仅粘贴到 Vora 的 MCP 连接器，切勿发送给伙伴或他人；连接期间请保持 WAMX 开启。
+              请只粘贴到 Vora 的 MCP 连接器，不要发给别人，连接期间请保持 WAMX 开启。
             </p>
             <textarea
               class="agent-config-code"
@@ -2966,6 +3009,7 @@
             <button
               type="button"
               class="agent-section-head"
+              aria-controls="agent-perms-body"
               :aria-expanded="String(agentPermsOpen)"
               @click="agentPermsOpen = !agentPermsOpen"
             >
@@ -2977,30 +3021,29 @@
               <span class="agent-chevron" :class="{ open: agentPermsOpen }" aria-hidden="true"></span>
             </button>
 
-            <div class="agent-section-body" v-if="agentPermsOpen">
+            <div class="agent-section-body" id="agent-perms-body" v-if="agentPermsOpen">
               <p class="agent-sub-note">
-                多个伙伴共享以下权限；如需限制单个伙伴，可在 Vora 中单独关闭该伙伴的工具。
+                多个伙伴共享以下权限。如需限制单个伙伴，可在 Vora 中单独关闭该伙伴的工具。
               </p>
 
               <div class="agent-perm-group">
                 <div class="agent-group-label">基础与常用</div>
                 <div class="agent-perm-grid">
-                  <div
+                  <label
                     v-for="item in agentStandardPermDefs"
                     :key="item.key"
                     class="agent-perm-item"
                     :class="{ 'is-on': agentHasPerm(item.key), 'is-locked': item.locked }"
                   >
-                    <label class="agent-perm-info" :for="'agent-perm-' + item.key">
+                    <div class="agent-perm-info">
                       <span class="agent-perm-name">
                         {{ item.label }}
                         <span class="agent-tag-req" v-if="item.locked">必选</span>
                       </span>
                       <span class="agent-perm-desc">{{ item.desc }}</span>
-                    </label>
-                    <label class="switch agent-switch" :title="item.label">
+                    </div>
+                    <span class="switch agent-switch">
                       <input
-                        :id="'agent-perm-' + item.key"
                         type="checkbox"
                         :checked="agentHasPerm(item.key)"
                         :disabled="item.locked || agentBusy"
@@ -3008,8 +3051,8 @@
                         @change="agentTogglePerm(item.key)"
                       />
                       <span class="track"></span><span class="knob"></span>
-                    </label>
-                  </div>
+                    </span>
+                  </label>
                 </div>
               </div>
 
@@ -3018,7 +3061,7 @@
                 <div class="agent-roots-head">
                   <div>
                     <span class="agent-roots-title">允许导入的目录</span>
-                    <span class="agent-roots-sub">仅允许从以下目录导入素材，启用导入时至少保留一项</span>
+                    <span class="agent-roots-sub">只允许从以下目录导入素材，启用导入时至少保留一项</span>
                   </div>
                   <button
                     type="button"
@@ -3048,11 +3091,39 @@
                 </ul>
               </div>
 
-              <!-- 高风险权限子区（默认折叠，已开启时可展开查看） -->
+              <!-- 直接出片控制（默认关闭，保持显眼易发现） -->
+              <div class="agent-perm-group">
+                <div class="agent-group-label">出片控制</div>
+                <label
+                  class="agent-perm-item agent-perm-featured"
+                  :class="{ 'is-on': agentHasPerm(agentRenderPermDef.key) }"
+                >
+                  <div class="agent-perm-info">
+                    <span class="agent-perm-name">
+                      {{ agentRenderPermDef.label }}
+                      <span class="agent-tag-opt">按需开启</span>
+                    </span>
+                    <span class="agent-perm-desc">{{ agentRenderPermDef.desc }}</span>
+                  </div>
+                  <span class="switch agent-switch">
+                    <input
+                      type="checkbox"
+                      :checked="agentHasPerm(agentRenderPermDef.key)"
+                      :disabled="agentBusy"
+                      :aria-label="agentRenderPermDef.label"
+                      @change="agentTogglePerm(agentRenderPermDef.key)"
+                    />
+                    <span class="track"></span><span class="knob"></span>
+                  </span>
+                </label>
+              </div>
+
+              <!-- 高风险权限子区（默认折叠，已开启时展开查看） -->
               <div class="agent-risk-wrap">
                 <button
                   type="button"
                   class="agent-risk-toggle"
+                  aria-controls="agent-high-risk-body"
                   :aria-expanded="String(agentHighRiskOpen)"
                   @click="agentHighRiskOpen = !agentHighRiskOpen"
                 >
@@ -3066,27 +3137,26 @@
                   <span class="agent-chevron" :class="{ open: agentHighRiskOpen }" aria-hidden="true"></span>
                 </button>
 
-                <div class="agent-risk-body" v-if="agentHighRiskOpen">
+                <div class="agent-risk-body" id="agent-high-risk-body" v-if="agentHighRiskOpen">
                   <p class="agent-risk-note">
-                    开启「发送抽帧图片」或「传递源文件与内容」会将对应内容外发给云模型，可能产生计费；未启用图像发送时，仍可使用本地已有的文字分析结果。
+                    开启「发送抽帧图片」后，WAMX 不会自动上传图片，但伙伴可能把抽帧发给云模型并产生费用。不开图像权限时，仍可使用本地已有的文字分析结果。开启「提供源文件路径」后，伙伴会拿到已入库源文件的本机路径并可能外发原件。
                   </p>
                   <div class="agent-perm-grid">
-                    <div
+                    <label
                       v-for="item in agentHighRiskPermDefs"
                       :key="item.key"
                       class="agent-perm-item is-risk"
                       :class="{ 'is-on': agentHasPerm(item.key) }"
                     >
-                      <label class="agent-perm-info" :for="'agent-perm-' + item.key">
+                      <div class="agent-perm-info">
                         <span class="agent-perm-name">
                           {{ item.label }}
                           <span class="agent-tag-risk">高风险</span>
                         </span>
                         <span class="agent-perm-desc">{{ item.desc }}</span>
-                      </label>
-                      <label class="switch agent-switch" :title="item.label">
+                      </div>
+                      <span class="switch agent-switch">
                         <input
-                          :id="'agent-perm-' + item.key"
                           type="checkbox"
                           :checked="agentHasPerm(item.key)"
                           :disabled="agentBusy"
@@ -3094,8 +3164,8 @@
                           @change="agentTogglePerm(item.key)"
                         />
                         <span class="track"></span><span class="knob"></span>
-                      </label>
-                    </div>
+                      </span>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -3106,10 +3176,10 @@
                   请先添加至少一个允许导入的目录
                 </span>
                 <span class="agent-perm-foot-hint" v-else-if="!agentStatus.paired">
-                  首次默认仅开启基础读取，确认权限后生成一次性配置
+                  首次默认仅开启基础读取，选好权限后可生成连接配置
                 </span>
-                <span class="agent-perm-foot-hint" v-else-if="agentPermDirty">
-                  权限已修改，保存后立即生效
+                <span class="agent-perm-foot-hint is-emphasis" v-else-if="agentPermDirty">
+                  权限已修改，保存后请在 Vora 中重新连接以应用新权限
                 </span>
                 <span class="agent-perm-foot-hint" v-else>
                   权限已与当前授权同步
@@ -3148,30 +3218,32 @@
             </div>
           </section>
 
-          <!-- 草稿人工检查与出片（可选） -->
-          <section class="agent-section">
+          <!-- 草稿人工检查与出片（仅已配对且未暂停时显示） -->
+          <section class="agent-section" v-if="agentShowDraftsSection">
             <button
               type="button"
               class="agent-section-head"
+              aria-controls="agent-drafts-body"
               :aria-expanded="String(agentDraftsOpen)"
               @click="agentToggleDraftsSection"
             >
               <span class="agent-section-title">
                 <span>草稿检查与出片</span>
                 <span class="agent-tag-opt">可选</span>
-                <span class="agent-pill-count" v-if="agentDraftsLoaded">{{ agentDrafts.length }} 份</span>
+                <span class="agent-pill-count" v-if="agentDraftsLoaded">{{ agentDraftTotal }} 份</span>
+                <span class="agent-pill-dirty" v-if="agentDraftDirty">未保存</span>
               </span>
               <span class="agent-chevron" :class="{ open: agentDraftsOpen }" aria-hidden="true"></span>
             </button>
 
-            <div class="agent-section-body" v-if="agentDraftsOpen">
+            <div class="agent-section-body" id="agent-drafts-body" v-if="agentDraftsOpen">
               <div class="agent-draft-bar">
-                <span class="agent-sub-note">人工核对草稿名称与数量，保存并预检通过后再提交出片。</span>
+                <span class="agent-sub-note">核对草稿名称与计划数量，保存并预检通过后再提交出片。</span>
                 <button
                   type="button"
                   class="btn btn-sm btn-ghost"
                   :disabled="agentDraftsLoading || agentDraftBusy"
-                  @click="agentLoadDrafts"
+                  @click="agentRequestRefreshDrafts"
                 >
                   {{ agentDraftsLoading ? '加载中…' : (agentDraftsLoaded ? '刷新列表' : '加载草稿') }}
                 </button>
@@ -3202,13 +3274,38 @@
                     role="option"
                     :aria-selected="String(agentSelectedDraftId === draft.draft_id)"
                     :class="{ 'is-active': agentSelectedDraftId === draft.draft_id }"
-                    @click="agentSelectDraft(draft)"
+                    @click="agentRequestSelectDraft(draft)"
                   >
                     <span class="agent-draft-tab-name">{{ draft.name || draft.draft_id }}</span>
                     <span class="agent-draft-tab-meta">
                       r{{ draft.revision }} · {{ Array.isArray(draft.items) ? draft.items.length : 0 }} 项
                     </span>
                   </button>
+                </div>
+
+                <!-- 分页条 -->
+                <div class="agent-draft-pager" v-if="agentDraftTotal > agentDraftLimit">
+                  <span class="agent-draft-pager-info">
+                    第 {{ agentDraftPage }} / {{ agentDraftPageCount }} 页，共 {{ agentDraftTotal }} 份
+                  </span>
+                  <div class="agent-draft-pager-btns">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      :disabled="agentDraftsLoading || agentDraftBusy || !agentDraftHasPrev"
+                      @click="agentRequestDraftPage(-1)"
+                    >
+                      上一页
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      :disabled="agentDraftsLoading || agentDraftBusy || !agentDraftHasNext"
+                      @click="agentRequestDraftPage(1)"
+                    >
+                      下一页
+                    </button>
+                  </div>
                 </div>
 
                 <div class="agent-draft-editor" v-if="agentDraftEdit">
@@ -3231,10 +3328,7 @@
                   <div class="agent-draft-items">
                     <div class="agent-draft-items-head">
                       <span>框架条目</span>
-                      <span>出片数量</span>
-                    </div>
-                    <div class="agent-draft-items-empty" v-if="!agentDraftEdit.items.length">
-                      该草稿暂无框架条目。
+                      <span>计划数量（整数）</span>
                     </div>
                     <div
                       v-for="(entry, idx) in agentDraftEdit.items"
@@ -3242,12 +3336,14 @@
                       class="agent-draft-item-row"
                     >
                       <div class="agent-draft-item-info">
-                        <span class="agent-draft-fw">{{ entry.framework_id || ('条目 ' + (idx + 1)) }}</span>
-                        <span class="agent-draft-ratios" v-if="Array.isArray(entry.ratios) && entry.ratios.length">
-                          {{ entry.ratios.join(' / ') }}
+                        <span class="agent-draft-fw">
+                          {{ entry.framework_name || entry.framework_id || ('条目 ' + (idx + 1)) }}
+                        </span>
+                        <span class="agent-draft-ratios" v-if="entry.ratio || (Array.isArray(entry.ratios) && entry.ratios.length)">
+                          {{ entry.ratio || entry.ratios.join(' / ') }}
                         </span>
                       </div>
-                      <div class="agent-stepper">
+                      <div class="agent-stepper" :class="{ 'is-invalid': agentIsCountInvalid(entry.count) }">
                         <button
                           type="button"
                           class="agent-step-btn"
@@ -3256,15 +3352,17 @@
                           @click="agentStepDraftItemCount(idx, -1)"
                         >−</button>
                         <input
-                          type="number"
+                          type="text"
                           class="agent-count-input"
-                          min="1"
-                          step="1"
                           inputmode="numeric"
-                          :aria-label="(entry.framework_id || ('条目 ' + (idx + 1))) + ' 数量'"
-                          v-model.number="entry.count"
+                          pattern="[0-9]*"
+                          autocomplete="off"
+                          :aria-label="(entry.framework_name || entry.framework_id || ('条目 ' + (idx + 1))) + ' 计划数量'"
+                          :aria-invalid="String(agentIsCountInvalid(entry.count))"
+                          :value="entry.count"
                           :disabled="agentDraftBusy"
-                          @input="agentOnDraftFieldChange"
+                          @keydown="agentOnCountKeydown(idx, $event)"
+                          @input="agentOnCountInput(idx, $event)"
                         />
                         <button
                           type="button"
@@ -3277,11 +3375,24 @@
                     </div>
                   </div>
 
+                  <p class="agent-field-error" v-if="agentDraftInvalidCount" role="alert">
+                    出片数量只支持大于 0 的整数，不能填写小数。
+                  </p>
+
                   <div class="agent-draft-actions">
                     <button
                       type="button"
                       class="btn btn-sm btn-ghost"
-                      :disabled="agentDraftBusy || !agentDraftDirty"
+                      v-if="agentDraftDirty"
+                      :disabled="agentDraftBusy"
+                      @click="agentRevertDraftEdits"
+                    >
+                      还原
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      :disabled="agentDraftBusy || !agentDraftDirty || agentDraftInvalidCount"
                       @click="agentSaveDraft"
                     >
                       {{ agentDraftBusy ? '处理中…' : '保存草稿' }}
@@ -3289,7 +3400,7 @@
                     <button
                       type="button"
                       class="btn btn-sm agent-btn-primary"
-                      :disabled="agentDraftBusy || agentDraftDirty"
+                      :disabled="agentDraftBusy || agentDraftDirty || agentDraftInvalidCount"
                       :title="agentDraftDirty ? '请先保存草稿修改后再预检' : '预检出片容量与缺口'"
                       @click="agentPreviewPlan"
                     >
@@ -3304,33 +3415,61 @@
                   <div class="agent-plan-box" v-if="agentPlanPreview">
                     <div class="agent-plan-head">
                       <span class="agent-plan-badge" :class="agentPlanPreview.blocked ? 'is-blocked' : 'is-ready'">
-                        {{ agentPlanPreview.blocked ? '预检未通过（禁止提交）' : '预检通过' }}
+                        {{ agentPlanPreview.blocked ? '预检未通过，暂不可提交' : '预检通过' }}
                       </span>
-                      <span class="agent-plan-id">计划 {{ agentPlanPreview.plan_id }}</span>
+                      <span class="agent-plan-id" v-if="agentPlanPreview.plan_id">
+                        计划 {{ agentPlanPreview.plan_id }}
+                      </span>
                     </div>
-                    <div class="agent-plan-rows" v-if="Array.isArray(agentPlanPreview.rows) && agentPlanPreview.rows.length">
+
+                    <div class="agent-plan-rows" v-if="agentPlanPreview.rows.length">
                       <div class="agent-plan-row agent-plan-row-head">
-                        <span>条目</span>
-                        <span>可用容量</span>
-                        <span>缺口</span>
+                        <span>框架与比例</span>
+                        <span class="agent-plan-col-num">计划</span>
+                        <span class="agent-plan-col-num">容量</span>
+                        <span class="agent-plan-col-num">缺口</span>
                       </div>
                       <div
                         v-for="(row, rIdx) in agentPlanPreview.rows"
                         :key="rIdx"
-                        class="agent-plan-row"
+                        class="agent-plan-row-wrap"
                         :class="{ 'has-shortfall': Number(row.shortfall) > 0 }"
                       >
-                        <span class="agent-plan-row-name">{{ row.framework_id || row.name || ('项 ' + (rIdx + 1)) }}</span>
-                        <span class="agent-num">{{ row.capacity }}</span>
-                        <span class="agent-num">{{ row.shortfall }}</span>
+                        <div class="agent-plan-row">
+                          <div class="agent-plan-row-title">
+                            <span class="agent-plan-row-name" :title="row.framework_name">{{ row.framework_name }}</span>
+                            <span class="agent-plan-row-ratio" v-if="row.ratio">{{ row.ratio }}</span>
+                          </div>
+                          <span class="agent-num agent-plan-col-num">{{ row.count }}</span>
+                          <span class="agent-num agent-plan-col-num">{{ row.capacity }}</span>
+                          <span class="agent-num agent-plan-col-num">{{ row.shortfall }}</span>
+                        </div>
+                        <ul class="agent-plan-suggestions" v-if="row.suggestions.length">
+                          <li v-for="(tip, sIdx) in row.suggestions" :key="sIdx">{{ tip }}</li>
+                        </ul>
                       </div>
                     </div>
+
+                    <div class="agent-plan-top-suggestions" v-if="agentPlanPreview.suggestions.length">
+                      <div class="agent-plan-suggestions-title">补充建议</div>
+                      <ul class="agent-plan-suggestions">
+                        <li v-for="(tip, sIdx) in agentPlanPreview.suggestions" :key="sIdx">{{ tip }}</li>
+                      </ul>
+                    </div>
+
+                    <div class="agent-plan-block-guide" v-if="agentPlanPreview.blocked">
+                      <strong>如何补充素材</strong>
+                      <p>
+                        请先回到 WAMX 素材库，按上方缺口和建议导入对应比例的素材后再重新预检。如果想先出片，也可以调小缺口条目的计划数量，保存草稿后再点击「预检计划」。
+                      </p>
+                    </div>
+
                     <div class="agent-plan-foot">
                       <span class="agent-plan-tip" v-if="agentPlanPreview.blocked">
-                        存在阻塞项，请调整草稿数量或补足素材后重新预检。
+                        补足素材或调小计划数量后，重新预检通过即可提交。
                       </span>
                       <span class="agent-plan-tip" v-else>
-                        确认无误后点击提交出片任务。
+                        核对无误后点击提交出片任务。
                       </span>
                       <button
                         type="button"
@@ -3357,6 +3496,7 @@
             <button
               type="button"
               class="agent-section-head"
+              aria-controls="agent-logs-body"
               :aria-expanded="String(agentLogsOpen)"
               @click="agentLogsOpen = !agentLogsOpen"
             >
@@ -3367,7 +3507,7 @@
               <span class="agent-chevron" :class="{ open: agentLogsOpen }" aria-hidden="true"></span>
             </button>
 
-            <div class="agent-section-body" v-if="agentLogsOpen">
+            <div class="agent-section-body" id="agent-logs-body" v-if="agentLogsOpen">
               <div class="agent-empty-inline" v-if="!agentStatus.logs.length">
                 暂无调用记录。
               </div>
