@@ -1,6 +1,6 @@
 """WAMX 0.9.14, Windows 2025 supplemental storage checks. No receipt writes.
 Run with the candidate venv, httpx and ffmpeg/ffprobe installed:
-  python -B -u check_disk_v2.py --repo <clean candidate git checkout> --out <new RUNNER_TEMP directory>
+  python -B -u check_disk_v3.py --repo <clean candidate git checkout> --out <new RUNNER_TEMP directory>
 0 = probes completed; 2 = unavailable environment / incomplete; 1 = assertion or unexpected failure.
 A VM or VHD does not establish physical device unplug. This tool does not approve a release.
 
@@ -115,23 +115,58 @@ $drive = [char]$env:WAMX_PROBE_DRIVE
 $p=Get-Partition -DriveLetter $drive
 $d=Get-Disk -Partition $p
 $v=Get-Volume -DriveLetter $drive
-Emit-Probe ([ordered]@{computer_model=[string]$os.Model;manufacturer=[string]$os.Manufacturer;
+$devices=@(Get-PhysicalDisk | Where-Object { [string]$_.DeviceId -eq [string]$d.Number -and $_.Size -eq $d.Size } |
+  ForEach-Object { [ordered]@{friendly_name=[string]$_.FriendlyName;media_type=[string]$_.MediaType;bus=[string]$_.BusType;size=[int64]$_.Size;number=[int]$_.DeviceId} })
+Emit-Probe ([ordered]@{drive=[string]$drive;disk_number=[int]$d.Number;devices=$devices;computer_model=[string]$os.Model;manufacturer=[string]$os.Manufacturer;
     hypervisor=[bool]$os.HypervisorPresent;partition_style=[string]$d.PartitionStyle;
     bus=[string]$d.BusType;drive_model=[string]$d.Model;device_type=[string]$v.DriveType;
     filesystem=[string]$v.FileSystem;is_system=[bool]$d.IsSystem;size=[int64]$d.Size;
     is_boot=[bool]$d.IsBoot;is_read_only=[bool]$d.IsReadOnly})
 """
-PS_OPEN_ACL = r"""
+PS_ACL_PATH = r"""
 $dir=$env:WAMX_PROBE_DIR
+$anchor=[IO.Directory]::GetParent($dir)
+$work=Get-Item -LiteralPath $anchor.Parent.FullName
+if ([IO.Path]::GetFileName($dir) -ne 'acl-home' -or $anchor.Name -ne 'acl-fixture' -or
+    !$work.PSIsContainer -or $work.Name -notmatch '^wm-[0-9a-f]{32}$' -or
+    ($work.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $work.Parent.FullName -ne (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName) { throw 'ACL scope rejected' }
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+"""
+PS_CREATE = PS_ACL_PATH + r"""
+# A new protected anchor supplies a predictable inherited ACL to its NEW child.
+# Never change the runner temp root, session root, or any pre-existing directory.
+if (Test-Path -LiteralPath $anchor.FullName) { throw 'Existing fixture rejected' }
+$security=[Security.AccessControl.DirectorySecurity]::new()
+$security.SetAccessRuleProtection($true,$false)
+$grant=[Security.AccessControl.FileSystemAccessRule]::new($sid,
+    [Security.AccessControl.FileSystemRights]::FullControl,
+    [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit',
+    [Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)
+$security.AddAccessRule($grant)
+$anchor.Create($security)
+$anchor.Refresh()
+if (!$anchor.Exists -or ($anchor.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Test-Path -LiteralPath $dir)) { throw 'Unexpected fixture' }
+$created=[IO.Directory]::CreateDirectory($dir)
+Emit-Probe @{created=($created.FullName -eq $dir)}
+"""
+PS_OPEN_ACL = PS_ACL_PATH + r"""
 $item=Get-Item -LiteralPath $dir
-if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -ne 'acl-home' -or
-    $item.Parent.Name -notmatch '^wm-[0-9a-f]{32}$' -or ($item.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-    $item.Parent.Parent.FullName -ne (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName) { throw 'ACL target rejected' }
+if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    ($item.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'ACL target rejected' }
 $part=[Security.AccessControl.AccessControlSections]'Access,Owner,Group'
 $acl=[IO.Directory]::GetAccessControl($dir,$part)
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $deny=[Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]'CreateDirectories,CreateFiles',[Security.AccessControl.AccessControlType]::Deny)
-$explicit=@($acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]))
+$denies=@()
+$explicitCount=0
+$inheritedCount=0
+foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+    if ($rule.IsInherited) { $inheritedCount++; continue }
+    $explicitCount++
+    if ($rule.IdentityReference.Value -eq $sid.Value -and $rule.AccessControlType -eq $deny.AccessControlType) {
+        $denies += $rule
+    }
+}
 """
 PS_SAVE = PS_OPEN_ACL + r"""
 $bytes=$acl.GetSecurityDescriptorBinaryForm()
@@ -143,19 +178,19 @@ $dacl.GetBinaryForm($buf,0)
 Emit-Probe ([ordered]@{owner=$raw.Owner.Value;group=$raw.Group.Value;
     flags=[int]$raw.ControlFlags;dacl=[Convert]::ToBase64String($buf);
     protected=[bool]$acl.AreAccessRulesProtected;canonical=[bool]$acl.AreAccessRulesCanonical;
-    explicit=[int]$explicit.Count;count=[int]$dacl.Count;sddl=$acl.GetSecurityDescriptorSddlForm($part)})
+    explicit=$explicitCount;inherited=$inheritedCount;denies=[int]$denies.Count;
+    count=[int]$dacl.Count;sddl=$acl.GetSecurityDescriptorSddlForm($part)})
 """
 PS_ACL = PS_OPEN_ACL + r"""
-if ($explicit.Count -ne 0) { throw 'Unexpected pre-existing explicit access rules' }
+if ($denies.Count -ne 0) { throw 'Conflicting pre-existing deny, refusing to merge' }
 $acl.AddAccessRule($deny)
 [IO.Directory]::SetAccessControl($dir,$acl)
 Emit-Probe @{updated=$true}
 """
 PS_RESTORE = PS_OPEN_ACL + r"""
-# Remove exactly the one non-inheritable deny added to our empty fixture.
-# No bulk SDDL rewrite: inherited ACEs must remain byte-identical and in order.
-if ($explicit.Count -eq 1) {
-    $ace=$explicit[0]
+# Only our exact one deny can be removed. All unrelated explicit and inherited ACEs are preserved.
+if ($denies.Count -eq 1) {
+    $ace=$denies[0]
     if ($ace.IdentityReference.Value -ne $sid.Value -or $ace.IsInherited -or
         $ace.AccessControlType -ne $deny.AccessControlType -or $ace.FileSystemRights -ne $deny.FileSystemRights -or
         $ace.InheritanceFlags -ne $deny.InheritanceFlags -or $ace.PropagationFlags -ne $deny.PropagationFlags) {
@@ -163,10 +198,10 @@ if ($explicit.Count -eq 1) {
     }
     $acl.RemoveAccessRuleSpecific($deny)
     [IO.Directory]::SetAccessControl($dir,$acl)
-} elseif ($explicit.Count -ne 0) {
+} elseif ($denies.Count -ne 0) {
     throw 'Unexpected access rules; refusing to modify'
 }
-Emit-Probe @{removed=[int]$explicit.Count}
+Emit-Probe @{removed=[int]$denies.Count}
 """
 PS_MOUNT = r"""
 $file=$env:WAMX_PROBE_IMAGE
@@ -292,14 +327,14 @@ def acl_summary(snapshot):
     return dict(dacl_sha256=hashlib.sha256(dacl).hexdigest(),
                 sddl_sha256=hashlib.sha256(snapshot["sddl"].encode()).hexdigest(),
                 flags=snapshot["flags"],protected=snapshot["protected"],canonical=snapshot["canonical"],
-                explicit=snapshot["explicit"],count=snapshot["count"])
+                explicit=snapshot["explicit"],inherited=snapshot["inherited"],denies=snapshot["denies"],count=snapshot["count"])
 
 def compare_acl(before,after):
     # SE_DACL_AUTO_INHERITED (0x0400) records automatic inheritance processing.
     # It does not enable/disable inheritance. All ACEs, inheritance protection and
     # other descriptor flags must match. Preserve both full snapshots' digests.
     changed_flags=before["flags"] ^ after["flags"]
-    same={k:before[k]==after[k] for k in ("owner","group","dacl","protected","canonical","explicit","count")}
+    same={k:before[k]==after[k] for k in ("owner","group","dacl","protected","canonical","explicit","inherited","denies","count")}
     same["access_flags"]=(changed_flags & ~0x0400)==0
     return dict(before=acl_summary(before),after=acl_summary(after),
                 same_sddl=before["sddl"]==after["sddl"],changed_flags=changed_flags,
@@ -307,21 +342,29 @@ def compare_acl(before,after):
 
 def verify_acl(api,parent,log):
     # WAMX output settings must reject creating a missing child under an ACL-protected directory.
-    parent.mkdir()
-    require(plain(parent) and not any(parent.iterdir()),"ACL must apply to a new empty directory")
+    require(parent.name=="acl-home" and parent.parent.name=="acl-fixture" and
+            not os.path.lexists(parent.parent) and not os.path.lexists(parent),"Require a new private ACL fixture")
+    feasible(ps(PS_CREATE,DIR=parent)["created"],"Could not create isolated ACL fixture")
+    require(plain(parent.parent) and plain(parent) and not any(parent.iterdir()),"ACL must apply to a new empty directory")
     child=parent/"destination"
     original=api.get("/api/settings/output").json()["data"]
     def put():
         return api.put("/api/settings/output",json={"path":str(child)})
     identity=parent.lstat()
     saved=ps(PS_SAVE,DIR=parent)
-    feasible(saved["explicit"]==0 and saved["canonical"],"Require a fresh directory with inherited permissions")
     log("acl_baseline",**acl_summary(saved))
+    feasible(saved["canonical"] and saved["denies"]==0 and saved["inherited"]>0
+             and saved["inherited"]+saved["explicit"]==saved["count"],
+             "Require canonical inherited fixture without conflicting denial")
+    repeated=ps(PS_SAVE,DIR=parent)
+    feasible(saved==repeated,"Unstable baseline security descriptor")
     try:
         feasible(ps(PS_ACL,DIR=parent)["updated"],"Unable to set private test ACL")
         active=ps(PS_SAVE,DIR=parent)
-        feasible(active["explicit"]==1 and active["count"]==saved["count"]+1 and active["dacl"]!=saved["dacl"],"Deny ACL not applied")
         log("acl_applied",**acl_summary(active))
+        feasible(active["explicit"]==saved["explicit"]+1 and active["denies"]==1 and
+                 active["inherited"]==saved["inherited"] and active["count"]==saved["count"]+1
+                 and active["dacl"]!=saved["dacl"],"Deny ACL not applied")
         try:
             (parent/"probe").mkdir()
         except PermissionError as e:
@@ -335,7 +378,7 @@ def verify_acl(api,parent,log):
         require(api.get("/api/settings/output").json()["data"]==original,"Settings changed after ACL rejection")
         log("acl_denied",winerror=code,status=response.status_code,reason=response.json()["detail"],setting_preserved=True,empty=True)
     finally:
-        require(plain(parent) and os.path.samestat(identity,parent.lstat()),"ACL directory changed")
+        require(plain(parent.parent) and plain(parent) and os.path.samestat(identity,parent.lstat()),"ACL directory changed")
         removed=ps(PS_RESTORE,DIR=parent)["removed"]
         restored=ps(PS_SAVE,DIR=parent)
         comparison=compare_acl(saved,restored)
@@ -497,7 +540,7 @@ def run(args,log):
         good(dest,"runner_real_export")
         problems=[]
         try:
-            recovered=verify_acl(api,work/"acl-home",log)
+            recovered=verify_acl(api,work/"acl-fixture"/"acl-home",log)
             good(recovered,"runner_acl_recovered")
         except Unsupported as exc:
             problems.append(str(exc))
